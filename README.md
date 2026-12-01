@@ -70,6 +70,10 @@ thirty measured MCP runs, saved evidence, and remaining newcomer timing check.
 | `hn_search` | Searches Hacker News and returns visible results. |
 | `wikipedia_search` | Searches Wikipedia and returns visible article or search text. |
 
+PyPI keyword search is unsupported because its search page can return a browser
+challenge. For metadata about a known package, see the
+[PyPI lookup and verification notes](docs/PILOT.md#pypi-package-search).
+
 ## Use as an MCP server
 
 Start the local STDIO server:

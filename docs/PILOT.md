@@ -212,4 +212,54 @@ title and price with the table above:
 - [Case C: missing book](https://books.toscrape.com/catalogue/browser-to-mcp-missing_0/index.html)
 
 The recorder, guided setup, repeatability tests, and new-user timing check
-remain separate work in #46–#48. The PyPI investigation in #36 is also separate.
+remain separate work in #46–#48.
+
+## PyPI package search
+
+PyPI keyword search is unsupported as a reference workflow. On 2026-07-28,
+Chromium reached the search URL but showed a challenge. The replay trace
+recorded a runtime timeout at `steps.results` after 30 seconds. A second check
+on 2026-12-01 with headless Chrome 158.0.8127.88 returned HTTP 200, the title
+`Client Challenge`, and zero package-result links at DOM readiness. An HTTP
+success status alone cannot establish that a search succeeded.
+[Original replay and redacted trace](https://github.com/browser-to-mcp/browser-to-mcp/issues/36)
+
+For metadata about a **known package**, PyPI documents
+[`GET /pypi/<project>/json`](https://docs.pypi.org/api/json/#get-a-project).
+On December 1, requests for `fastapi`, `requests`, and `fastapi` again each
+returned HTTP 200 with the corresponding project name and version. This route
+requires the project name. PyPI has also withdrawn its former
+[XML-RPC keyword search](https://pip.pypa.io/en/stable/cli/pip_search/).
+
+### Recheck the decision
+
+On a machine with Playwright and Chromium installed, run this opt-in check
+outside CI. It makes one ordinary visit to the search page and prints only
+the status, title, and result-link count.
+
+```bash
+uv run python - <<'PYTHON'
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch()
+    page = browser.new_page()
+    response = page.goto(
+        "https://pypi.org/search/?q=fastapi",
+        wait_until="domcontentloaded",
+        timeout=30_000,
+    )
+    print(response.status, page.title(), page.locator("a.package-snippet").count())
+    browser.close()
+PYTHON
+```
+
+Stop if the site shows a challenge. An empty count on its own is inconclusive.
+If search results become visible, check that their names and links answer
+different queries across repeated ordinary replays before proposing a reference
+workflow. For a known-name lookup, check the API independently:
+
+```bash
+curl -fsS https://pypi.org/pypi/fastapi/json | python -c \
+  'import json, sys; info = json.load(sys.stdin)["info"]; print(info["name"], info["version"])'
+```

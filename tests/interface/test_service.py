@@ -1,5 +1,7 @@
 import asyncio
 import threading
+from dataclasses import replace
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
@@ -9,6 +11,8 @@ from evaluation_site import candidate, serve, suite
 from browser_to_mcp.interface.service import Interface, InterfaceError
 from browser_to_mcp.jobs.models import Budgets
 from browser_to_mcp.library.store import LibraryError
+from browser_to_mcp.loader import Publication, load_workflow
+from browser_to_mcp.replay import ReplayResult
 
 
 def wait(service, key):
@@ -128,6 +132,73 @@ def test_unreviewed_plan_and_unpublished_run_refused(tmp_path):
         assert app.status()["operations"] == []
     finally:
         app.close()
+
+
+@pytest.fixture
+def local_run(tmp_path, monkeypatch):
+    app = instance(tmp_path)
+    loaded = load_workflow(Path("workflows/hn_search.yaml"))
+    tool_id = uuid4().hex
+    first = replace(loaded, publication=Publication(tool_id, 1, "sha256:" + "1" * 64))
+    runs = []
+
+    async def replay(workflow, inputs, traces, timeout):
+        runs.append(workflow.publication)
+        return ReplayResult(
+            workflow=workflow.workflow.name,
+            manifest_digest=workflow.manifest_digest,
+            outputs={"results": "Local result"},
+            actions=(),
+            duration_seconds=0.0,
+            trace_path=None,
+        )
+
+    monkeypatch.setattr("browser_to_mcp.interface.service.replay_workflow", replay)
+    args = {
+        "tool_id": tool_id,
+        "version": 1,
+        "candidate_sha256": first.publication.candidate_sha256,
+        "inputs": {"query": "example"},
+        "request_key": str(uuid4()),
+    }
+    try:
+        yield app, first, args, runs
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize("change", ["version", "digest"])
+def test_run_refuses_a_stale_form_before_queueing(local_run, monkeypatch, change):
+    app, first, args, runs = local_run
+    publication = replace(first.publication, candidate_sha256="sha256:" + "2" * 64)
+    if change == "version":
+        publication = replace(first.publication, version=2)
+        args = {**args, "candidate_sha256": publication.candidate_sha256}
+    current = replace(first, publication=publication)
+    monkeypatch.setattr(app.library, "published", lambda: (current,))
+
+    with pytest.raises(InterfaceError, match="Reopen the Run form"):
+        app.dispatch("run", args)
+
+    assert not app.status()["operations"]
+    assert not runs
+
+
+def test_run_retry_returns_saved_receipt_after_retirement(local_run, monkeypatch):
+    app, first, args, runs = local_run
+    monkeypatch.setattr(app.library, "published", lambda: (first,))
+    receipt = app.dispatch("run", args)
+    result = wait(app, receipt["operation_id"])
+    assert result["state"] == "completed"
+    assert result["result"]["publication"]["version"] == 1
+    assert runs == [first.publication]
+
+    monkeypatch.setattr(app.library, "published", lambda: ())
+    assert app.dispatch("run", args) == receipt
+    with pytest.raises(InterfaceError, match="different operation"):
+        app.dispatch("run", {**args, "inputs": {"query": "changed"}})
+    assert len(app.status()["operations"]) == 1
+    assert runs == [first.publication]
 
 
 def test_shutdown_cancels_resources_and_next_start_marks_unfinished_records(tmp_path):

@@ -181,11 +181,10 @@ class Interface:
         result["result"] = json.loads(result["result"]) if result["result"] else None
         return result
 
-    def _start(self, kind, args, action):
+    def _start(self, kind, args, prepare):
         key = identifier(args["request_key"])
         hashed = digest(json.dumps(args, sort_keys=True, allow_nan=False).encode())
         with self._lock, self.db() as db:
-            db.execute("BEGIN IMMEDIATE")
             previous = db.execute("SELECT * FROM operations WHERE request_key=?", (key,)).fetchone()
             if previous:
                 if previous["request_hash"] != hashed or previous["kind"] != kind:
@@ -198,6 +197,9 @@ class Interface:
                 >= 2
             ):
                 raise InterfaceError("Two operations are already active. Wait or cancel one.")
+            # Resolve mutable workflow state only for a new request.
+            action = prepare()
+            db.execute("BEGIN IMMEDIATE")
             operation = uuid4().hex
             db.execute(
                 "INSERT INTO operations VALUES(?,?,?,?,?,?,?)",
@@ -359,63 +361,75 @@ class Interface:
                     "review": {"tool": review["tool"], "version": review["version"]},
                 }
 
-            return self._start("evaluate", args, check)
+            return self._start("evaluate", args, lambda: check)
         if operation in {"run", "preview"}:
-            # Pin the approved version before queueing; publication cannot retarget this run.
-            if operation == "preview":
-                job = self.jobs.read(args["job_id"])
-                if job["state"] not in {State.REVIEW, State.COMPLETED}:
-                    raise InterfaceError("The draft is not ready for preview.")
-                source = self.jobs.read_artifact(job["id"], "draft")
-                if digest(source) != args["candidate_sha256"]:
-                    raise InterfaceError("Draft changed. Inspect it again before previewing.")
-                loaded, _ = check_candidate(source.decode())
-            else:
-                loaded = next(
-                    (
-                        w
-                        for w in self.library.published()
-                        if w.publication.tool_id == args["tool_id"]
-                    ),
-                    None,
-                )
-                if loaded is None:
-                    raise InterfaceError("Publish an approved version before running it.")
-            values = (
-                compile_workflow(loaded)
-                .input_model.model_validate(args["inputs"])
-                .model_dump(exclude_none=True)
-            )
+            return self._start(operation, args, lambda: self._prepare_replay(operation, args))
+        raise InterfaceError("Unknown operation.")
 
-            async def execute(key):
-                pairs = [
-                    f"{name}={str(value).lower() if isinstance(value, bool) else value}"
-                    for name, value in values.items()
-                ]
-                try:
-                    result = await replay_workflow(loaded, pairs, self.directory / "traces", 60)
+    def _prepare_replay(self, operation, args):
+        # Pin the approved version before queueing; publication cannot retarget this run.
+        if operation == "preview":
+            job = self.jobs.read(args["job_id"])
+            if job["state"] not in {State.REVIEW, State.COMPLETED}:
+                raise InterfaceError("The draft is not ready for preview.")
+            source = self.jobs.read_artifact(job["id"], "draft")
+            if digest(source) != args["candidate_sha256"]:
+                raise InterfaceError("Draft changed. Inspect it again before previewing.")
+            loaded, _ = check_candidate(source.decode())
+        else:
+            loaded = next(
+                (
+                    w
+                    for w in self.library.published()
+                    if w.publication.tool_id == args["tool_id"]
+                ),
+                None,
+            )
+            if loaded is None:
+                raise InterfaceError(
+                    "No approved version is published. Reopen the Run form after publishing."
+                )
+            if (
+                type(args.get("version")) is not int
+                or args["version"] != loaded.publication.version
+                or args.get("candidate_sha256") != loaded.publication.candidate_sha256
+            ):
+                raise InterfaceError("The published version changed. Reopen the Run form.")
+        values = (
+            compile_workflow(loaded)
+            .input_model.model_validate(args["inputs"])
+            .model_dump(exclude_none=True)
+        )
+
+        async def execute(key):
+            pairs = [
+                f"{name}={str(value).lower() if isinstance(value, bool) else value}"
+                for name, value in values.items()
+            ]
+            try:
+                result = await replay_workflow(loaded, pairs, self.directory / "traces", 60)
+                return {
+                    "publication": vars_publication(loaded),
+                    "outputs": result.outputs,
+                    "trace_path": result.trace_path,
+                    "duration_seconds": result.duration_seconds,
+                }
+            except Exception as error:
+                from browser_to_mcp.replay import WorkflowExecutionError
+
+                if isinstance(error, WorkflowExecutionError):
                     return {
                         "publication": vars_publication(loaded),
-                        "outputs": result.outputs,
-                        "trace_path": result.trace_path,
-                        "duration_seconds": result.duration_seconds,
+                        "status": "failed",
+                        "category": str(error.category),
+                        "path": error.path,
+                        "message": error.message,
+                        "trace_path": error.trace_path,
                     }
-                except Exception as error:
-                    from browser_to_mcp.replay import WorkflowExecutionError
+                raise
 
-                    if isinstance(error, WorkflowExecutionError):
-                        return {
-                            "publication": vars_publication(loaded),
-                            "status": "failed",
-                            "category": str(error.category),
-                            "path": error.path,
-                            "message": error.message,
-                            "trace_path": error.trace_path,
-                        }
-                    raise
+        return execute
 
-            return self._start(operation, args, execute)
-        raise InterfaceError("Unknown operation.")
 
 
 def vars_publication(loaded):

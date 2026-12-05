@@ -385,7 +385,13 @@ def test_complete_three_site_journey(layout, release_report):
                 traces = set((service.directory / "traces").glob("*.json"))
                 operation = service.dispatch(
                     "run",
-                    dict(tool_id=tool, inputs={"query": "notebook"}, request_key=str(uuid4())),
+                    dict(
+                        tool_id=tool,
+                        version=review["version"]["version"],
+                        candidate_sha256=review["version"]["sha"],
+                        inputs={"query": "notebook"},
+                        request_key=str(uuid4()),
+                    ),
                 )
                 async with asyncio.timeout(10):
                     while not any("page=2" in hit for hit in site.hits):

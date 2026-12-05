@@ -120,8 +120,9 @@ atomic approval/audit record.
 ## Run and connect
 
 From **Tools**, select **Run tool**, enter typed inputs and run the published
-version. The operation pins that approved version before queueing. The result and
-trace identify the stable tool ID, library version and candidate hash. Errors
+version shown on the form. If it changed while the form was open, reopen the
+form to review the current version and its inputs. Once accepted, the operation
+pins that approved version before queueing. The result and trace identify the stable tool ID, library version and candidate hash. Errors
 retain classified workflow details and a trace reference when replay provides one.
 Unexpected service failures show a safe correction message rather than raw page
 or parser details. Completed operations may contain a failed workflow outcome;
@@ -132,7 +133,6 @@ and the actual job/library directories. It configures both the build-jobs server
 and published-tool server over local STDIO. It contains no provider credentials.
 Start or restart external library servers after publication, rollback or retirement:
 those servers intentionally keep their startup snapshot, including in-flight runs.
-The UI run button reads the current published snapshot for each new explicit run.
 
 Use **Version history** to inspect earlier versions and explicitly restore a
 previously approved version, or retire the current tool. Evidence and history

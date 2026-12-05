@@ -123,7 +123,7 @@ def test_unreviewed_plan_and_unpublished_run_refused(tmp_path):
     try:
         with pytest.raises(InterfaceError, match="explicitly approve"):
             app.dispatch("evaluate", {"approved_plan": False})
-        with pytest.raises(InterfaceError, match="Publish"):
+        with pytest.raises(InterfaceError, match="No approved version"):
             app.dispatch("run", {"tool_id": uuid4().hex, "inputs": {}, "request_key": str(uuid4())})
         assert app.status()["operations"] == []
     finally:

@@ -4,8 +4,9 @@ let token = location.hash.slice(1) || sessionStorage.getItem('local-token') || '
 if (token) sessionStorage.setItem('local-token', token);
 history.replaceState(null, '', location.pathname);
 const importTargets = new Map();
-let snapshot, review, selectedTool, lastState = '',
+let snapshot, review, runSelection, lastState = '',
   polling = false;
+let runFormRequest = 0;
 const message = (text, error = false) => {
   $('#message').textContent = text;
   $('#message').classList.toggle('error', error);
@@ -122,20 +123,27 @@ async function poll() {
       button('Review latest', () => loadReview(tool.id, tool.latest), actions);
       if (tool.live !== null) {
         button('Run tool', async () => {
-          selectedTool = tool.id;
+          const request = ++runFormRequest;
+          $('#run-form').hidden = true;
           const r = await api('review', {
             tool_id: tool.id,
             version: tool.live
           });
-          $('#run-form').hidden = false;
-          $('#run-title').textContent = 'Run ' + tool.display_name;
+          if (request !== runFormRequest) return;
+          runSelection = {
+            tool_id: r.tool.id,
+            version: r.version.version,
+            candidate_sha256: r.version.sha
+          };
+          $('#run-title').textContent = 'Run ' + tool.display_name + ' · version ' + r.version.version;
           const values = {};
           for (const [name, input] of Object.entries(r.workflow.inputs)) {
             if (!input.required) continue;
             values[name] = input.type === 'string' ? '' : input.type === 'boolean' ? false : 0;
           }
           $('#run-inputs').value = JSON.stringify(values, null, 2);
-          pre(r.workflow.inputs, $('#run-form'));
+          $('#run-input-schema').textContent = JSON.stringify(r.workflow.inputs, null, 2);
+          $('#run-form').hidden = false;
           $('#run-inputs').focus();
         }, actions);
         button('Retire', async () => {
@@ -449,7 +457,7 @@ $('#run-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {
     const result = await api('run', {
-      tool_id: selectedTool,
+      ...runSelection,
       inputs: JSON.parse($('#run-inputs').value),
       request_key: crypto.randomUUID()
     });

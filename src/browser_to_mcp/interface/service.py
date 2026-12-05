@@ -380,7 +380,15 @@ class Interface:
                     None,
                 )
                 if loaded is None:
-                    raise InterfaceError("Publish an approved version before running it.")
+                    raise InterfaceError(
+                        "No approved version is published. Reopen the Run form after publishing."
+                    )
+                if (
+                    type(args.get("version")) is not int
+                    or args["version"] != loaded.publication.version
+                    or args.get("candidate_sha256") != loaded.publication.candidate_sha256
+                ):
+                    raise InterfaceError("The published version changed. Reopen the Run form.")
             values = (
                 compile_workflow(loaded)
                 .input_model.model_validate(args["inputs"])

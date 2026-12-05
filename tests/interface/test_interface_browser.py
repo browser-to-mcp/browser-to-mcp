@@ -50,11 +50,18 @@ def test_run_form_omits_optional_page_limit_and_accepts_explicit_override(tmp_pa
                 elif operation == "review":
                     # Loading tool details is asynchronous, including on slower CI workers.
                     await asyncio.sleep(0.15)
-                    result = {"workflow": loaded.workflow.model_dump(mode="json")}
+                    result = {
+                        "tool": {"id": "demo"},
+                        "version": {"version": 1, "sha": "candidate-hash"},
+                        "workflow": loaded.workflow.model_dump(mode="json"),
+                    }
                 else:
                     assert operation == "run"
-                    values = request["arguments"]["inputs"]
-                    submitted.append(compiled.input_model.model_validate(values))
+                    args = request["arguments"]
+                    assert args["tool_id"] == "demo"
+                    assert args["version"] == 1
+                    assert args["candidate_sha256"] == "candidate-hash"
+                    submitted.append(compiled.input_model.model_validate(args["inputs"]))
                     result = {"operation_id": "demo-run"}
                 await route.fulfill(json=result)
 

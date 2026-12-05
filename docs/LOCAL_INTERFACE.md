@@ -142,8 +142,9 @@ explicit YAML migration. The developer YAML server remains a separate mode.
 ## Persistence, cancellation and limits
 
 The UI keeps operation/run history in private SQLite storage. Mutating async
-operations have persistent idempotency keys; replaying the same request cannot
-start duplicate work. A reload reads the current state. After service restart,
+operations have persistent idempotency keys. Retrying an accepted request with
+the same key and arguments returns the original operation, even if its tool
+version has since changed or been retired. A reload reads the current state. After service restart,
 unfinished UI operations become interrupted and require an explicit new attempt.
 Existing build jobs follow the shared worker's recovery and retention rules.
 

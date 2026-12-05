@@ -82,11 +82,11 @@ def test_cancel_operation_and_restart_do_not_repeat_work(tmp_path):
             closed.set()
 
     args = {"request_key": str(uuid4())}
-    attempt = app._start("test", args, long)
+    attempt = app._start("test", args, lambda: long)
     assert started.wait(5)
-    assert app._start("test", args, long) == attempt
+    assert app._start("test", args, lambda: long) == attempt
     with pytest.raises(InterfaceError, match="different operation"):
-        app._start("another", args, long)
+        app._start("another", args, lambda: long)
     app.dispatch("cancel-operation", attempt)
     assert closed.wait(5)
     assert wait(app, attempt["operation_id"])["state"] == "cancelled"
@@ -94,7 +94,7 @@ def test_cancel_operation_and_restart_do_not_repeat_work(tmp_path):
     app = instance(tmp_path)
     try:
         assert app.operation(attempt["operation_id"])["state"] == "cancelled"
-        assert app._start("test", args, long) == attempt
+        assert app._start("test", args, lambda: long) == attempt
         assert app.operation(attempt["operation_id"])["state"] == "cancelled"
     finally:
         app.close()

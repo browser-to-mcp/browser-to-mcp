@@ -81,6 +81,9 @@ class Library:
                     tool TEXT NOT NULL REFERENCES tools(id), version INTEGER NOT NULL,
                     source TEXT NOT NULL, sha TEXT NOT NULL, manifest TEXT NOT NULL,
                     origin TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(tool,version));
+                CREATE TABLE IF NOT EXISTS job_imports (
+                    job TEXT PRIMARY KEY, tool TEXT NOT NULL, version INTEGER NOT NULL,
+                    FOREIGN KEY(tool,version) REFERENCES versions(tool,version));
                 CREATE TABLE IF NOT EXISTS states (
                     tool TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
                     PRIMARY KEY(tool,version), FOREIGN KEY(tool,version) REFERENCES versions);
@@ -140,49 +143,98 @@ class Library:
         if not origin.strip() or len(origin) > 2000:
             raise LibraryError("Provide a short public draft origin, such as a build job ID.")
         source = read_bytes(candidate, 262144).decode("utf-8")
+        return self._import_source(
+            source, origin=origin, tool_id=tool_id, display_name=display_name
+        )
+
+    def _job_import(self, db, job_id):
+        return db.execute(
+            "SELECT tool, version FROM job_imports WHERE job=?", (job_id,)
+        ).fetchone()
+
+    def imported_job(self, job_id, *, legacy_sha=None):
+        with self.connection(write=legacy_sha is not None) as db:
+            record = self._job_import(db, job_id)
+            if record is None and legacy_sha is not None:
+                # Older interfaces staged the candidate before committing the library version.
+                # Match both its origin and bytes before recovering a missing receipt.
+                matches = db.execute(
+                    "SELECT tool, version FROM versions WHERE origin=? AND sha=? LIMIT 2",
+                    ("build job " + job_id, legacy_sha),
+                ).fetchall()
+                if len(matches) > 1:
+                    raise LibraryError(
+                        "Multiple versions match this old import. Use version history."
+                    )
+                if matches:
+                    record = matches[0]
+                    db.execute(
+                        "INSERT INTO job_imports VALUES(?,?,?)",
+                        (job_id, record["tool"], record["version"]),
+                    )
+        return self.review(record["tool"], record["version"]) if record else None
+
+    def import_job_draft(self, job_id, data, *, tool_id=None):
+        return self._import_source(
+            data.decode("utf-8"), origin="build job " + job_id, tool_id=tool_id, job_id=job_id
+        )
+
+    def _import_source(self, source, *, origin, tool_id, display_name=None, job_id=None):
         loaded, _ = check_candidate(source)
         compile_workflow(loaded)
         with self.connection(write=True) as db:
-            if tool_id is None:
-                tool_id = uuid4().hex
-                try:
-                    db.execute(
-                        "INSERT INTO tools VALUES(?,?,?,?,?,?)",
-                        (
-                            tool_id,
-                            loaded.workflow.name,
-                            display_name or loaded.workflow.name,
-                            0,
-                            None,
-                            0,
-                        ),
-                    )
-                except sqlite3.IntegrityError:
-                    raise LibraryError(
-                        "Callable name already exists. Import a new version by tool ID."
-                    ) from None
-            tool = self._tool(db, tool_id)
-            if loaded.workflow.name != tool["name"]:
-                raise LibraryError(
-                    "Versions must keep the callable name. Create another tool to rename it."
+            previous = self._job_import(db, job_id) if job_id is not None else None
+            if previous is not None:
+                tool_id, version = previous["tool"], previous["version"]
+            else:
+                tool_id, version = self._insert_draft(
+                    db, source, loaded, origin, tool_id, display_name
                 )
-            version = tool["latest"] + 1
-            db.execute(
-                "INSERT INTO versions VALUES(?,?,?,?,?,?,?)",
-                (
-                    tool_id,
-                    version,
-                    source,
-                    digest(source.encode()),
-                    loaded.manifest_digest,
-                    origin,
-                    now(),
-                ),
-            )
-            db.execute("INSERT INTO states VALUES(?,?,?)", (tool_id, version, "draft"))
-            db.execute("UPDATE tools SET latest=? WHERE id=?", (version, tool_id))
-            self._audit(db, tool_id, version, "import")
+                if job_id is not None:
+                    db.execute("INSERT INTO job_imports VALUES(?,?,?)", (job_id, tool_id, version))
         return self.review(tool_id, version)
+
+    def _insert_draft(self, db, source, loaded, origin, tool_id, display_name):
+        if tool_id is None:
+            tool_id = uuid4().hex
+            try:
+                db.execute(
+                    "INSERT INTO tools VALUES(?,?,?,?,?,?)",
+                    (
+                        tool_id,
+                        loaded.workflow.name,
+                        display_name or loaded.workflow.name,
+                        0,
+                        None,
+                        0,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                raise LibraryError(
+                    "Callable name already exists. Import a new version by tool ID."
+                ) from None
+        tool = self._tool(db, tool_id)
+        if loaded.workflow.name != tool["name"]:
+            raise LibraryError(
+                "Versions must keep the callable name. Create another tool to rename it."
+            )
+        version = tool["latest"] + 1
+        db.execute(
+            "INSERT INTO versions VALUES(?,?,?,?,?,?,?)",
+            (
+                tool_id,
+                version,
+                source,
+                digest(source.encode()),
+                loaded.manifest_digest,
+                origin,
+                now(),
+            ),
+        )
+        db.execute("INSERT INTO states VALUES(?,?,?)", (tool_id, version, "draft"))
+        db.execute("UPDATE tools SET latest=? WHERE id=?", (version, tool_id))
+        self._audit(db, tool_id, version, "import")
+        return tool_id, version
 
     def review(self, tool, version):
         with self.connection() as db:

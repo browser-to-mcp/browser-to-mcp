@@ -89,7 +89,8 @@ saves and tracks the draft internally, so no workflow-file management is require
 Choose **New tool**, or explicitly select **New version of …** in **Save draft to**
 to append a corrected or updated version to an existing tool ID. Callable names
 must match. Silent name reuse is refused. Each completed job is imported once;
-repeated imports reopen its same saved version.
+repeated imports reopen its saved version, including after the original build
+job is cleaned up. The library saves the version and its receipt together.
 
 In **Review & tests**, inspect the complete workflow, inputs, outputs, selectors,
 action timeouts, permissions, safety declarations, success checks and limitations.

@@ -1,15 +1,19 @@
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from evaluation_site import candidate, serve, suite
 
 from browser_to_mcp.interface.service import Interface, InterfaceError
-from browser_to_mcp.jobs.models import Budgets
+from browser_to_mcp.jobs.models import Budgets, JobError
+from browser_to_mcp.jobs.store import RETENTION_SECONDS
+from browser_to_mcp.jobs.worker import execute_phase
 from browser_to_mcp.library.store import LibraryError
 from browser_to_mcp.loader import Publication, load_workflow
 from browser_to_mcp.replay import ReplayResult
@@ -28,6 +32,108 @@ def wait(service, key):
 
 def instance(tmp_path):
     return Interface(tmp_path / "ui", tmp_path / "jobs", tmp_path / "library", start_worker=False)
+
+
+@pytest.fixture
+def completed_build(tmp_path):
+    app = instance(tmp_path)
+    source = Path("workflows/hn_search.yaml").read_text()
+    job = app.jobs.start(str(uuid4()), source, Budgets())
+    job_id = job["id"]
+    assert app.jobs.claim()["id"] == job_id
+    asyncio.run(execute_phase(app.jobs, job_id))
+    ready = app.jobs.read(job_id)
+    app.jobs.answer(job_id, ready["question"]["id"], ready["revision"], "keep")
+    assert app.jobs.claim()["id"] == job_id
+    asyncio.run(execute_phase(app.jobs, job_id))
+    assert app.jobs.read(job_id)["state"] == "completed"
+    try:
+        yield app, job_id
+    finally:
+        app.close()
+
+
+@pytest.mark.parametrize("append_version", [False, True])
+def test_import_retry_after_lost_response_and_expiry(
+    tmp_path, completed_build, monkeypatch, append_version
+):
+    app, job_id = completed_build
+    args = {"job_id": job_id}
+    if append_version:
+        original = app.library.import_draft(Path("workflows/hn_search.yaml"), origin="migration")
+        args["tool_id"] = original["tool"]["id"]
+    expected_version = 2 if append_version else 1
+
+    with monkeypatch.context() as patch:
+        # Review runs after the library transaction commits.
+        patch.setattr(app.library, "review", Mock(side_effect=RuntimeError("Lost response")))
+        with pytest.raises(RuntimeError, match="Lost response"):
+            app.dispatch("import", args)
+
+    tool = app.library.list()[0]
+    assert tool["latest"] == expected_version
+    app.jobs.clock = lambda: time() + RETENTION_SECONDS + 60
+    app.jobs.maintain()
+    with pytest.raises(JobError) as error:
+        app.jobs.read(job_id)
+    assert error.value.code == "not_found"
+    app.close()
+
+    restarted = instance(tmp_path)
+    try:
+        result = restarted.dispatch("import", args)
+        assert result["tool"]["id"] == tool["id"]
+        assert result["version"]["version"] == result["tool"]["latest"] == expected_version
+        assert len(restarted.library.history(tool["id"])) == expected_version
+    finally:
+        restarted.close()
+
+
+def test_failed_import_transaction_leaves_no_version_or_receipt(completed_build, monkeypatch):
+    app, job_id = completed_build
+    args = {"job_id": job_id}
+    with monkeypatch.context() as patch:
+        patch.setattr(app.library, "_audit", Mock(side_effect=RuntimeError("Write failed")))
+        with pytest.raises(RuntimeError, match="Write failed"):
+            app.dispatch("import", args)
+
+    assert app.library.list() == []
+    assert app.library.imported_job(job_id) is None
+    assert app.dispatch("import", args)["version"]["version"] == 1
+
+
+@pytest.mark.parametrize("has_old_receipt", [False, True])
+def test_import_recovers_legacy_saved_version_after_job_expiry(completed_build, has_old_receipt):
+    app, job_id = completed_build
+    staged = app.directory / (job_id + ".candidate")
+    staged.write_bytes(app.jobs.read_artifact(job_id, "draft"))
+    original = app.library.import_draft(staged, origin="build job " + job_id)
+    tool = original["tool"]["id"]
+    if has_old_receipt:
+        with app.db() as db:
+            db.execute("INSERT INTO imports VALUES(?,?,?)", (job_id, tool, 1))
+    app.jobs.clock = lambda: time() + RETENTION_SECONDS + 60
+    app.jobs.maintain()
+
+    assert app.dispatch("import", {"job_id": job_id}) == original
+    staged.unlink()
+    assert app.dispatch("import", {"job_id": job_id}) == original
+    assert len(app.library.history(tool)) == 1
+
+
+def test_concurrent_library_imports_share_one_job_version(completed_build):
+    app, job_id = completed_build
+    data = app.jobs.read_artifact(job_id, "draft")
+
+    def import_draft():
+        return app.library.import_job_draft(job_id, data)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(import_draft) for _ in range(2)]
+        first, second = [future.result() for future in futures]
+    assert first == second
+    assert first["version"]["version"] == first["tool"]["latest"] == 1
+    assert len(app.library.history(first["tool"]["id"])) == 1
 
 
 def test_publish_rejects_untested_and_failed_versions(tmp_path):

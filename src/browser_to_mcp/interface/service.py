@@ -16,9 +16,9 @@ from uuid import uuid4
 from browser_to_mcp.builder.provider import provider_from_environment
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.evaluation.models import Suite
-from browser_to_mcp.evaluation.service import digest, evaluate
+from browser_to_mcp.evaluation.service import digest, evaluate, read_bytes
 from browser_to_mcp.jobs.api import dispatch
-from browser_to_mcp.jobs.candidate import check_candidate
+from browser_to_mcp.jobs.candidate import MAX_SOURCE_BYTES, check_candidate
 from browser_to_mcp.jobs.models import JobError, State
 from browser_to_mcp.jobs.store import JobStore
 from browser_to_mcp.jobs.worker import work, worker_lock
@@ -247,30 +247,29 @@ class Interface:
                 )
 
     def _import(self, args):
-        job = self.jobs.read(args["job_id"])
+        job_id = identifier(args["job_id"])
+        record = self.library.imported_job(job_id)
+        if record is not None:
+            return record
+        with self.db() as db:
+            prior = db.execute("SELECT * FROM imports WHERE job=?", (job_id,)).fetchone()
+        if prior:
+            return self.library.review(prior["tool"], prior["version"])
+
+        staged = self.directory / (job_id + ".candidate")
+        if staged.exists():
+            legacy_sha = digest(read_bytes(staged, MAX_SOURCE_BYTES))
+            record = self.library.imported_job(job_id, legacy_sha=legacy_sha)
+            if record is not None:
+                return record
+
+        job = self.jobs.read(job_id)
         if job["state"] != State.COMPLETED:
             raise InterfaceError(
                 "Keep the checked draft before importing it for tests and publication."
             )
-        with self.db() as db:
-            prior = db.execute("SELECT * FROM imports WHERE job=?", (job["id"],)).fetchone()
-            if prior:
-                return self.library.review(prior["tool"], prior["version"])
-            data = self.jobs.read_artifact(job["id"], "draft")
-            target = self.directory / (job["id"] + ".candidate")
-            if target.exists():
-                if target.read_bytes() != data:
-                    raise InterfaceError("The saved candidate changed.")
-            else:
-                target.write_bytes(data)
-            record = self.library.import_draft(
-                target, origin="build job " + job["id"], tool_id=args.get("tool_id")
-            )
-            db.execute(
-                "INSERT INTO imports VALUES(?,?,?)",
-                (job["id"], record["tool"]["id"], record["version"]["version"]),
-            )
-            return record
+        data = self.jobs.read_artifact(job_id, "draft")
+        return self.library.import_job_draft(job_id, data, tool_id=args.get("tool_id"))
 
     def _candidate(self, tool, version, root):
         review = self.library.review(tool, version)

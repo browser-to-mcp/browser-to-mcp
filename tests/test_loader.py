@@ -67,6 +67,24 @@ def test_accepts_supported_url_templates(tmp_path: Path, url: str) -> None:
     assert load_workflow(valid).workflow.steps[0].url == url
 
 
+@pytest.mark.parametrize("template", ["?q={{ query }}", "items/{{query}}"])
+def test_optional_url_input_is_rejected_on_a_later_step(tmp_path: Path, template: str) -> None:
+    contract = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    contract["inputs"]["query"]["required"] = False
+    search = contract["steps"][0]
+    search["url"] = "https://hn.algolia.com/" + template
+    contract["steps"].insert(0, {**search, "id": "first", "url": "https://hn.algolia.com/"})
+    path = tmp_path / "optional-url-input.yaml"
+    path.write_text(yaml.safe_dump(contract), encoding="utf-8")
+
+    with pytest.raises(WorkflowValidationError) as error:
+        load_workflow(path)
+
+    assert error.value.category is FailureCategory.SCHEMA
+    assert error.value.path == "steps.search.url"
+    assert error.value.message == "URL template input 'query' must be declared as required."
+
+
 def test_loads_reference_workflow() -> None:
     loaded = load_workflow(WORKFLOW_PATH)
 

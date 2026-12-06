@@ -151,10 +151,11 @@ URLs must use a fixed, absolute `http://` or `https://` address. Fixed URL text
 cannot contain raw whitespace, controls, or backslashes; percent-encode static
 characters when needed. Whitespace inside a valid placeholder is allowed.
 
-Every referenced URL input must be declared and provided, including an optional
-input if its placeholder is used. Missing or undeclared values produce stable
-`input` errors at `inputs.<name>`. All navigation inputs are checked before
-browser startup, including those used only in later steps.
+Declare every input used in a URL template with `required: true`. Workflow
+validation reports a `schema` error at the offending step's URL when it
+references an optional input. Missing or undeclared inputs at replay produce
+`input` errors at `inputs.<name>` before browser startup, including inputs used
+only in later navigation steps.
 
 An input resembling `https://another.example/path` is still data within its
 declared value or segment. The runtime checks the final rendered URL against

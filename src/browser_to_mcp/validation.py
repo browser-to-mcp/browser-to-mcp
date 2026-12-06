@@ -103,7 +103,7 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                 "A download step requires permissions.downloads to be true.",
             )
         if step.action is StepAction.GOTO:
-            _validate_navigation(step.id, step.url, workflow.permissions.allowed_domains)
+            _validate_navigation(step.id, step.url, workflow)
 
     producers = {step.id: step for step in workflow.steps}
     paging_status = _validate_paging_outputs(workflow, producers)
@@ -207,7 +207,7 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             )
 
 
-def _validate_navigation(step_id: str, url: str | None, allowed_domains: list[str]) -> None:
+def _validate_navigation(step_id: str, url: str | None, workflow: Workflow) -> None:
     if not url:
         raise WorkflowValidationError(
             FailureCategory.SCHEMA,
@@ -225,7 +225,10 @@ def _validate_navigation(step_id: str, url: str | None, allowed_domains: list[st
         ) from error
 
     violation = request_violation(
-        TEMPLATE_PATTERN.sub("input", url), "GET", allowed_domains, navigation=True
+        TEMPLATE_PATTERN.sub("input", url),
+        "GET",
+        workflow.permissions.allowed_domains,
+        navigation=True,
     )
     if violation:
         raise WorkflowValidationError(
@@ -233,6 +236,15 @@ def _validate_navigation(step_id: str, url: str | None, allowed_domains: list[st
             f"steps.{step_id}.url",
             violation.message,
         )
+
+    for name in TEMPLATE_PATTERN.findall(url):
+        definition = workflow.inputs.get(name)
+        if definition is not None and not definition.required:
+            raise WorkflowValidationError(
+                FailureCategory.SCHEMA,
+                f"steps.{step_id}.url",
+                f"URL template input '{name}' must be declared as required.",
+            )
 
 
 def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:

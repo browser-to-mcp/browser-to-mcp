@@ -535,7 +535,6 @@ def test_all_url_inputs_are_preflighted_before_browser_start(
     template: str, inputs: dict[str, object], path: str, message: str
 ) -> None:
     workflow = load_workflow(WORKFLOW_PATH).workflow.model_copy(deep=True)
-    workflow.inputs["query"].required = False
     workflow.steps = [
         read_only_step(id="first", action=StepAction.GOTO, url="https://hn.algolia.com/"),
         read_only_step(id="later", action=StepAction.GOTO, url=template),

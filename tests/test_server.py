@@ -46,6 +46,26 @@ def test_load_workflows_rejects_duplicate_tool_names(tmp_path: Path) -> None:
         load_workflows(tmp_path)
 
 
+def test_create_server_refuses_optional_url_input_before_registration() -> None:
+    loaded = load_workflow(WORKFLOW_PATH)
+    loaded.workflow.inputs["query"].required = False
+
+    with pytest.raises(ServerConfigurationError, match="must be declared as required") as error:
+        create_server([loaded])
+
+    assert error.value.path == "steps.search.url"
+
+
+def test_create_server_preserves_optional_inputs_outside_url_templates() -> None:
+    loaded = load_workflow(WORKFLOW_PATH)
+    loaded.workflow.inputs["limit"] = WorkflowInput(type="integer", required=False)
+    server = create_server([loaded])
+
+    tool = asyncio.run(server.list_tools())[0]
+    assert tool.inputSchema["required"] == ["query"]
+    assert tool.inputSchema["properties"]["limit"]["default"] is None
+
+
 def test_create_server_rejects_unsafe_workflows() -> None:
     source = load_workflow(WORKFLOW_PATH)
     unsafe = source.workflow.model_copy(update={"risk": Risk.FINANCIAL})

@@ -12,6 +12,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from browser_to_mcp.browser_policy import MESSAGES, BrowserBoundary
 from browser_to_mcp.browser_policy import is_allowed_url as _is_allowed_url
+from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
 from browser_to_mcp.recorder.capture import Capture
 from browser_to_mcp.recorder.draft import RecordingDraft, validate_start
 
@@ -32,6 +33,7 @@ class RecordingSession:
         self.boundary = BrowserBoundary(self.capture.domains, self.capture.diagnose)
         self.headless = headless
         self.ended = asyncio.Event()
+        self.startup_error: ChromiumLaunchError | None = None
         self.page: Page | None = None
         self.context: BrowserContext | None = None
         self.browser: Browser | None = None
@@ -42,7 +44,7 @@ class RecordingSession:
     async def __aenter__(self) -> RecordingSession:
         try:
             self._playwright = await async_playwright().start()
-            self.browser = await self._playwright.chromium.launch(headless=self.headless)
+            self.browser = await launch_chromium(self._playwright, headless=self.headless)
             self.browser.on("disconnected", self._closed)
             self.context = await self.boundary.create_context(self.browser)
             await self.context.expose_binding("__btmCapture", self._event)
@@ -58,6 +60,11 @@ class RecordingSession:
         except asyncio.CancelledError:
             await self.close()
             raise
+        except ChromiumLaunchError as error:
+            self.startup_error = error
+            self.capture.diagnose(error.code)
+            self.ended.set()
+            await self.close()
         except Exception:
             self.capture.diagnose("browser_error")
             self.ended.set()

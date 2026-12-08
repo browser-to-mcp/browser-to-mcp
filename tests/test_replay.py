@@ -275,8 +275,11 @@ class FakeChromium:
         self.browser = browser
         self.error = error
 
-    async def launch(self, headless: bool) -> FakeBrowser:
-        assert headless is True
+    async def launch(
+        self, *, headless: bool, chromium_sandbox: bool, channel: str | None, args: list | None
+    ) -> FakeBrowser:
+        assert headless and chromium_sandbox
+        assert channel is None and args is None
         if self.error is not None:
             raise self.error
         assert self.browser is not None
@@ -289,8 +292,11 @@ class FreshChromium:
     def __init__(self) -> None:
         self.browsers: list[FakeBrowser] = []
 
-    async def launch(self, headless: bool) -> FakeBrowser:
-        assert headless is True
+    async def launch(
+        self, *, headless: bool, chromium_sandbox: bool, channel: str | None, args: list | None
+    ) -> FakeBrowser:
+        assert headless and chromium_sandbox
+        assert channel is None and args is None
         browser = FakeBrowser(FakeContext(FakePage()))
         self.browsers.append(browser)
         return browser

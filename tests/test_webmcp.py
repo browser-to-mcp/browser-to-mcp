@@ -314,6 +314,7 @@ def test_discover_url_writes_content_addressed_snapshot(tmp_path: Path) -> None:
     assert browser.closed is True
     assert playwright.launch_options == {
         "headless": True,
+        "chromium_sandbox": True,
         "channel": "chrome-canary",
         "args": ["--enable-features=WebMCPTesting"],
     }

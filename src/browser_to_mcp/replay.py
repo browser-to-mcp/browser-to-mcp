@@ -26,6 +26,7 @@ from browser_to_mcp.browser_policy import (
     BrowserViolation,
     request_violation,
 )
+from browser_to_mcp.chromium import launch_chromium
 from browser_to_mcp.loader import LoadedWorkflow
 from browser_to_mcp.models import (
     OutputValue,
@@ -224,7 +225,7 @@ class PlaywrightReplayEngine:
         failure_screenshot_path: Path | None,
     ) -> EngineResult:
         async with self._playwright_factory() as playwright:
-            browser = await playwright.chromium.launch(headless=True)
+            browser = await launch_chromium(playwright, headless=True)
             browser_version = getattr(browser, "version", "unknown")
             try:
                 evaluation_page = None
@@ -975,7 +976,4 @@ def evaluate_success_assertions(
 
 
 def _runtime_message(error: Exception) -> str:
-    message = str(error)
-    if "Executable doesn't exist" in message:
-        return "Chromium is not installed. Run 'uv run playwright install chromium'."
-    return message or error.__class__.__name__
+    return str(error) or error.__class__.__name__

@@ -126,6 +126,8 @@ def catalog_tool(compiled, bindings, *, trace_dir, timeout_seconds):
                 for key in ("workflow", "manifest_digest", "trace_path", "duration_seconds")
             },
         }
+        if "trace_error" in payload:
+            result.meta["trace_error"] = payload["trace_error"]
         return result
 
     return Tool(

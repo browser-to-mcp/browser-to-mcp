@@ -3,15 +3,30 @@
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Literal
 from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from browser_to_mcp.models import OutputValue, StructuredOutput, Workflow
+
+TRACE_STORAGE_MESSAGE = (
+    "Could not save the replay trace. Check the trace directory and available disk space."
+)
+
+
+class TraceStorageError(OSError):
+    """The replay trace needed as evidence could not be saved."""
+
+    code = "trace_storage"
+
+    def __init__(self) -> None:
+        super().__init__(TRACE_STORAGE_MESSAGE)
 
 
 class TraceStatus(StrEnum):
@@ -195,12 +210,21 @@ def redact_outputs(outputs, workflow: Workflow, inputs):
 
 
 def write_trace(trace: WorkflowTrace, trace_dir: Path, run_id: str) -> Path:
-    """Write an indented UTF-8 trace document and return its path."""
+    """Publish a complete trace atomically in the destination directory."""
 
+    data = json.dumps(trace.model_dump(mode="json"), indent=2, sort_keys=True, allow_nan=False)
     trace_dir.mkdir(parents=True, exist_ok=True)
     path = trace_dir / f"{run_id}.json"
-    path.write_text(
-        json.dumps(trace.model_dump(mode="json"), indent=2, sort_keys=True, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=trace_dir, prefix=f".{run_id}-", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(data + "\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
     return path

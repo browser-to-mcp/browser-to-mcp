@@ -21,7 +21,7 @@ from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.jobs.candidate import check_candidate
 from browser_to_mcp.models import StructuredOutput
 from browser_to_mcp.replay import WorkflowExecutionError, replay_workflow
-from browser_to_mcp.tracing import WorkflowTrace, has_sensitive_outputs
+from browser_to_mcp.tracing import TraceStorageError, WorkflowTrace, has_sensitive_outputs
 
 from .models import (
     COVERAGE,
@@ -364,6 +364,7 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
     started_at, started = datetime.now(UTC).isoformat(), monotonic()
     observations = []
     source = _source_version()
+    trace_storage_failed = False
     try:
         async with asyncio.timeout(suite.wall_seconds):
             for case in suite.cases:
@@ -411,7 +412,6 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                             else {}
                         ),
                     )
-                    trace_path = Path(result.trace_path)
                 except asyncio.CancelledError:
                     retained = set(traces.glob("*.json")) - previous_traces
                     path = retained.pop() if len(retained) == 1 else None
@@ -428,9 +428,15 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                     )
                     raise
                 except WorkflowExecutionError as error:
-                    trace_path = Path(error.trace_path) if error.trace_path else None
+                    trace_path, trace_error = error.trace_path, error.trace_error
+                else:
+                    trace_path, trace_error = result.trace_path, result.trace_error
                 if trace_path is None:
+                    if trace_error is not None:
+                        trace_storage_failed = True
+                        raise TraceStorageError()
                     raise ValueError("Replay did not retain a trace.")
+                trace_path = Path(trace_path)
                 data = read_bytes(trace_path)
                 trace = WorkflowTrace.model_validate(_json(data))
                 status, reason = _score(case, trace, suite.mode)
@@ -474,7 +480,11 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
             blockers=blockers,
             eligible=not blockers,
         )
-        _save_report(report, directory)
+        try:
+            _save_report(report, directory)
+        except OSError:
+            if not trace_storage_failed:
+                raise
     if report.eligible:
         verify_evaluation(candidate, suite_path, directory, expected_suite_sha256)
     return report

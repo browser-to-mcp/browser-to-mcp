@@ -16,6 +16,8 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import async_playwright
 from pydantic import BaseModel, ConfigDict, Field
 
+from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
+
 _TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
 
@@ -232,6 +234,8 @@ async def discover_url(
             "discovery_timeout",
             f"Native WebMCP discovery exceeded {timeout_seconds} seconds.",
         )
+    except ChromiumLaunchError as error:
+        snapshot = _error_snapshot(url, "browser_unavailable", str(error))
     except Exception as error:
         snapshot = _error_snapshot(
             url,
@@ -253,12 +257,9 @@ async def _discover_url(
     browser_args: Sequence[str],
 ) -> NativeDiscoverySnapshot:
     async with playwright_factory() as playwright:
-        launch_options: dict[str, Any] = {"headless": True}
-        if browser_channel is not None:
-            launch_options["channel"] = browser_channel
-        if browser_args:
-            launch_options["args"] = list(browser_args)
-        browser = await playwright.chromium.launch(**launch_options)
+        browser = await launch_chromium(
+            playwright, headless=True, channel=browser_channel, args=browser_args
+        )
         try:
             context = await browser.new_context()
             try:

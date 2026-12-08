@@ -186,6 +186,8 @@ def _workflow_tool(
             "trace_path": result.trace_path,
             "duration_seconds": round(result.duration_seconds, 3),
         }
+        if result.trace_error is not None:
+            payload["trace_error"] = result.trace_error
         response = _result(payload)
         if loaded.publication:
             response.meta = {"publication": asdict(loaded.publication)}
@@ -260,4 +262,6 @@ def _error_result(
         "message": redact_text(error.message, workflow, sensitive_inputs),
         "trace_path": error.trace_path,
     }
+    if error.trace_error is not None:
+        payload["trace_error"] = error.trace_error
     return _result(payload, is_error=True)

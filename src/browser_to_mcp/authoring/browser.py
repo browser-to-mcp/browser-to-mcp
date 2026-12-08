@@ -16,6 +16,8 @@ from browser_to_mcp.validation import validate_workflow_policy
 
 class SelectionSession(RecordingSession):
     async def prepare(self, steps: list[dict]) -> None:
+        if self.startup_error is not None:
+            raise AuthoringError(f"browser: {self.startup_error}")
         if self.ended.is_set() or self.page is None:
             raise AuthoringError(
                 "browser: Could not open the demonstration. Check allowed domains."

@@ -12,6 +12,7 @@ from playwright.async_api import async_playwright
 
 from browser_to_mcp.authoring.records import check_record_preview
 from browser_to_mcp.browser_policy import BrowserBoundary
+from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
 from browser_to_mcp.records import cancellable_page_operation, extract_records
 from browser_to_mcp.structured_outputs import validate_record_output
 
@@ -48,7 +49,10 @@ class JobContext:
             loaded, _ = check_candidate(source)
             domains = loaded.workflow.permissions.allowed_domains
         playwright = await self.resources.enter_async_context(async_playwright())
-        browser = await playwright.chromium.launch(headless=True)
+        try:
+            browser = await launch_chromium(playwright, headless=True)
+        except ChromiumLaunchError as error:
+            raise JobError(error.code) from None
         self.resources.push_async_callback(browser.close)
         boundary = BrowserBoundary(domains)
         context = await boundary.create_context(browser)

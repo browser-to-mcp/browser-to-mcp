@@ -7,6 +7,7 @@ import hashlib
 import platform
 import re
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -26,6 +27,7 @@ from browser_to_mcp.browser_policy import (
     BrowserViolation,
     request_violation,
 )
+from browser_to_mcp.chromium import launch_chromium
 from browser_to_mcp.loader import LoadedWorkflow
 from browser_to_mcp.models import (
     OutputValue,
@@ -39,6 +41,7 @@ from browser_to_mcp.paging import PagingPermissionError, collect_pages
 from browser_to_mcp.records import extract_records
 from browser_to_mcp.structured_outputs import OutputValidationError, validate_outputs
 from browser_to_mcp.tracing import (
+    TRACE_STORAGE_MESSAGE,
     TraceAction,
     TraceAssertion,
     TraceError,
@@ -91,6 +94,7 @@ class WorkflowExecutionError(Exception):
     browser_version: str = "unknown"
     screenshot_path: str | None = None
     trace_path: str | None = None
+    trace_error: str | None = None
 
     def __str__(self) -> str:
         return f"{self.category}: {self.path}: {self.message}"
@@ -106,6 +110,7 @@ class ReplayResult:
     actions: tuple[ActionResult, ...]
     duration_seconds: float
     trace_path: str | None = None
+    trace_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,7 +229,7 @@ class PlaywrightReplayEngine:
         failure_screenshot_path: Path | None,
     ) -> EngineResult:
         async with self._playwright_factory() as playwright:
-            browser = await playwright.chromium.launch(headless=True)
+            browser = await launch_chromium(playwright, headless=True)
             browser_version = getattr(browser, "version", "unknown")
             try:
                 evaluation_page = None
@@ -447,7 +452,7 @@ async def replay_workflow(
         raise
     except WorkflowExecutionError as error:
         error.message = redact_text(error.message, loaded.workflow, inputs)
-        error.trace_path = _persist_trace(
+        error.trace_path, error.trace_error = _persist_trace(
             trace_dir,
             run_id,
             loaded,
@@ -470,7 +475,7 @@ async def replay_workflow(
             "replay",
             "Browser operation timed out.",
         )
-        execution_error.trace_path = _persist_trace(
+        execution_error.trace_path, execution_error.trace_error = _persist_trace(
             trace_dir,
             run_id,
             loaded,
@@ -491,7 +496,7 @@ async def replay_workflow(
             "replay",
             redact_text(_runtime_message(error), loaded.workflow, inputs),
         )
-        execution_error.trace_path = _persist_trace(
+        execution_error.trace_path, execution_error.trace_error = _persist_trace(
             trace_dir,
             run_id,
             loaded,
@@ -507,7 +512,7 @@ async def replay_workflow(
         )
         raise execution_error from error
 
-    trace_path = _persist_trace(
+    trace_path, trace_error = _persist_trace(
         trace_dir,
         run_id,
         loaded,
@@ -527,6 +532,7 @@ async def replay_workflow(
         actions=actions,
         duration_seconds=monotonic() - started_at,
         trace_path=trace_path,
+        trace_error=trace_error,
     )
 
 
@@ -544,11 +550,11 @@ def _persist_trace(
     browser_version: str,
     error: WorkflowExecutionError | None = None,
     evaluation_fixture_sha256: str | None = None,
-) -> str | None:
-    """Build and write one trace, returning its path when persistence is enabled."""
+) -> tuple[str | None, str | None]:
+    """Return a saved trace path or a safe diagnostic for storage failure."""
 
     if trace_dir is None:
-        return None
+        return None, None
 
     finished_at = datetime.now(UTC)
     trace = WorkflowTrace(
@@ -616,7 +622,14 @@ def _persist_trace(
         ),
         screenshots=[error.screenshot_path] if error and error.screenshot_path else [],
     )
-    return str(write_trace(trace, trace_dir, run_id))
+    try:
+        return str(write_trace(trace, trace_dir, run_id)), None
+    except OSError:
+        if error and error.screenshot_path:
+            with suppress(OSError):
+                Path(error.screenshot_path).unlink(missing_ok=True)
+            error.screenshot_path = None
+        return None, TRACE_STORAGE_MESSAGE
 
 
 def _failure_screenshot_path(trace_dir: Path | None, run_id: str) -> Path | None:
@@ -975,7 +988,4 @@ def evaluate_success_assertions(
 
 
 def _runtime_message(error: Exception) -> str:
-    message = str(error)
-    if "Executable doesn't exist" in message:
-        return "Chromium is not installed. Run 'uv run playwright install chromium'."
-    return message or error.__class__.__name__
+    return str(error) or error.__class__.__name__

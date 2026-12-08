@@ -117,6 +117,23 @@ def test_replay_rejects_missing_input_before_browser_start(
     assert Path(result["trace_path"]).exists()
 
 
+def test_replay_command_keeps_input_error_when_trace_directory_is_unusable(tmp_path, capsys):
+    trace_dir = tmp_path / "file"
+    trace_dir.touch()
+
+    assert run(["replay", str(WORKFLOW_PATH), "--trace-dir", str(trace_dir)]) == 2
+
+    captured = capsys.readouterr()
+    assert not captured.out
+    message = json.loads(captured.err)
+    assert message["category"] == "input"
+    assert message["path"] == "inputs.query"
+    assert message["message"] == "A required input was not provided."
+    assert "Could not save the replay trace" in message["trace_error"]
+    assert "trace_path" not in message
+    assert trace_dir.is_file()
+
+
 def test_replay_command_reports_structured_action_results(
     monkeypatch, capsys: CaptureFixture[str]
 ) -> None:

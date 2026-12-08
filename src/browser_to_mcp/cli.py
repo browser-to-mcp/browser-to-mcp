@@ -278,6 +278,7 @@ def _replay(
             error.path,
             error.message,
             trace_path=error.trace_path,
+            trace_error=error.trace_error,
         )
         return 2 if error.category.value == "input" else 1
 
@@ -289,6 +290,7 @@ def _replay(
                 "manifest_digest": result.manifest_digest,
                 "outputs": result.outputs,
                 "trace_path": result.trace_path,
+                **({"trace_error": result.trace_error} if result.trace_error else {}),
                 "actions": [
                     {
                         "step_id": action.step_id,
@@ -351,6 +353,7 @@ def _print_error(
     path: str,
     message: str,
     trace_path: str | None = None,
+    trace_error: str | None = None,
 ) -> None:
     """Write one structured command error to stderr."""
 
@@ -362,6 +365,8 @@ def _print_error(
     }
     if trace_path is not None:
         payload["trace_path"] = trace_path
+    if trace_error is not None:
+        payload["trace_error"] = trace_error
     print(
         json.dumps(payload),
         file=sys.stderr,

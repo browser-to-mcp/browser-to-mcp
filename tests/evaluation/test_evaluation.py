@@ -70,6 +70,35 @@ def test_exact_independent_results_types_paging_and_negatives(evaluation_site, t
         shutil.copytree(args[2], target)
 
 
+def test_evaluate_reports_trace_storage_failure_without_approving(
+    evaluation_site, tmp_path, monkeypatch, capsys
+):
+    trace_write = Mock(side_effect=OSError("simulated disk error"))
+    monkeypatch.setattr("browser_to_mcp.replay.write_trace", trace_write)
+    workflow, plan, pin = setup(tmp_path, evaluation_site)
+    directory = tmp_path / "attempt"
+
+    assert run(
+        [
+            "evaluate",
+            str(workflow),
+            str(plan),
+            "--suite-sha256",
+            pin,
+            "--evidence-dir",
+            str(directory),
+        ]
+    ) == 2
+
+    error = json.loads(capsys.readouterr().err)
+    assert error["category"] == "trace_storage"
+    assert "Could not save the replay trace" in error["message"]
+    trace_write.assert_called_once()
+    report = json.loads((directory / "report.json").read_text())
+    assert report["eligible"] is False
+    assert all(item["status"] == "untested" for item in report["observations"])
+
+
 @pytest.mark.parametrize(
     "mutation",
     [

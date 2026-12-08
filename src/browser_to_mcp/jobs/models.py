@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
+from browser_to_mcp.chromium import LAUNCH_MESSAGES
 
 
 class State(StrEnum):
@@ -75,6 +76,7 @@ class Question(ClosedModel):
 
 
 MESSAGES = {
+    **LAUNCH_MESSAGES,
     "invalid_task": (
         "Supply a name, concrete starting URL, allowed domains, task description, "
         "input definitions, and output fields. Use public data only. "

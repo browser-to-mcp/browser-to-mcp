@@ -7,6 +7,7 @@ from pathlib import Path
 
 from browser_to_mcp.compiler import SchemaCompilationError
 from browser_to_mcp.jobs.models import BuildReport, JobError
+from browser_to_mcp.tracing import TraceStorageError
 
 from .service import evaluate, read_json, verify_evaluation
 
@@ -59,6 +60,12 @@ def run_evaluation(namespace):
             )
         print(report.model_dump_json())
         return 0 if report.eligible else 1
+    except TraceStorageError as error:
+        print(
+            json.dumps({"status": "error", "category": error.code, "message": str(error)}),
+            file=sys.stderr,
+        )
+        return 2
     except (OSError, ValueError, JobError, TimeoutError, SchemaCompilationError, RecursionError):
         # Parsers may quote page values. Details belong in the private local evidence.
         print(

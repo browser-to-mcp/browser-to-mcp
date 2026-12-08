@@ -24,6 +24,7 @@ from browser_to_mcp.jobs.store import JobStore
 from browser_to_mcp.jobs.worker import work, worker_lock
 from browser_to_mcp.library.store import Library
 from browser_to_mcp.replay import replay_workflow
+from browser_to_mcp.tracing import TraceStorageError
 
 
 class InterfaceError(ValueError):
@@ -237,13 +238,18 @@ class Interface:
                     (key,),
                 )
             raise
-        except Exception:
+        except Exception as error:
+            message = (
+                str(error)
+                if isinstance(error, TraceStorageError)
+                else "The operation failed. Inspect the plan, inputs, permissions and "
+                "retained evidence. Correct the problem and start a new attempt."
+            )
             with self.db() as db:
                 db.execute(
-                    "UPDATE operations SET state='failed',error='The operation "
-                    "failed. Inspect the plan, inputs, permissions and retained "
-                    "evidence; correct and start a new attempt.' WHERE id=? AND state!='cancelled'",
-                    (key,),
+                    "UPDATE operations SET state='failed',error=? "
+                    "WHERE id=? AND state!='cancelled'",
+                    (message, key),
                 )
 
     def _import(self, args):
@@ -411,6 +417,7 @@ class Interface:
                     "publication": vars_publication(loaded),
                     "outputs": result.outputs,
                     "trace_path": result.trace_path,
+                    **({"trace_error": result.trace_error} if result.trace_error else {}),
                     "duration_seconds": result.duration_seconds,
                 }
             except Exception as error:
@@ -424,6 +431,7 @@ class Interface:
                         "path": error.path,
                         "message": error.message,
                         "trace_path": error.trace_path,
+                        **({"trace_error": error.trace_error} if error.trace_error else {}),
                     }
                 raise
 

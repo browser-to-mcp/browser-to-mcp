@@ -166,6 +166,7 @@ def _output_model(loaded: LoadedWorkflow) -> type[BaseModel]:
         manifest_digest=(Literal[loaded.manifest_digest], ...),
         outputs=(outputs_model, ...),
         trace_path=(StrictStr | None, ...),
+        trace_error=(StrictStr | None, None),
         duration_seconds=(StrictFloat, Field(..., ge=0)),
     )
 

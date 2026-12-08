@@ -16,6 +16,7 @@ from browser_to_mcp.browser_policy import (
 from browser_to_mcp.browser_policy import (
     is_allowed_url as _is_allowed_url,
 )
+from browser_to_mcp.chromium import LAUNCH_MESSAGES
 from browser_to_mcp.models import Permissions
 
 DRAFT_SUFFIX = ".recording.json"
@@ -68,6 +69,7 @@ class Press(DraftModel):
 
 
 DIAGNOSTICS = {
+    **LAUNCH_MESSAGES,
     **MESSAGES,
     "sensitive_field": "Sensitive field detected. Capture stopped; its value was refused.",
     "sensitive_value": "Potential secret detected. Capture stopped; the value was refused.",

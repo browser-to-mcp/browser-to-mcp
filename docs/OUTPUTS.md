@@ -148,7 +148,11 @@ assertion: outputs.stock_count: Output must contain a JSON integer.
 
 CLI reports a failed run (exit code 1); MCP returns `isError: true` with the
 same category, path, and message. Both include a failed trace reference when
-tracing is enabled. Invalid page values are not echoed in conversion errors.
+a trace is saved. If trace storage fails, the CLI and MCP responses include
+`trace_error` alongside the original workflow error or successful outputs.
+A successful response has a null `trace_path` in this case. Independent
+evaluation requires a saved trace and reports the `trace_storage` error when
+it cannot save that evidence. Invalid page values are omitted from conversion errors.
 The browser actions may have completed even though final output validation
 failed; the trace status is still `failed`. A selector or browser failure keeps
 its existing `runtime` category and step path.

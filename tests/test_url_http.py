@@ -149,9 +149,15 @@ def test_server_receives_exact_input_and_fixed_url_structure(
     assert outputs["fragment"] == "#fixed"
 
 
-def test_url_encoding_through_real_mcp_stdio(tmp_path: Path, echo_server: str) -> None:
+@pytest.mark.parametrize("trace_available", [True, False])
+def test_url_encoding_through_real_mcp_stdio(
+    tmp_path: Path, echo_server: str, trace_available: bool
+) -> None:
     write_workflow(tmp_path, echo_server + "/lookup/{{query}}/details?q={{query}}#fixed")
     value = "C++ & tools / 日本語 #2 %2F"
+    trace_dir = tmp_path / "traces"
+    if not trace_available:
+        trace_dir.touch()
 
     async def invoke():
         parameters = StdioServerParameters(
@@ -163,7 +169,7 @@ def test_url_encoding_through_real_mcp_stdio(tmp_path: Path, echo_server: str) -
                 "--workflow-dir",
                 str(tmp_path),
                 "--trace-dir",
-                str(tmp_path / "traces"),
+                str(trace_dir),
             ],
             env={key: os.environ[key] for key in ["PLAYWRIGHT_BROWSERS_PATH"] if key in os.environ},
         )
@@ -179,3 +185,9 @@ def test_url_encoding_through_real_mcp_stdio(tmp_path: Path, echo_server: str) -
     assert observed["segments"] == ["", "lookup", value, "details"]
     assert observed["host"] == urlsplit(echo_server).netloc
     assert result.structuredContent["outputs"]["fragment"] == "#fixed"
+    if trace_available:
+        assert Path(result.structuredContent["trace_path"]).is_file()
+        assert "trace_error" not in result.structuredContent
+    else:
+        assert result.structuredContent["trace_path"] is None
+        assert "Could not save the replay trace" in result.structuredContent["trace_error"]

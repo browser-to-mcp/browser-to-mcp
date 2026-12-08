@@ -1129,3 +1129,36 @@ def test_replay_preserves_non_sensitive_failure_screenshots(monkeypatch, tmp_pat
     trace = json.loads(Path(error.value.trace_path).read_text(encoding="utf-8"))
     assert trace["error"]["screenshot_path"] in trace["screenshots"]
     assert Path(trace["error"]["screenshot_path"]).read_bytes() == b"png-test-data"
+
+
+def test_failed_trace_publish_leaves_no_partial_trace_or_screenshot(monkeypatch, tmp_path):
+    replace = Mock(side_effect=OSError("simulated filesystem error"))
+    monkeypatch.setattr(Path, "replace", replace)
+    context = FakeContext(ScreenshotPage())
+    patch_playwright(monkeypatch, FakeChromium(browser=FakeBrowser(context)))
+    loaded = load_workflow(WORKFLOW_PATH)
+
+    with pytest.raises(WorkflowExecutionError) as failure:
+        asyncio.run(replay_module.replay_workflow(loaded, ["query=public"], tmp_path))
+
+    assert failure.value.path == "steps.search"
+    assert failure.value.trace_path is None
+    assert failure.value.screenshot_path is None
+    assert "Could not save the replay trace" in failure.value.trace_error
+    assert context.closed
+    replace.assert_called_once()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_trace_storage_failure_preserves_cancellation(monkeypatch, tmp_path):
+    cancel = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(PlaywrightReplayEngine, "run", cancel)
+    invalid_directory = tmp_path / "file"
+    invalid_directory.touch()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            replay_module.replay_workflow(
+                load_workflow(WORKFLOW_PATH), ["query=mcp"], invalid_directory
+            )
+        )

@@ -17,13 +17,13 @@ LAUNCH_MESSAGES = {
 
 _SANDBOX_DISABLING_FLAGS = frozenset(
     {
-        "--disable-gpu-sandbox",
-        "--disable-namespace-sandbox",
-        "--disable-seccomp-filter-sandbox",
-        "--disable-setuid-sandbox",
-        "--no-sandbox",
-        "--no-sandbox-and-elevated",
-        "--single-process",
+        "disable-gpu-sandbox",
+        "disable-namespace-sandbox",
+        "disable-seccomp-filter-sandbox",
+        "disable-setuid-sandbox",
+        "no-sandbox",
+        "no-sandbox-and-elevated",
+        "single-process",
     }
 )
 
@@ -43,7 +43,7 @@ async def launch_chromium(
     channel: str | None = None,
     args: Sequence[str] = (),
 ) -> Browser:
-    switches = {arg.strip().partition("=")[0].lower() for arg in args}
+    switches = {arg.strip().lstrip("-/").partition("=")[0].lower() for arg in args}
     if switches & _SANDBOX_DISABLING_FLAGS:
         raise ChromiumLaunchError("chromium_arguments")
     try:

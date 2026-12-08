@@ -56,6 +56,12 @@ behavior. Future builder integration is specified at the end of this guide.
 | Saved accounts or browser profiles | Unsupported; no saved state loaded | Same |
 
 The page guard runs before site scripts to refuse unsupported capability APIs.
+Chromium's built-in sandbox is enabled for recording, preview, replay, build
+jobs, and native WebMCP discovery. Use a non-root account on Linux and a host or
+container that lets Chromium create its sandbox. If startup fails, check
+[Playwright's container requirements](https://playwright.dev/python/docs/docker#crawling-and-scraping)
+or your operating system's restrictions on user namespaces.
+
 HTTP and WebSocket routing is installed on the context, including auxiliary
 pages. Frames may create local document content before their attachment is
 reported, but their network requests cannot pass the original-page check.

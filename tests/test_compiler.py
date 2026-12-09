@@ -75,7 +75,14 @@ def test_compiled_output_model_maps_declared_fields_and_provenance() -> None:
         "duration_seconds": 0.125,
     }
 
-    assert compiled.output_model.model_validate(result).model_dump(mode="json") == result
+    validated = compiled.output_model.model_validate(result)
+    assert validated.trace_error is None
+    assert validated.model_dump(mode="json", exclude_unset=True) == result
+    with_trace_error = {**result, "trace_error": "Could not save the replay trace."}
+    assert (
+        compiled.output_model.model_validate(with_trace_error).model_dump(mode="json")
+        == with_trace_error
+    )
     assert compiled.output_schema["properties"]["outputs"]["$ref"].endswith("Outputs")
     outputs_schema = compiled.output_schema["$defs"]["HnSearchOutputs"]
     assert outputs_schema["additionalProperties"] is False

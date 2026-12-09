@@ -11,7 +11,8 @@ permissions:
 jobs:
   pytest:
     name: Pytest
-    runs-on: ubuntu-latest
+    # Playwright's Chromium needs unprivileged user namespaces for its sandbox.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -19,6 +20,10 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --all-groups
       - run: uv run playwright install --with-deps chromium
+      - name: Verify sandboxed Chromium starts
+        env:
+          DEBUG: pw:browser
+        run: uv run python scripts/check_chromium_sandbox.py
       - name: Unit and existing browser checks
         env:
           BROWSER_TO_MCP_EVALUATION_EVIDENCE: reports/evaluation

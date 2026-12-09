@@ -11,7 +11,8 @@ permissions:
 jobs:
   package:
     name: Build and publish pre-release
-    runs-on: ubuntu-latest
+    # Playwright's Chromium needs unprivileged user namespaces for its sandbox.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -19,6 +20,10 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --all-groups
       - run: uv run playwright install --with-deps chromium
+      - name: Verify sandboxed Chromium starts
+        env:
+          DEBUG: pw:browser
+        run: uv run python scripts/check_chromium_sandbox.py
       - run: uv run pytest
       - run: uv run ruff check .
       - run: uv run python scripts/readiness_report.py --runs 10

@@ -442,7 +442,9 @@ def test_real_cli_mcp_and_trace_agree(paging_site, tmp_path, capsys, transport):
         "collection": {"pages_read": 1, "complete": False, "stop_reason": "page_limit"},
     }
     model = compile_workflow(loaded).output_model
-    model.model_validate({key: response[key] for key in model.model_fields})
+    assert "trace_error" not in response
+    output = {key: value for key, value in response.items() if key in model.model_fields}
+    model.model_validate(output)
     trace = json.loads(Path(response["trace_path"]).read_text())
     assert trace["outputs"] == response["outputs"]
     assert trace["metadata"]["manifest_digest"] == loaded.manifest_digest

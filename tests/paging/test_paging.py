@@ -443,7 +443,8 @@ def test_real_cli_mcp_and_trace_agree(paging_site, tmp_path, capsys, transport):
     }
     model = compile_workflow(loaded).output_model
     assert "trace_error" not in response
-    model.model_validate({key: value for key, value in response.items() if key in model.model_fields})
+    output = {key: value for key, value in response.items() if key in model.model_fields}
+    model.model_validate(output)
     trace = json.loads(Path(response["trace_path"]).read_text())
     assert trace["outputs"] == response["outputs"]
     assert trace["metadata"]["manifest_digest"] == loaded.manifest_digest

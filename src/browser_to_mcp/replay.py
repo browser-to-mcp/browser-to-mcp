@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import platform
 import re
 from collections.abc import Callable
@@ -371,7 +372,14 @@ def _parse_input_value(name: str, value: str, definition: WorkflowInput) -> obje
         if definition.type == "integer":
             return int(value)
         if definition.type == "number":
-            return float(value)
+            number = float(value)
+            if not math.isfinite(number):
+                raise WorkflowExecutionError(
+                    ExecutionFailureCategory.INPUT,
+                    f"inputs.{name}",
+                    "Input must be a finite number.",
+                )
+            return number
         if definition.type == "boolean" and value.lower() in {"true", "false"}:
             return value.lower() == "true"
     except ValueError as error:

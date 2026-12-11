@@ -117,6 +117,34 @@ def test_replay_rejects_missing_input_before_browser_start(
     assert Path(result["trace_path"]).exists()
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e999", "-1e999"])
+def test_replay_rejects_non_finite_numbers_before_browser_start(
+    tmp_path: Path,
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+) -> None:
+    workflow = tmp_path / "numeric.yaml"
+    workflow.write_text(
+        WORKFLOW_PATH.read_text(encoding="utf-8")
+        .replace("    type: string", "    type: number", 1)
+        .replace("    min_length: 1\n", "", 1),
+        encoding="utf-8",
+    )
+    browser_start = Mock(side_effect=AssertionError("Invalid input must not start Playwright."))
+    monkeypatch.setattr("browser_to_mcp.replay.async_playwright", browser_start)
+
+    args = ["replay", str(workflow), "--input", f"query={value}"]
+    assert run([*args, "--trace-dir", str(tmp_path / "traces")]) == 2
+
+    result = json.loads(capsys.readouterr().err)
+    assert result["status"] == "failed"
+    assert result["category"] == "input"
+    assert result["path"] == "inputs.query"
+    assert result["message"] == "Input must be a finite number."
+    browser_start.assert_not_called()
+
+
 def test_replay_command_keeps_input_error_when_trace_directory_is_unusable(tmp_path, capsys):
     trace_dir = tmp_path / "file"
     trace_dir.touch()

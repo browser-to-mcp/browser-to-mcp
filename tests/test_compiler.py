@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from browser_to_mcp.compiler import (
+    CompiledWorkflow,
     SchemaCompilationError,
     compile_workflow,
     compile_workflows,
@@ -132,6 +133,53 @@ def test_compiler_maps_all_supported_primitive_types() -> None:
         "ratio": "number",
         "enabled": "boolean",
     }
+
+
+@pytest.fixture
+def numeric_contract() -> CompiledWorkflow:
+    source = load_workflow(WORKFLOW_PATH)
+    workflow = source.workflow.model_copy(
+        update={
+            "inputs": {
+                "ratio": WorkflowInput(type="number"),
+                "offset": WorkflowInput(type="number", required=False),
+            }
+        }
+    )
+    return compile_workflow(LoadedWorkflow(workflow, source.manifest_digest))
+
+
+@pytest.mark.parametrize("field", ["ratio", "offset"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_compiled_input_model_rejects_non_finite_numbers(
+    numeric_contract, field: str, value: float
+) -> None:
+    with pytest.raises(ValidationError) as error:
+        numeric_contract.input_model.model_validate({"ratio": 1, field: value})
+
+    assert [(e["loc"], e["type"]) for e in error.value.errors()] == [
+        ((field,), "finite_number")
+    ]
+
+
+@pytest.mark.parametrize("value", ["1e999", "-1e999"])
+def test_compiled_input_model_rejects_json_number_overflow(numeric_contract, value: str) -> None:
+    with pytest.raises(ValidationError) as error:
+        numeric_contract.input_model.model_validate_json(f'{{"ratio": {value}}}')
+
+    assert error.value.errors()[0]["loc"] == ("ratio",)
+    assert error.value.errors()[0]["type"] == "finite_number"
+
+
+def test_compiled_input_model_preserves_finite_and_optional_numbers(numeric_contract) -> None:
+    model = numeric_contract.input_model
+    validated = model.model_validate({"ratio": 1, "offset": -1250.5})
+    assert validated.model_dump() == {"ratio": 1.0, "offset": -1250.5}
+    assert model.model_validate({"ratio": 0}).offset is None
+    assert model.model_validate({"ratio": 0, "offset": None}).offset is None
+    with pytest.raises(ValidationError) as error:
+        model.model_validate({"ratio": "1.25"})
+    assert error.value.errors()[0]["loc"] == ("ratio",)
 
 
 def test_compiler_rejects_generated_name_collisions() -> None:

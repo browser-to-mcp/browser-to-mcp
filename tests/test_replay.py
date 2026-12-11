@@ -395,6 +395,7 @@ def test_parse_input_pairs_rejects_duplicate_input() -> None:
     [
         ("integer", "42", 42),
         ("number", "1.25", 1.25),
+        ("number", "-1.25e3", -1250.0),
         ("boolean", "true", True),
     ],
 )

@@ -133,6 +133,8 @@ def _input_model(workflow: Workflow) -> type[StrictArguments]:
     for name, definition in workflow.inputs.items():
         _validate_field_name(name, f"inputs.{name}")
         annotation = _type_for(definition.type, f"inputs.{name}.type")
+        if definition.type == "number":
+            annotation = Annotated[annotation, Field(allow_inf_nan=False)]
         default: Any = ...
         if name in limits:
             annotation = Annotated[annotation, Field(ge=1, le=limits[name])]

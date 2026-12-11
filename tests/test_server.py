@@ -246,6 +246,24 @@ def test_server_rejects_invalid_inputs_before_invocation(arguments: dict[str, ob
         asyncio.run(server.call_tool("hn_search", arguments))
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_server_rejects_non_finite_numbers_before_replay(
+    monkeypatch: pytest.MonkeyPatch, value: float
+) -> None:
+    source = load_workflow(WORKFLOW_PATH)
+    workflow = source.workflow.model_copy(
+        update={"inputs": {"query": WorkflowInput(type="number")}}
+    )
+    replay = Mock(side_effect=AssertionError("Invalid input must not reach replay."))
+    monkeypatch.setattr(server_module, "replay_workflow", replay)
+    server = create_server([LoadedWorkflow(workflow, manifest_digest(workflow))])
+
+    with pytest.raises(ToolError, match=r"(?s)query.*finite number"):
+        asyncio.run(server.call_tool("hn_search", {"query": value}))
+
+    replay.assert_not_called()
+
+
 def test_server_returns_redacted_structured_replay_errors(monkeypatch) -> None:
     source = load_workflow(WORKFLOW_PATH)
     workflow = source.workflow.model_copy(

@@ -16,7 +16,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-![The local demo reads two catalog pages, removes a duplicate, and returns three products through MCP.](docs/assets/catalog-demo.svg)
+![The collect_catalog MCP tool reads two pages and returns three notebooks with prices. The green notebook appears on both pages and only once in the result.](docs/assets/catalog-demo.svg)
 
 Record a public lookup or write a YAML workflow. Your assistant can call it
 through the [Model Context Protocol](https://modelcontextprotocol.io/) and get

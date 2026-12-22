@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="308" viewBox="0 0 1024 308" role="img" aria-labelledby="title desc">
+  <title id="title">Two catalog pages become one MCP result</title>
+  <desc id="desc">Green Notebook appears on both pages. The collect_catalog tool returns the three unique notebooks, including the one with a zero price.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".7">
+      <stop stop-color="#16233a"/>
+      <stop offset="1" stop-color="#081622"/>
+    </linearGradient>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1" fill="#829dbb" opacity=".22"/>
+    </pattern>
+    <g id="book">
+      <rect x="0" y="-15" width="23" height="29" rx="3" fill="currentColor"/>
+      <path d="M5 -14v27" stroke="#081622" stroke-opacity=".36" stroke-width="2"/>
+      <path d="M9 -8h10" stroke="#fff" stroke-opacity=".78" stroke-width="2"/>
+      <path d="M4 11h17" stroke="#fff" stroke-opacity=".76" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g id="page">
+      <rect width="360" height="119" rx="11" fill="#f4f7fa"/>
+      <path d="M0 29V11Q0 0 11 0H349Q360 0 360 11V29Z" fill="#dfe8f2"/>
+      <g fill="#8fa5bf">
+        <circle cx="17" cy="15" r="3.5"/><circle cx="29" cy="15" r="3.5"/><circle cx="41" cy="15" r="3.5"/>
+      </g>
+      <path d="M16 74H344" stroke="#d8e0ec"/>
+    </g>
+  </defs>
+  <rect width="1024" height="308" rx="18" fill="url(#bg)"/>
+  <rect width="1024" height="308" rx="18" fill="url(#grid)"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif">
+    <g transform="translate(34 27)" font-size="18" font-weight="500" fill="#192d48">
+      <use xlink:href="#page"/>
+      <use xlink:href="#page" y="135"/>
+      <g font-size="14" font-weight="600" letter-spacing="1" fill="#425770" text-anchor="middle">
+        <text x="180" y="20">CATALOG  /  PAGE 1</text>
+        <text x="180" y="155">CATALOG  /  PAGE 2</text>
+      </g>
+      <use xlink:href="#book" x="18" y="52" color="#438af0"/>
+      <use xlink:href="#book" x="18" y="97" color="#20a778"/>
+      <use xlink:href="#book" x="18" y="187" color="#20a778"/>
+      <use xlink:href="#book" x="18" y="232" color="#ed675c"/>
+      <text x="56" y="58">Blue Notebook</text>
+      <text x="56" y="103">Green Notebook</text>
+      <text x="56" y="193">Green Notebook</text>
+      <text x="56" y="238">Red Notebook</text>
+      <g text-anchor="end">
+        <text x="339" y="58">£12.50</text>
+        <text x="339" y="103">£0.00</text>
+        <text x="339" y="193">£0.00</text>
+        <text x="339" y="238">£9.75</text>
+      </g>
+    </g>
+    <g stroke="#62dfbf" stroke-width="2" fill="none">
+      <path d="M394 86H425C465 86 445 154 481 154H567"/>
+      <path d="M394 222H425C465 222 445 154 481 154"/>
+      <path d="M558 146L567 154L558 162" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g fill="#62dfbf">
+      <circle cx="394" cy="86" r="4"/><circle cx="394" cy="222" r="4"/>
+      <rect x="472" y="134" width="74" height="40" rx="10"/>
+    </g>
+    <text x="509" y="161" fill="#062c31" font-size="18" font-weight="700" text-anchor="middle">MCP</text>
+    <g transform="translate(586 27)">
+      <rect width="404" height="254" rx="12" fill="#101e2d" stroke="#435774" stroke-width="1.5"/>
+      <path d="M0 57H404M0 202H404" stroke="#344960"/>
+      <text x="22" y="36" fill="#69e2c5" font-family="Menlo, Consolas, monospace" font-size="21" font-weight="600">collect_catalog</text>
+      <g font-size="19" fill="#f1f6ff" font-weight="500">
+        <circle cx="26" cy="88" r="5" fill="#689eff"/>
+        <circle cx="26" cy="130" r="5" fill="#46d8a7"/>
+        <circle cx="26" cy="172" r="5" fill="#ff7e73"/>
+        <text x="43" y="95">Blue Notebook</text>
+        <text x="43" y="137">Green Notebook</text>
+        <text x="43" y="179">Red Notebook</text>
+        <g font-family="Menlo, Consolas, monospace" text-anchor="end" fill="#ccdced">
+          <text x="381" y="95">£12.50</text>
+          <text x="381" y="137">£0.00</text>
+          <text x="381" y="179">£9.75</text>
+        </g>
+      </g>
+      <path d="M22 229l5 5 10-12" stroke="#62dfbf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <text x="48" y="234" fill="#69e2c5" font-size="17" font-weight="600">3 products  ·  2 pages  ·  Complete</text>
+    </g>
+  </g>
+</svg>

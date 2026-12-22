@@ -1,28 +1,14 @@
-# Check the first-run experience
+# Turn a recorded book lookup into an MCP tool
 
-## Current evidence
-
-The project owner reported on 2026-10-21 that they had checked the experience
-and that it looked good so far. They did not provide a measured duration,
-installation time, or whether the tester was unfamiliar with the code.
-That feedback is useful, but it does not establish the under-ten-minute target.
-
-Automated results are **observed by automated software using real Chromium and
-a real MCP server**. The software uses actual recordings, page clicks, saved
-workflows, and MCP calls. Scripted answers guide the terminal prompts. The
-[verification guide](JOURNEY_CHECKS.md) explains how to reproduce the results and
-where to find the measured report. The automated time to the first correct result
-is not a measurement of how quickly a new person can follow the guide.
-
-Status: **independent newcomer timing is not measured**. Issues #48 and #41 must
-remain open until that requirement has evidence, or the project owner explicitly
-changes the acceptance criteria. No successful human walkthrough is claimed.
+Record a lookup for *A Light in the Attic*, then call the tool with a different
+book. A successful run returns *Shakespeare's Sonnets* and £20.66. Everything
+after setup runs on your computer.
 
 ## A walkthrough without an external website
 
-Use a clean checkout. Installation commands are in [DEMO.md](DEMO.md). Measure
-installation time separately. With dependencies and Chromium installed, start
-the task timer, then start this local catalog in a terminal and keep it running:
+Follow the [setup instructions](DEMO.md#set-up-a-clean-checkout) first.
+If you're timing the walkthrough, measure installation separately and start
+the task timer now. Start this catalog in a terminal and keep it running.
 
 ```bash
 uv run python tests/authoring/catalog.py --port 8765
@@ -95,7 +81,10 @@ trace. An empty `product_slug` fails input validation before opening a browser.
 A missing MCP argument is rejected by the MCP schema before replay and therefore
 has no replay trace. Public browser failures can also save a screenshot locally.
 
-## Record the human result when available
+## Share feedback on your first run
+
+If you tried this for the first time, [open an issue](https://github.com/browser-to-mcp/browser-to-mcp/issues/new/choose)
+with any of the following details you're comfortable sharing.
 
 - Date, operating system, Python version, and commit tested.
 - Whether the contributor had used this code before.
@@ -111,3 +100,9 @@ live-site observations separate from this controlled catalog. The dated live
 recording/authoring results are in
 [the 2026-10-20 evidence](evidence/authoring-2026-10-20.json); they are not a
 newcomer timing exercise or a promise about other websites.
+
+The project owner tried the walkthrough on 2026-10-21 without recording a
+duration. [Automated checks](JOURNEY_CHECKS.md) use scripted answers, real
+Chromium, and an MCP server. Timing by an independent newcomer remains open
+in [#48](https://github.com/browser-to-mcp/browser-to-mcp/issues/48) and
+[#41](https://github.com/browser-to-mcp/browser-to-mcp/issues/41).

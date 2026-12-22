@@ -5,11 +5,19 @@ build-backend = "hatchling.build"
 [project]
 name = "browser-to-mcp"
 version = "0.0.1a1"
-description = "Turn reviewed browser workflows into typed, reliable MCP tools."
+description = "Turn read-only browser workflows into typed, reusable MCP tools."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Browser to MCP" }]
+keywords = ["mcp", "playwright", "browser-automation", "web-extraction"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
 dependencies = [
   "httpx>=0.28,<1",
   "mcp>=1.27,<2",
@@ -17,6 +25,12 @@ dependencies = [
   "pydantic>=2.11,<3",
   "PyYAML>=6.0.2,<7",
 ]
+
+[project.urls]
+Homepage = "https://github.com/browser-to-mcp/browser-to-mcp"
+Documentation = "https://github.com/browser-to-mcp/browser-to-mcp/tree/main/docs"
+Issues = "https://github.com/browser-to-mcp/browser-to-mcp/issues"
+Changelog = "https://github.com/browser-to-mcp/browser-to-mcp/blob/main/CHANGELOG.md"
 
 [project.scripts]
 browser-to-mcp = "browser_to_mcp.cli:main"

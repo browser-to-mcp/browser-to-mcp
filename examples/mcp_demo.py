@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -27,6 +28,11 @@ async def run_demo(
 
     server_parameters = StdioServerParameters(
         command=sys.executable,
+        # The SDK forwards a small set of environment variables by default.
+        # Respect a custom browser install without forwarding model credentials.
+        env={"PLAYWRIGHT_BROWSERS_PATH": os.environ["PLAYWRIGHT_BROWSERS_PATH"]}
+        if "PLAYWRIGHT_BROWSERS_PATH" in os.environ
+        else None,
         args=[
             "-c",
             "from browser_to_mcp.cli import main; main()",
@@ -53,7 +59,9 @@ async def run_demo(
             inputs = parse_tool_inputs(input_pairs, tool.inputSchema)
             call_result = await session.call_tool(tool_name, inputs)
             if call_result.isError:
-                raise RuntimeError(f"The {tool_name} MCP call failed.")
+                error = call_result.structuredContent or {}
+                detail = error.get("message") or "Check the workflow and browser installation."
+                raise RuntimeError(f"The {tool_name} MCP call failed. {detail}")
 
             return {
                 "tool": {

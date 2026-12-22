@@ -1,0 +1,38 @@
+name: Bug report
+description: Report unexpected behavior in a workflow, the local UI, or an MCP call.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, use the [security policy](https://github.com/browser-to-mcp/browser-to-mcp/blob/main/SECURITY.md).
+        Issues are public. Use invented data and remove tokens, private URLs, and identifying details.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: Include the smallest command or workflow that shows the problem. A local HTML example helps.
+      placeholder: "I ran the local catalog demo, then…"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect, and what happened instead?
+      description: For incorrect results, show the expected and actual fields using sample data.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your OS, Python version, project version or commit, and MCP client if applicable.
+      placeholder: "macOS, Python 3.11, commit abc1234, included demo client"
+    validations:
+      required: true
+  - type: textarea
+    id: errors
+    attributes:
+      label: Sanitized error details
+      description: Include the error category and failed step if known. Omit full traces, screenshots and dashboard URLs.
+      render: text

@@ -1,6 +1,6 @@
 # Browser and network restrictions
 
-Recording, authoring preview, CLI replay, and local MCP calls use the same
+Recording, authoring preview, task building, CLI replay, and local MCP calls use the same
 `BrowserBoundary` in `browser_policy.py`. Each session starts with a fresh
 Chromium context. A refused request or capability makes a recording incomplete
 or fails a run with `permission`. It blocks later requests in that context.
@@ -27,7 +27,7 @@ CLI and MCP replay created a different context. The differences were:
 | Sensitive URL diagnostics | Recorder used generic diagnostics | Blocked request errors could include the full URL |
 
 There is one shared context factory now. The table below states the current
-behavior. Future builder integration is specified at the end of this guide.
+behavior.
 
 ## Supported capabilities
 
@@ -138,8 +138,8 @@ services, loopback, link-local and cloud metadata destinations, validate every
 resolved address and redirect, and prevent DNS rebinding. It must not reuse the
 local mode as a hosted exception. That work belongs to #67.
 
-A future task builder (#62) must use this context factory and normal workflow
-validation for every generated candidate and test. No builder exists yet.
+The [task builder](TASK_BUILDER.md) uses this context factory through the job
+worker when it inspects the page and checks a proposal.
 `execute_steps` alone is a low-level action helper, not a protected browser
 factory. The separate native WebMCP `discover` command is an experimental page
 inspection path, not a workflow entry point or a substitute for this boundary.

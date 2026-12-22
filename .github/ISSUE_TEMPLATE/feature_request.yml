@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an improvement or describe a browser task you repeat.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please use public examples or invented data. For security concerns, follow the
+        [security policy](https://github.com/browser-to-mcp/browser-to-mcp/blob/main/SECURITY.md).
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Describe your current steps, how often you repeat them, and where you get stuck.
+      placeholder: "Every Friday I copy prices from a catalog. Some products show both an original and a sale price."
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like?
+      description: A sample input and expected output or a short walkthrough helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried?
+      description: Mention any existing workflow, API, or export that almost solves the problem.

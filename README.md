@@ -1,163 +1,120 @@
-# browser-to-mcp
+<h1 align="center">Browser to MCP</h1>
 
-Turn reviewed browser workflows into typed, read-only MCP tools.
+<p align="center"><strong>Turn a browser task into a reusable tool for your AI assistant.</strong></p>
 
-Record a public browser task, review it with `author`, or write a workflow in YAML.
-You can also [prepare a draft from a website and a written task](docs/TASK_BUILDER.md)
-through Codex/Claude MCP tools, a configured model API, or an optional local model.
-The project validates the permissions,
-runs the workflow in Chromium, and exposes each valid workflow as an MCP tool.
-Before approving a new draft, [test it against independent expected answers](docs/DRAFT_CHECKS.md).
-The report belongs to that exact draft; changing it requires new checks.
-See the [three-layout release checks](docs/RELEASE_CHECKS.md) for repeated calls
-and the remaining live-site and user checks.
-The [shared catalog tool](docs/CATALOG.md) gives approved catalogs one consistent interface.
+<p align="center">
+  <a href="https://github.com/browser-to-mcp/browser-to-mcp/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/browser-to-mcp/browser-to-mcp/actions/workflows/test.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/browser-to-mcp/browser-to-mcp/actions/workflows/lint.yml"><img alt="Lint" src="https://github.com/browser-to-mcp/browser-to-mcp/actions/workflows/lint.yml/badge.svg?branch=main"></a>
+  <a href="pyproject.toml"><img alt="Python 3.11 or newer" src="https://img.shields.io/badge/python-3.11%2B-3776ab"></a>
+  <a href="LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/license-Apache%202.0-16866a"></a>
+</p>
 
-## Quick start
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#create-a-tool">Create a tool</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+![The local demo reads two catalog pages, removes a duplicate, and returns three products through MCP.](docs/assets/catalog-demo.svg)
+
+If you keep opening the same website to look up a price or copy search results,
+save the steps once. Browser to MCP runs them in a fresh Chromium session and returns
+the fields you chose through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/).
+
+**Local, read-only alpha.** You can inspect the YAML, restrict the allowed domains,
+and test the results before sharing a tool with your assistant. Replay runs without
+a language model. Website changes can still break a workflow.
+
+## Quickstart
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git.
+The project requires Python 3.11 or newer. This example selects Python 3.11.
 
 ```bash
-uv sync --all-groups
+git clone https://github.com/browser-to-mcp/browser-to-mcp.git
+cd browser-to-mcp
+uv sync --locked --all-groups --python 3.11
 uv run playwright install chromium
+uv run python -m examples.local_demo
 ```
 
-Run a workflow directly:
+The last command starts a practice website on your machine, calls
+`collect_catalog` over a local MCP connection, then shuts both services down.
+After installation the demo needs no external website, AI account, or API key.
 
-```bash
-uv run browser-to-mcp replay workflows/hn_search.yaml --input query=python
-uv run browser-to-mcp replay workflows/wikipedia_search.yaml --input query=python
+Look for **three notebooks** in `outputs.products`. Green Notebook appears on
+both pages and should appear only once in the result. The collection summary
+in `outputs.collection` should read
+
+```json
+{"pages_read": 2, "complete": true, "stop_reason": "end"}
 ```
 
-Each run returns structured JSON with the workflow result, actions, duration,
-manifest digest, and trace path.
+The returned `trace_path` points to a local JSON record of the run.
+[Explore the demo and its failure cases](docs/PAGING.md#try-it-locally)
+or [troubleshoot setup](docs/DEMO.md#troubleshooting).
 
-## Record a demonstration
+## Connect your assistant
 
-Capture a public, read-only task in a fresh visible browser:
+The [default workflows](workflows/) expose two tools that visit live websites.
 
-```bash
-mkdir -p recordings
-uv run browser-to-mcp record https://books.toscrape.com/ \
-  --allow-domain books.toscrape.com --allow-domain ajax.googleapis.com \
-  --draft recordings/book-lookup.recording.json
-```
+| Tool | Input | Returns |
+| --- | --- | --- |
+| [`hn_search`](workflows/hn_search.yaml) | `{"query":"python"}` | Visible Hacker News results |
+| [`wikipedia_search`](workflows/wikipedia_search.yaml) | `{"query":"python"}` | Visible article or search text |
 
-Type `stop` in the terminal to save, or `cancel` to discard. An incomplete
-capture requires an explicit `save-partial` choice. The result is an unreviewed
-draft, not an MCP tool. See [the recording guide](docs/RECORDING.md) for supported
-actions, privacy, and browser boundaries.
-
-## Turn the recording into a tool
-
-```bash
-uv run browser-to-mcp author recordings/book-lookup.recording.json --output workflows/book.yaml
-```
-
-Choose reusable inputs, click page text to select outputs, and review the full
-plan before saving. Follow the [book walkthrough](docs/AUTHORING.md) for exact
-steps. Restart the MCP server after export so it can load the new tool.
-
-## Check the complete journey
-
-Follow the [local walkthrough](docs/ONBOARDING_CHECK.md) to record a book lookup
-and call it through MCP without relying on a public website. The
-[verification guide](docs/JOURNEY_CHECKS.md) explains the real-browser tests,
-thirty measured MCP runs, saved evidence, and remaining newcomer timing check.
-
-## Available workflows
-
-| Workflow | What it does |
-| --- | --- |
-| `hn_search` | Searches Hacker News and returns visible results. |
-| `wikipedia_search` | Searches Wikipedia and returns visible article or search text. |
-
-PyPI keyword search is unsupported because its search page can return a browser
-challenge. For metadata about a known package, see the
-[PyPI lookup and verification notes](docs/PILOT.md#pypi-package-search).
-
-## Use as an MCP server
-
-Start the local STDIO server:
+Configure your MCP client to launch the following command from the repository root
+over standard input and output. [Copy the client configuration](docs/DEMO.md#connect-an-mcp-client).
 
 ```bash
 uv run browser-to-mcp server --workflow-dir workflows
 ```
 
-The server normally prints nothing after startup. It waits for an MCP client
-to connect and call one of the generated tools. See
-[`docs/DEMO.md`](docs/DEMO.md) for client configuration and a complete demo.
-
-You can also run the included client example:
+A quiet terminal is expected while the server waits for a client.
+To try a live call without setting up an assistant, use the included client.
+It launches its own server.
 
 ```bash
-uv run python examples/mcp_demo.py --query python
+uv run python examples/mcp_demo.py --input query=python
 ```
 
-## How a workflow works
+## Create a tool
 
-A workflow is a YAML recipe containing:
+| Start with | How it works |
+| --- | --- |
+| [A recording](docs/ONBOARDING_CHECK.md#a-walkthrough-without-an-external-website) | Demonstrate a read-only task, choose reusable inputs, then click the fields to return. |
+| [A written task](docs/TASK_BUILDER.md) | Ask a connected assistant or configured model to draft a public lookup or listing. Review the proposed selectors and outputs. |
+| [A YAML file](docs/WORKFLOWS.md) | Define domains, steps, typed fields and success checks yourself. Start with a [book catalog](examples/catalog/books.yaml). |
 
-- typed inputs, such as `query`;
-- allowed domains and safety permissions;
-- browser actions, such as `goto`, `click`, `wait_for_text`, and `extract_text`;
-- named outputs and a success check.
+On macOS or Linux, run `uv run browser-to-mcp ui`, then open the
+[local dashboard](docs/LOCAL_INTERFACE.md) at the private URL printed in your
+terminal. You can preview drafts, test known answers, review changes, and roll back
+published versions.
 
-Every action declares its timeout, risk, retry, idempotency, and confirmation
-policy. V0 requires `retry: none` and attempts each step at most once. The
-runner blocks navigation outside the declared domains and writes a redacted
-trace for every run.
+**Choose what your client can call.** The directory server loads every valid
+workflow from its folder at startup. Keep drafts elsewhere. For tools that require
+independent tests and approval before use, run the
+[versioned library server](docs/TOOL_LIBRARY.md). Restart the server after changes.
 
-## WebMCP discovery
+## Scope and safety
 
-The separate `discover` command inspects native tools exposed by a webpage. It
-does not call those tools or convert them into workflow-backed MCP tools.
+- Use public, non-sensitive pages you have permission to automate. Review the
+  actions and domains, including subdomains. Even a click on a link can change site state.
+- Workflows can return text, typed fields, or [lists of records](docs/RECORD_OUTPUTS.md).
+  [Pagination](docs/PAGING.md) follows supported Next links within a page limit.
+  Check `complete` before treating a list as exhaustive.
+- Login, persistent sessions, form submission, payments, uploads, messaging,
+  challenge bypass, and hosted browser execution are outside the current scope.
+- Keep recordings, traces, failure screenshots, and private dashboard URLs out
+  of public issues. See the [browser policy](docs/BROWSER_POLICY.md) and
+  [security reporting guide](SECURITY.md).
 
-```bash
-uv run browser-to-mcp discover https://webmcp.sh/ \
-  --browser-arg=--enable-features=WebMCPTesting
-```
+## Get involved
 
-## Current limitations
+Try the [local walkthrough](docs/ONBOARDING_CHECK.md) and tell us where you got
+stuck. A small example of a page that returns the wrong field is especially useful.
+[Open an issue](https://github.com/browser-to-mcp/browser-to-mcp/issues/new/choose)
+or read the [contribution guide](CONTRIBUTING.md) to send a fix.
 
-This is a private, local, read-only pre-release. It currently does not provide:
-
-- hosted browsers or remote MCP transport;
-- login, persistent browser sessions, or credential storage;
-- writes, destructive actions, payments, uploads, or messaging;
-- automatic handling or bypassing of browser challenges;
-- broad coverage of arbitrary websites.
-
-The project is focused on reliable, permissioned browser workflows first.
-
-## Documentation
-
-- [`docs/DEMO.md`](docs/DEMO.md) — clean setup, MCP clients, and trace walkthroughs
-- [`docs/PRODUCT_SPEC.md`](docs/PRODUCT_SPEC.md) — product behavior and boundaries
-- [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) — safety declarations, retry policy, and URL input rules
-- [`docs/BROWSER_POLICY.md`](docs/BROWSER_POLICY.md) — shared browser restrictions and migration steps
-- [`docs/OUTPUTS.md`](docs/OUTPUTS.md) — named fields, result types, parsing, and failure behavior
-- [`docs/BUILD_JOBS.md`](docs/BUILD_JOBS.md) — follow draft jobs, answer questions, cancel work, and set limits
-- [`docs/PAGING.md`](docs/PAGING.md) — follow Next links, remove duplicates, and report completion or limits
-- [`docs/RECORD_OUTPUTS.md`](docs/RECORD_OUTPUTS.md) — product rows, typed records, empty results, and a local example
-- [`docs/RECORDING.md`](docs/RECORDING.md) — browser recording, draft format, and safe save/cancel flow
-- [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md) — implementation roadmap
-- [`docs/PILOT.md`](docs/PILOT.md) — selected recorder task, examples, and test-page requirements
-- [`docs/THREE_SITE_PILOT.md`](docs/THREE_SITE_PILOT.md) — proposed catalog trial, fixed test cases, and open user research
-- [`docs/READINESS.md`](docs/READINESS.md) — readiness checks and measurements
-- [`docs/RELEASE.md`](docs/RELEASE.md) — release preparation
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — development workflow
-- [`SECURITY.md`](SECURITY.md) — security reports
-
-The implementation follows the [browser-to-mcp specification](https://browser-to-mcp.github.io/spec/).
-
-## Versioned local tools
-
-Use `browser-to-mcp library` to import, test, review, publish, retire and roll back
-local tool versions. `library server` exposes only approved published versions.
-See [the tool library guide](docs/TOOL_LIBRARY.md) for migration, review and restart instructions.
-
-## Local browser interface
-
-Run `uv run browser-to-mcp ui` and open the private local URL printed in the
-terminal. Create tasks, answer questions, preview results, evaluate independent
-checks, review and publish tools, and inspect run history. See the
-[local interface guide](docs/LOCAL_INTERFACE.md) for modes, MCP setup and limits.
+[Documentation](docs/README.md) · [Roadmap](docs/BUILD_PLAN.md) · [Changelog](CHANGELOG.md) · [Apache 2.0 license](LICENSE)

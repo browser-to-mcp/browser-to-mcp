@@ -1,16 +1,22 @@
 # Changelog
 
-## 0.0.1a1 - 2026-07-27
-
-- Published the first private V0 pre-release for repository collaborators.
-- Included the reproducible Hacker News workflow, local MCP demonstration,
-  redacted trace format, and read-only policy boundary.
-- Added the clean-checkout demo, contribution guide, security policy, and
-  release checklist.
-- Added explicit waiting for asynchronously rendered Hacker News results and
-  tag-driven distribution packaging.
-
 ## Unreleased
+
+### Getting started
+
+- Add a [local catalog demo](examples/local_demo.py) with a complete MCP call,
+  three sample products, and a saved trace. The demo client now respects
+  `PLAYWRIGHT_BROWSERS_PATH` for custom Chromium installations.
+- Add a [guide index](docs/README.md), setup troubleshooting, contribution
+  templates, and the full Apache 2.0 license.
+
+### Runtime
+
+- Require Chromium's sandbox and report browser startup errors.
+- Reject non-finite numeric inputs in the CLI and MCP server.
+- Report trace storage problems separately from workflow results.
+
+### Catalogs, authoring, and review
 
 - Add the reviewed Listly clothing catalog with exact ten-page live/MCP evidence,
   current sale prices, and retained blocked/expired attempts. Pace sequential
@@ -65,3 +71,13 @@
 - Reject unsupported URL placeholder positions before browser startup; retain
   runtime domain checks and plain-text substitution for other action fields.
 - Verify decoded inputs through CLI and MCP replay against a local HTTP server.
+
+## 0.0.1a1 - 2026-07-27
+
+- Published the first private V0 pre-release for repository collaborators.
+- Included the reproducible Hacker News workflow, local MCP demonstration,
+  redacted trace format, and read-only policy boundary.
+- Added the clean-checkout demo, contribution guide, security policy, and
+  release checklist.
+- Added explicit waiting for asynchronously rendered Hacker News results and
+  tag-driven distribution packaging.

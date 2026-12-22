@@ -1,44 +1,39 @@
 # Release checklist
 
-Issue #15 prepares the first private V0 pre-release. The package and GitHub
-release are intentionally available only to repository collaborators. A later
-public release must wait until the M0–M3 acceptance criteria pass, including
-the regression and readiness work tracked in issue #17.
+The repository is public and the current package is an alpha.
+[Release](../.github/workflows/release.yml) runs on tags beginning with `v`.
+A successful run creates a **public GitHub pre-release** with the source
+distribution and wheel. The workflow does not upload packages to PyPI.
 
 ## Before tagging
 
-Complete the [three-site checks](RELEASE_CHECKS.md) and their open user requirements
-before closing #66 or the local-release milestone.
-
-1. Confirm the private-release scope is approved and no credentials or private
-   browser state are included in the artifact.
-2. Set the project version in `pyproject.toml` and the lock file to the exact
-   PEP 440 pre-release version, for example `0.0.1a1`.
-3. Run the clean-checkout commands in [`DEMO.md`](DEMO.md).
-4. Run the full checks:
+1. Review the [release checks](RELEASE_CHECKS.md), including the outstanding
+   live-site and user requirements in [#66](https://github.com/browser-to-mcp/browser-to-mcp/issues/66).
+   Keep controlled tests, live observations, and feedback separate.
+2. Update the [changelog](../CHANGELOG.md). Set the intended PEP 440 version
+   in `pyproject.toml`, refresh `uv.lock`, and review the diff.
+3. Follow [the demo](DEMO.md) in a clean checkout. Verify that the [README](../README.md),
+   [security policy](../SECURITY.md), and [contribution guide](../CONTRIBUTING.md)
+   match the version being released.
+4. Run the checks from the repository root.
 
    ```bash
+   uv run python -m examples.local_demo
    uv run pytest
    uv run ruff check .
    uv run python scripts/readiness_report.py --runs 10
    uv build
    ```
 
-5. Review the generated files under `dist/` and verify the example workflow,
-   trace schema, and documentation are in the same commit.
+5. Inspect both artifacts in `dist/`. Check the version, license, CLI entry
+   point, and bundled browser assets. Review any included examples, traces,
+   screenshots, and reports for private information. Test the wheel in a clean
+   environment.
 
-## Tagging
+## Publishing a pre-release
 
-After the private-release checks pass and the version is updated:
-
-```bash
-git tag v0.0.1a1
-git push origin v0.0.1a1
-```
-
-The release workflow builds the source distribution and wheel and creates a
-GitHub pre-release from the tagged commit. This private pre-release does not
-change repository visibility. Before making a later release public, complete
-the M3 gate in issue #17 and review the public security and onboarding docs.
-The release workflow independently runs the readiness command, so a failed M3
-fixture prevents artifact publication.
+Once the checks pass, tag the reviewed commit with `v` followed by the package
+version. Pushing that tag starts publication. Follow the
+[release run](https://github.com/browser-to-mcp/browser-to-mcp/actions/workflows/release.yml)
+and check the [published files and notes](https://github.com/browser-to-mcp/browser-to-mcp/releases).
+A failed readiness check blocks the upload.

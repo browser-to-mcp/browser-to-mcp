@@ -134,14 +134,17 @@ Failures use stable categories such as `schema`, `permission`, `policy`,
 
 ## Interfaces
 
-Available now:
-
-- `validate`: validate a workflow without opening a browser;
-- `dry-run`: print the reviewed execution plan and safety declarations;
-- `replay`: execute a workflow and emit structured JSON plus a trace;
-- `server`: expose validated workflows over local STDIO MCP;
-- `discover`: snapshot native WebMCP metadata and Permissions Policy state without
-  invoking native tools.
+| Command | Purpose |
+| --- | --- |
+| [`record`](RECORDING.md) and [`author`](AUTHORING.md) | Capture a demonstration and review inputs and outputs before saving YAML. |
+| [`jobs`](BUILD_JOBS.md) | Manage draft creation through a local worker. |
+| [`validate` and `dry-run`](DEMO.md#validate-and-inspect-the-reference-workflow) | Check a workflow and inspect the plan without opening a browser. |
+| [`replay`](DEMO.md#run-the-workflow-and-inspect-a-successful-trace) | Run a workflow and return JSON with trace information. |
+| [`evaluate` and `check-evaluation`](DRAFT_CHECKS.md) | Compare a draft to expected results and verify the evidence. |
+| [`server`](DEMO.md#connect-an-mcp-client) | Expose validated workflows from a directory over local STDIO MCP. |
+| [`library`](TOOL_LIBRARY.md) | Manage tool versions and serve approved publications. |
+| [`ui`](LOCAL_INTERFACE.md) | Open the local dashboard for creation, testing, publication, and run history. |
+| [`discover`](README.md#inspect-native-webmcp-tools) | Inspect native WebMCP metadata and Permissions Policy state. |
 
 Workflow-backed MCP tools and native WebMCP tools are separate interfaces. The
 workflow server compiles reviewed YAML contracts and replays them through the

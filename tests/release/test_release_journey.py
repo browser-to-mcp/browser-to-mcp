@@ -98,7 +98,7 @@ def plan(base):
         name="Three-site fixed answers",
         mode="controlled",
         timeout_seconds=5,
-        requirements_source="docs/THREE_SITE_PILOT.md",
+        requirements_source="docs/WORKFLOWS.md#local-catalog",
         expectations_source="Independent blue/green/red notebook answers",
         cases=cases,
     )

@@ -191,7 +191,7 @@ def test_published_catalog_over_stdio(catalogs, tmp_path, monkeypatch):
     plan = dict(
         name="Fixed catalog",
         mode="controlled",
-        requirements_source="THREE_SITE_PILOT.md",
+        requirements_source="docs/WORKFLOWS.md#local-catalog",
         expectations_source="Independent notebook answers",
         timeout_seconds=5,
         not_applicable={"combined_filters": "Only one input"},

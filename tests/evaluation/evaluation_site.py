@@ -215,7 +215,7 @@ def suite(base):
     ]
     return dict(
         name="Catalog correctness",
-        requirements_source="THREE_SITE_PILOT.md local cases",
+        requirements_source="docs/WORKFLOWS.md#local-catalog local cases",
         expectations_source="Independently fixed Blue/Green/Red values in this test plan",
         mode="controlled",
         cases=cases,

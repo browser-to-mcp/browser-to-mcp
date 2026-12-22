@@ -19,18 +19,28 @@ recorder, task builder, dashboard, version library, or MCP servers. Examples
 include a request reaching an unapproved domain, a secret appearing in a trace,
 or an unreviewed draft becoming callable through the published library.
 
-## Run workflows with care
+## Browser access
 
-- Review YAML and the domains it permits before running it. An allowed hostname
-  includes subdomains. Use public, non-sensitive data that you have permission to access.
-- A link can trigger a change even with a GET request. Only demonstrate
-  actions you know are read-only. See [browser restrictions](docs/BROWSER_POLICY.md).
-- Keep the [local dashboard](docs/LOCAL_INTERFACE.md) on loopback. Its private
-  URL grants access. Do not share it or expose the service through a public proxy.
-- Inspect recordings, screenshots, and traces before sharing any excerpt.
-  Redaction cannot remove private information from images.
-- The [optional model provider](docs/MODEL_PROVIDERS.md) can receive task and
-  page information. Keep provider credentials in the worker environment.
+Use only public, non-sensitive pages you have permission to automate. Review
+the YAML and each action first. Even a GET request can change server state.
 
-Reports are triaged before public discussion. A fix should include a focused
-regression test where practical and document any change to the safety boundary.
+- Recording, preview and replay use fresh, sandboxed Chromium sessions.
+  They allow HTTP(S) GET, HEAD and OPTIONS on declared hosts, including
+  subdomains and **all ports**. Allow loopback only for trusted local demos.
+- Redirects, credential-bearing URLs, extra tabs, frames, workers, sockets,
+  dialogs and uploads can fail a run. Review the final URL yourself if a page
+  redirects. Login, writes and challenge bypass are unsupported.
+- Downloads require a replay `download` step and `permissions.downloads: true`.
+  The runner cancels the transfer and returns only the filename.
+- Experimental `discover` inspects native WebMCP tool metadata without calling
+  those tools. It uses a separate browser path outside the workflow policy.
+
+## Protect local data
+
+Keep the [dashboard](docs/AUTHORING.md#describe-a-task) on loopback. Its
+private URL grants access. Keep recordings, traces and library data private.
+Redaction can miss secrets, particularly in screenshots.
+
+[Optional providers](docs/AUTHORING.md#optional-model-providers) can receive
+task and page content. Keep credentials in the worker environment. Review
+your assistant's data settings before connecting it to local tools.

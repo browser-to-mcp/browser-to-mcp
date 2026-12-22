@@ -1,135 +1,86 @@
-# Turn a recording into a tool
+# Create a tool
 
-For an `array` or `object` output, follow the [record-output guide](RECORD_OUTPUTS.md).
-It adds guided results-area, row, and field selection with typed previews.
+After [setup](../README.md#quickstart), choose one of the paths below.
+Use only [permitted, read-only actions](../SECURITY.md#browser-access).
+Recording captures real clicks and typed text.
 
+## Record a book lookup
 
-Recording, preview, and replay share the [browser restrictions](BROWSER_POLICY.md).
-Only GET, HEAD, and OPTIONS are allowed; HTTP redirects and unsupported browser
-capabilities fail the session. A method or `read_only` label cannot guarantee
-that a website action has no side effects. Review the linked migration steps.
+Start the included practice site in one terminal. Leave it running until the
+last lookup finishes.
 
+```bash
+uv run python tests/authoring/catalog.py --port 8765
+```
 
-The `author` command helps you choose inputs, select the text to return, and
-review the complete workflow. It saves YAML that the existing replay engine and
-MCP server can use. You do not need to write selectors for the book example.
-
-## Record the example
-
-After installing the dependencies and Chromium as described in [DEMO.md](DEMO.md):
+In a second terminal, open the first book in a fresh browser.
 
 ```bash
 mkdir -p recordings pilot-workflows
 uv run browser-to-mcp record \
-  https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html \
-  --allow-domain books.toscrape.com --allow-domain ajax.googleapis.com \
-  --workflow-dir pilot-workflows --draft recordings/book.recording.json
+  http://127.0.0.1:8765/catalogue/a-light-in-the-attic_1000/index.html \
+  --allow-domain 127.0.0.1 --workflow-dir pilot-workflows \
+  --draft recordings/book.recording.json
 ```
 
-Wait for the book page, then type `stop` in the terminal. This public demo site
-uses made-up prices. No login is needed. See [RECORDING.md](RECORDING.md) for
-supported actions and privacy limits. Partial drafts cannot be made into tools;
-record a complete demonstration first.
-
-## Choose inputs and outputs
+When the book appears, type `stop` in the terminal. Use `cancel` to discard.
+Only complete recordings can become tools. Keep drafts outside the server
+directory and use new filenames for each attempt.
 
 ```bash
 uv run browser-to-mcp author recordings/book.recording.json \
   --output pilot-workflows/book.yaml
 ```
 
-1. Read each recorded event. Confirm it only reads public information and is
-   safe to repeat. Refuse actions you cannot explain. For a later navigation,
-   say whether a previous click caused it or you entered the URL yourself.
-   A navigation caused by another action is an observation, not a second `goto`.
-2. Review the domains. They include subdomains under the existing runtime policy.
-   No supporting domain is added automatically. Agree to replay the demonstration
-   in a fresh visible browser.
-3. Name the tool `catalog_product_lookup` and describe it as `Look up a book`.
-4. Add a required string input named `product_slug`, with description `Book slug`
-   and minimum length `1`. Choose `0/path:2`, the recorded book slug. Choose no
-   when asked to add another input. Other occurrences of that text stay fixed.
-   No demonstration value becomes a default.
-5. Choose no for a readiness wait on this example. For other pages you can add
-   fixed visible text to wait for, with a ten-second limit. Extraction waits up
-   to five seconds for its target; navigation waits up to thirty seconds.
-6. Click the book heading in the browser, then press Enter in the terminal.
-   Review the selector and preview. Name the output `title`, choose `string`,
-   and enter a short description. Add another output by clicking the price.
-   Name it `price`, also a `string`. The pound sign is part of the text.
-7. Read the entire YAML shown in the terminal. Check the steps, input bindings,
-   outputs, success checks, domains, timeouts, and safety declarations.
-   Type `save` only when this plan is correct.
-
-Type `cancel` at any prompt to discard the plan. EOF and Ctrl+C also cancel.
-An existing destination is never overwritten. Create its parent directory first.
-The final file is checked by the normal loader, policy checks, and schema compiler
-before it appears in the workflow directory.
-
-Selection clicks do not activate links or buttons. Selection uses unique
-attributes or a short CSS path made from tags and classes; it never guesses an
-element by its position. Missing, hidden, or ambiguous targets must be selected
-again. Text inside forms, frames, shadow roots, and editable controls is unsupported.
-A site without a stable unique target may need its markup changed before it can
-be used. Review cannot guarantee that an arbitrary website is free of side effects.
-
-Inputs and outputs support string, integer, number, and boolean types. Preview
-conversion follows [OUTPUTS.md](OUTPUTS.md), including finite numbers and valid
-`0` and `false` results. String inputs can have a positive minimum length.
-Optional inputs can be declared, but cannot be bound to a step: V0 has no
-conditional steps or fallback values. The pilot uses one required input.
-URL bindings affect one complete path segment or one query value. The scheme,
-host, parameter names, and other URL text remain fixed.
-
-## Test and connect
+1. Review the events and allowed hosts. Approve replay and name the tool
+   `catalog_product_lookup`.
+2. Add a required string input `product_slug` with minimum length 1. Bind it
+   to `0/path:2`. Skip additional inputs and the readiness wait.
+3. Click the heading in the **main product area**, then press Enter in the
+   terminal. Expect **A Light in the Attic**. Repeat for the price **£51.77**.
+   The sidebar shows the wrong book. Name the outputs `title` and `price`,
+   both strings so the currency symbol survives.
+4. Review the YAML, type `save`, then call the tool with a different book.
 
 ```bash
-uv run browser-to-mcp validate pilot-workflows/book.yaml
-uv run browser-to-mcp replay pilot-workflows/book.yaml \
-  --input product_slug=shakespeares-sonnets_989 --trace-dir traces
+uv run python examples/mcp_demo.py --workflow-dir pilot-workflows \
+  --tool-name catalog_product_lookup --input product_slug=shakespeares-sonnets_989
 ```
 
-The expected fields are `title: "Shakespeare's Sonnets"` and `price: "£20.66"`.
-Inspect the returned `trace_path` using `python -m json.tool PATH`.
-Try `--input product_slug=browser-to-mcp-missing_0` for a deliberate missing-book
-failure at `steps.title`. An empty value fails input validation before a browser
-starts. External site changes or outages can also fail a run; inspect the trace.
+Expect **Shakespeare's Sonnets** and **£20.66**. An empty slug should fail
+input validation. The `changed-layout` slug should fail at the missing title.
+Stop the practice site with Ctrl+C.
 
-Use the client configuration in [DEMO.md](DEMO.md), changing its workflow directory
-to `pilot-workflows`. Restart the client's server process after saving. The server
-reads workflows only at startup; there is no hot reload. It will list
-`catalog_product_lookup`, accepting `{"product_slug":"shakespeares-sonnets_989"}`.
-The returned result includes named outputs, workflow identity, digest, and trace path.
+## Describe a task
 
-## Repeatable checks
+On macOS or Linux, run `uv run browser-to-mcp ui` and open the private URL
+printed in your terminal. The dashboard starts its own worker.
 
-```bash
-uv run pytest tests/authoring -q
-```
+1. In **MCP setup**, copy the build-jobs configuration into your assistant
+   and reconnect. The assistant proposes the workflow using its existing model.
+2. Under **New task**, enter a public URL, allowed hosts, a description,
+   example inputs and the fields you want. Choose one record or a bounded list.
+3. Start the build. Ask the connected assistant to read the waiting job and
+   submit its proposal. Answer questions in **Build jobs** and preview the draft.
+4. Keep the draft for [independent tests and review](TOOL_LIBRARY.md).
+   Keeping it does not publish it.
 
-These tests use a local catalog, actual Chromium capture and selection, exported
-YAML, and an actual STDIO MCP process. No live website or private account is needed.
-They include ten runs of each of the three pilot cases, delayed content, special
-characters, cancellation, and broken targets. This proves the controlled example;
-it does not establish reliability across arbitrary websites.
+For terminal use, start `uv run browser-to-mcp jobs worker` instead of the UI.
+Connect your client to `uv run browser-to-mcp jobs server` from the same checkout.
+See `uv run browser-to-mcp jobs start-task --help` to queue a JSON task.
+Use `jobs read JOB_ID` or `jobs cancel JOB_ID` to manage an attempt.
 
-The independent new-contributor timing exercise is still pending. Use
-[ONBOARDING_CHECK.md](ONBOARDING_CHECK.md) to record it honestly before closing
-issues #48 and #41.
+## Optional model providers
 
-For an explicit live-site smoke run of your exported book workflow:
+Choose provider mode only if you want the worker to call a model. Set these
+variables before starting the UI or worker and grant explicit request, token
+and cost limits. Keep credentials out of task files.
 
-```bash
-uv run python examples/pilot_smoke.py pilot-workflows/book.yaml
-```
-
-It reports three attempts, exact expected outcomes, failures, durations, and trace
-paths as JSON. Keep those observations separate from CI results. This script does
-not create or review a workflow for you.
-
-The [2026-10-20 live observations](evidence/authoring-2026-10-20.json) contain both
-checks: the first selector implementation matched 1 of 3 expected outcomes;
-after choosing targets within their surrounding product section, the follow-up
-matched all 3. Each check used one attempt per input. Prompt answers were scripted,
-but capture, page clicks, authoring, and replay used actual Chromium and the normal
-code paths. This was not an independent newcomer timing exercise.
+- **OpenAI** — Set `BROWSER_TO_MCP_PROVIDER=openai`, `OPENAI_API_KEY`,
+  `BROWSER_TO_MCP_OPENAI_MODEL`, `BROWSER_TO_MCP_INPUT_MICROUSD_PER_MILLION`
+  and `BROWSER_TO_MCP_OUTPUT_MICROUSD_PER_MILLION`. Use upper-bound rates in
+  micro-US dollars per million tokens. Token counting and generation can send
+  task and page data to the provider. Reported costs are estimates.
+- **Local llama.cpp** — Start your own server and set
+  `BROWSER_TO_MCP_PROVIDER=llama_cpp` and
+  `BROWSER_TO_MCP_MODEL_URL=http://127.0.0.1:8080` using its actual port.

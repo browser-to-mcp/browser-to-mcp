@@ -25,17 +25,14 @@ language model or API key.
 ## Demos
 
 Both demos run the same [clothing workflow](examples/catalog/clothing.yaml)
-on Listly’s practice store. The recordings play at 2× speed.
+on Listly’s practice store.
 
-**Dashboard · 24 seconds**
-
-Spot a partial result, raise the page limit and verify all 100 products across 10 pages.
+In the dashboard, spot a partial result, raise the page limit and verify all
+100 products across 10 pages.
 
 https://github.com/user-attachments/assets/c0c55f1d-30f5-4b80-9daa-409ab4febfe7
 
-**Terminal · 21 seconds**
-
-Call the tool over MCP, then use [this jq filter](examples/catalog/gifts.jq)
+In the terminal, call the tool over MCP and use [this jq filter](examples/catalog/gifts.jq)
 to export the six products under $50 to CSV.
 
 https://github.com/user-attachments/assets/7b9c04f5-74e2-4b8e-95f2-fff2781e19da

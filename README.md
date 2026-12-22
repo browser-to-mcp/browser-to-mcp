@@ -11,17 +11,34 @@
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#demos">Demos</a> ·
   <a href="docs/AUTHORING.md">Create a tool</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-![The collect_catalog MCP tool reads two pages and returns three notebooks with prices. The green notebook appears on both pages and only once in the result.](docs/assets/catalog-demo.svg)
-
 Record a public lookup or write a YAML workflow. Your assistant can call it
 through the [Model Context Protocol](https://modelcontextprotocol.io/) and get
 structured results. Each call uses a fresh Chromium session. Replay needs no
 language model or API key.
+
+## Demos
+
+Both videos use the same [clothing workflow](examples/catalog/clothing.yaml)
+on Listly’s practice store.
+
+**Dashboard · 48 seconds**
+
+Spot a partial result, raise the page limit and verify all 100 products across 10 pages.
+
+https://github.com/user-attachments/assets/11079c78-4b93-4cf5-a93e-6e94894b1187
+
+**Terminal · 42 seconds**
+
+Call the tool over MCP, then use [this jq filter](examples/catalog/gifts.jq)
+to export the six products under $50 to CSV.
+
+https://github.com/user-attachments/assets/482c0c9b-6e0b-40f1-9cca-5e32d000d50c
 
 ## Quickstart
 

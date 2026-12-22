@@ -17,12 +17,31 @@ and Chromium used by Playwright:
 
 ```bash
 uv python install 3.11
-uv sync --locked --all-groups
+uv sync --locked --all-groups --python 3.11
 uv run playwright install chromium
 ```
 
 The project accepts Python 3.11 and later. `uv sync --locked` ensures the
 checked-in dependency versions are used.
+
+## Run a local example
+
+From the repository root, run the included example as a Python module.
+
+```bash
+uv run python -m examples.local_demo
+```
+
+The demo serves the [practice catalog](../tests/paging/paging_site.py) on a
+temporary loopback port and writes a matching workflow to a temporary directory.
+It calls the tool through the local MCP server. Look for three products,
+`pages_read` equal to 2, and `complete` equal to `true`. The green notebook
+costs £0.00 and appears twice on the site. It should appear once in the output.
+
+The demo closes the site and server when it exits. The product URLs refer to
+that temporary site. Only the trace remains, under `traces/` by default.
+To keep the site running and try different inputs, follow the
+[paging example](PAGING.md#try-it-locally).
 
 ## Create a tool from a recording
 
@@ -224,6 +243,16 @@ uv run python examples/mcp_demo.py --query python --trace-dir traces
 
 The demonstration starts the local server, lists `hn_search`, calls it, and
 prints its schema, structured result, and trace path.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Python cannot find `examples.local_demo` | Run the command from the cloned repository root. The demo uses files from the checkout. |
+| Chromium is missing | Run `uv run playwright install chromium` in the same environment. On Linux, check for [required system dependencies](https://playwright.dev/python/docs/browsers#install-system-dependencies). |
+| Chromium cannot start its sandbox | Use a non-root account on a host that supports the Chromium sandbox. Run `uv run python scripts/check_chromium_sandbox.py` to check it. |
+| The server prints nothing | This is normal for STDIO. Configure a client to launch the server, or run the local demo above. |
+| The local demo works but a public site fails | Inspect the failed step and error category in the trace. Check the site layout and [allowed domains](BROWSER_POLICY.md) before changing a workflow. |
 
 ## Related documents
 

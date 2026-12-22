@@ -15,6 +15,7 @@ MAX_BODY = 1_048_576
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/views.js": ("views.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }
 

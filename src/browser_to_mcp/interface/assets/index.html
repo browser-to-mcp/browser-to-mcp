@@ -5,44 +5,81 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Browser to MCP · Local tools</title>
 <link rel="stylesheet" href="/style.css">
-<script src="/app.js" defer>
-</script>
+<script type="module" src="/app.js"></script>
 </head>
 <body>
-<header>
-<span class="eyebrow">BROWSER TO MCP · LOCAL WORKSPACE</span>
-<h1>Turn a task into a tool.</h1>
-<p>Describe a public, read-only task. Check the answer. Publish when you’re ready.</p>
-</header>
-<nav aria-label="Workspace">
-<button data-view="tools">Tools</button>
-<button data-view="new">New task</button>
-<button data-view="jobs">Build jobs</button>
-<button data-view="review">Review &amp; tests</button>
-<button data-view="runs">Run history</button>
-<button data-view="setup">MCP setup</button>
-</nav>
+<aside>
+  <h1>
+    <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+      <rect width="36" height="36" rx="10" fill="#08785e"/>
+      <path d="M8 11a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2zM8 14h20m-15 4 3 3-3 3m6-1h4" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </svg>
+    Browser to MCP
+  </h1>
+  <nav aria-label="Workspace">
+    <button data-view="new" class="primary" data-icon="plus">New task</button>
+    <button data-view="tools" data-icon="grid">Tools</button>
+    <button data-view="jobs" data-icon="layers">Build jobs</button>
+    <button data-view="review" data-icon="check">Review &amp; tests</button>
+    <button data-view="runs" data-icon="clock">Run history</button>
+    <button data-view="setup" data-icon="code">MCP setup</button>
+  </nav>
+  <div class="workspace">
+    <strong>Local workspace</strong>
+    <p id="worker" role="status">Connecting…</p>
+  </div>
+</aside>
 <main>
-<p id="message" role="status" aria-live="polite">
-</p>
-<p id="worker" class="note">
-</p>
+<p id="message" role="status" aria-live="polite"></p>
 <section id="tools">
-<h2>Your tool library</h2>
-<p>Published tools are ready to run. Drafts need tests and review.</p>
-<div id="tool-list">
-</div>
-<form id="run-form" hidden>
-<h3 id="run-title">Run tool</h3>
-<pre id="run-input-schema"></pre>
-<label>Inputs (JSON)<textarea aria-label="Inputs (JSON)" id="run-inputs" rows="5">{}</textarea>
-</label>
-<p>Optional inputs can be omitted to use the tool's defaults.</p>
-<button>Run published version</button>
-</form>
+  <h2>Tool library</h2>
+  <p>Run published tools or review the next version.</p>
+  <div id="filters" hidden>
+    <label class="search"><span data-icon="search"></span>
+      <input id="search" type="search" aria-label="Search tools" placeholder="Search tools">
+    </label>
+    <select id="visibility" aria-label="Filter tools">
+      <option value="all">All tools</option>
+      <option value="live">Published</option>
+      <option value="offline">Unpublished</option>
+    </select>
+  </div>
+  <div id="tool-list"></div>
+  <p id="no-match" class="empty" hidden>No matching tools. Try another name or filter.</p>
+  <div id="recent" hidden>
+    <div class="heading">
+      <h3>Recent activity</h3>
+      <button type="button" class="link" id="all-runs">View history →</button>
+    </div>
+    <div id="activity"></div>
+  </div>
+</section>
+<section id="execute" hidden>
+  <button id="back" class="link" type="button">← Tool library</button>
+  <h2 id="run-title">Run tool</h2>
+  <p id="run-description"></p>
+  <form id="run-form">
+    <div class="run-grid">
+      <div>
+        <h3>Tool inputs</h3>
+        <div id="run-fields"></div>
+      </div>
+      <label class="editor">Inputs (JSON)
+        <textarea aria-label="Inputs (JSON)" id="run-inputs" rows="6" spellcheck="false">{}</textarea>
+      </label>
+    </div>
+    <details>
+      <summary>Input schema</summary>
+      <pre id="run-input-schema"></pre>
+    </details>
+    <div class="run-actions">
+      <span id="run-version"></span>
+      <button class="primary" data-icon="play">Run published version</button>
+    </div>
+  </form>
 </section>
 <section id="new" hidden>
-<h2>Describe your task</h2>
+<h2>New task</h2>
 <p>Use public data only. No login, purchases, messages, uploads or secrets.</p>
 <form id="task-form">
 <div class="grid">
@@ -109,7 +146,7 @@
 </form>
 </section>
 <section id="jobs" hidden>
-<h2>Build progress &amp; questions</h2>
+<h2>Build jobs</h2>
 <p>Reloading reads saved state. It does not start another build. Correct a failed task by creating a new attempt.</p>
 <div id="job-list">
 </div>
@@ -117,41 +154,41 @@
 </div>
 </section>
 <section id="review" hidden>
-<h2>Review before publication</h2>
+<h2>Review &amp; tests</h2>
 <p>Inspect every input, named output, target, action, timeout, permission and success check. First-page previews are not independent tests.</p>
-<form id="review-form">
+<form id="review-form" class="lookup">
 <label>Tool ID<input id="review-tool" required>
 </label>
 <label>Library version<input id="review-version" type="number" min="1" value="1" required>
 </label>
 <button>Load full review</button>
 </form>
-<div id="review-data">
-</div>
+<div id="review-data"></div>
 <form id="evaluation-form">
 <h3>Independent expected answers</h3>
-<p>Write or paste a JSON test plan with independently checked expected answers. Do not copy the generated answer as the expected result. See the bundled guide for required coverage and examples.</p>
+<p>Supply expected answers independently of the draft. See the Tool Library guide for an example plan.</p>
 <label>JSON test plan<textarea id="suite" rows="12" required placeholder='{"schema_version":1,"name":"catalog checks",...}'>
 </textarea>
 </label>
 <label>
 <input id="plan-approved" type="checkbox" required>I reviewed the plan and its expected answers independently.</label>
-<button>Evaluate this exact version</button>
+<button disabled>Evaluate this exact version</button>
 </form>
 <form id="publish-form">
 <label>
 <input id="review-approved" type="checkbox" required>I reviewed the full contract, permissions, test outcomes and limitations.</label>
-<button>Publish reviewed version</button>
+<button disabled>Publish reviewed version</button>
 </form>
 </section>
 <section id="runs" hidden>
-<h2>Run &amp; test history</h2>
-<p>Each run identifies its exact published version. Interrupted work is never automatically retried.</p>
+<h2>Run history</h2>
+<p>Tool runs, previews and evaluations, newest first.</p>
+<span id="run-status" role="status" class="visually-hidden"></span>
 <div id="run-list">
 </div>
 </section>
 <section id="setup" hidden>
-<h2>Connect your assistant</h2>
+<h2>MCP setup</h2>
 <p>Use the build-jobs server for client-led proposals. After publication, start or restart the library server so it adopts the current versions. An already running server keeps its startup snapshot.</p>
 <pre id="mcp-config">
 </pre>
@@ -159,6 +196,5 @@
 <p>Replace the Python environment command if your client does not inherit your shell PATH. Run the interface and client on the same computer. No model keys belong in this configuration.</p>
 </section>
 </main>
-<footer>Local, single-owner workspace · Public read-only tasks · Explicit tests and approval</footer>
 </body>
 </html>

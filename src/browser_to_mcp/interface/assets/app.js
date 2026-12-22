@@ -1,4 +1,6 @@
-'use strict';
+import {add, icon, disclosure, inputFields, operationInfo, renderResult} from './views.js';
+
+for (const el of document.querySelectorAll('[data-icon]')) icon(el, el.dataset.icon);
 const $ = selector => document.querySelector(selector);
 let token = location.hash.slice(1) || sessionStorage.getItem('local-token') || '';
 if (token) sessionStorage.setItem('local-token', token);
@@ -28,10 +30,12 @@ async function api(operation, args = {}) {
   return value;
 }
 const show = name => {
+  if (name !== 'execute') runFormRequest++;
+  window.scrollTo(0, 0);
   for (const section of document.querySelectorAll('main > section')) section.hidden = section
     .id !== name;
   for (const button of document.querySelectorAll('[data-view]')) {
-    if (button.dataset.view === name) button.setAttribute('aria-current', 'page');
+    if (button.dataset.view === (name === 'execute' ? 'tools' : name)) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
 };
@@ -92,87 +96,166 @@ async function loadReview(tool, version) {
     }, $('#review-data'));
   show('review');
 }
+async function openTool(tool) {
+  const request = ++runFormRequest;
+  const r = await api('review', {tool_id: tool.id, version: tool.live});
+  if (request !== runFormRequest) return;
+  runSelection = {
+    tool_id: r.tool.id,
+    version: r.version.version,
+    candidate_sha256: r.version.sha
+  };
+  $('#run-title').textContent = tool.display_name;
+  $('#run-description').textContent = r.workflow.description;
+  $('#run-version').textContent = tool.name + ' · v' + r.version.version;
+  inputFields($('#run-fields'), $('#run-inputs'), r.workflow.inputs);
+  $('#run-input-schema').textContent = JSON.stringify(r.workflow.inputs, null, 2);
+  $('#run-form details').open = false;
+  message('');
+  show('execute');
+  $('#run-form').querySelector('input, select, textarea').focus({preventScroll: true});
+}
+
+function filterTools() {
+  const term = $('#search').value.trim().toLowerCase();
+  const status = $('#visibility').value;
+  const cards = [...document.querySelectorAll('#tool-list article')];
+  for (const el of cards) {
+    el.hidden = !el.dataset.search.includes(term) ||
+      (status !== 'all' && el.dataset.status !== status);
+  }
+  $('#no-match').hidden = !cards.length || cards.some(el => !el.hidden);
+}
+
+function showTools(tools) {
+  const parent = $('#tool-list');
+  parent.replaceChildren();
+  $('#filters').hidden = !tools.length;
+  if (!tools.length) {
+    const empty = add(parent, 'div', '', 'empty');
+    icon(empty, 'box');
+    add(empty, 'h3', 'Create your first tool');
+    add(empty, 'p', 'Connect an assistant, then describe a read-only task on a public page.');
+    button('Connect an assistant', () => show('setup'), empty);
+    button('Create a task', () => show('new'), empty).className = 'primary';
+  }
+  for (const tool of tools) {
+    const live = tool.live !== null;
+    const el = add(parent, 'article', '', 'tool');
+    el.dataset.key = tool.id;
+    el.dataset.search = (tool.display_name + ' ' + tool.name).toLowerCase();
+    el.dataset.status = live ? 'live' : 'offline';
+    const header = add(el, 'div', '', 'tool-row');
+    icon(add(header, 'span', '', 'symbol'), 'box');
+    const info = add(header, 'div', '', 'info');
+    const title = add(info, 'div', '', 'heading');
+    add(title, 'h3', tool.display_name);
+    add(title, 'span', live ? 'Published' : 'Unpublished', live ? 'badge completed' : 'badge');
+    const version = live ? 'v' + tool.live + (tool.live < tool.latest ?
+      ' · latest v' + tool.latest : '') : 'v' + tool.latest;
+    add(info, 'code', tool.name + ' · ' + version);
+    const actions = add(header, 'div', '', 'actions');
+    button('Review latest', () => loadReview(tool.id, tool.latest), actions);
+    if (live) {
+      const run = button('Run tool', () => openTool(tool), actions);
+      run.className = 'primary';
+      icon(run, 'play');
+    }
+    const details = add(el, 'details');
+    add(details, 'summary', 'Manage versions');
+    add(details, 'p', 'Tool ID · ' + tool.id, 'hint');
+    const history = add(details, 'div');
+    button('Version history', async () => {
+      const events = await api('history', {tool_id: tool.id});
+      history.replaceChildren();
+      const versions = new Set(events.map(e => e.version).filter(Boolean));
+      for (const v of versions) button('Review version ' + v, () => loadReview(tool.id, v), history);
+      pre(events, history);
+    }, details);
+    if (live) button('Retire', async () => {
+      if (!confirm('Retire ' + tool.display_name + ' from the library?')) return;
+      await api('retire', {tool_id: tool.id, revision: tool.revision});
+      message('Retired. Restart external library servers to apply the change.');
+      await poll();
+    }, details).className = 'danger';
+  }
+  filterTools();
+}
+
+const runningTools = new Map();
+
+function showRuns(operations, tools) {
+  const list = $('#run-list');
+  const active = new Set([...list.querySelectorAll('details[open]')].map(el =>
+    el.closest('article').dataset.key));
+  list.replaceChildren();
+  $('#recent').hidden = !operations.length;
+  $('#activity').replaceChildren();
+  if (!operations.length) add(list, 'p', 'Your first run or evaluation will appear here.', 'empty');
+  for (const [i, op] of operations.entries()) {
+    const info = operationInfo(op, tools);
+    const {state, meta} = info;
+    const name = runningTools.get(op.id) || info.name;
+    if (i === 0) $('#run-status').textContent = name + ' · ' + state;
+    if (!['queued', 'running'].includes(state)) runningTools.delete(op.id);
+    const el = add(list, 'article', '', 'result');
+    el.dataset.key = op.id;
+    const heading = add(el, 'div', '', 'heading');
+    add(heading, 'h3', name);
+    add(heading, 'span', state, 'badge ' + state);
+    add(heading, 'span', meta, 'meta');
+    if (op.result?.outputs) {
+      const copy = button('Copy JSON', async () => {
+        await navigator.clipboard.writeText(JSON.stringify(op.result.outputs, null, 2));
+        copy.textContent = 'Copied';
+        setTimeout(() => { copy.textContent = 'Copy JSON'; }, 1800);
+      }, heading);
+      copy.className = 'copy';
+    }
+    if (i < 3) {
+      const item = button('', () => {
+        show('runs');
+        el.scrollIntoView({block: 'start'});
+      }, $('#activity'));
+      add(item, 'strong', name);
+      add(item, 'span', meta, 'meta');
+      add(item, 'span', state, 'badge ' + state);
+    }
+    renderResult(el, op);
+    disclosure(el, 'Technical details', op).open = active.has(op.id);
+    if (['queued', 'running'].includes(op.state)) button('Cancel operation', async () => {
+      await api('cancel-operation', {operation_id: op.id});
+      message('Cancellation requested.');
+    }, el);
+    if (op.result?.review) button('Review tested version', () => loadReview(
+      op.result.review.tool.id, op.result.review.version.version), el);
+  }
+}
+
 async function poll() {
   if (polling) return;
   polling = true;
   try {
+    const previous = snapshot;
     snapshot = await api('status');
-    $('#worker').textContent = snapshot.worker_ready ?
-      'Worker ready. Client-led creation uses your connected assistant; provider mode needs explicit worker configuration.' :
-      'Worker unavailable. Check for another worker or restart the interface after correcting configuration.';
     const state = JSON.stringify(snapshot);
     if (state === lastState) return;
     lastState = state;
+    $('#worker').textContent = snapshot.worker_ready ? 'Worker ready' : 'Worker unavailable';
+    $('#worker').classList.toggle('ready', snapshot.worker_ready);
     const focusKey = document.activeElement?.closest('article')?.dataset.key;
     const focusText = document.activeElement?.textContent;
-    $('#tool-list').replaceChildren();
-    $('#job-list').replaceChildren();
-    $('#run-list').replaceChildren();
-    for (const tool of snapshot.tools) {
-      const el = card(tool.display_name, $('#tool-list'));
-      el.dataset.key = tool.id;
-      pre({
-        id: tool.id,
-        name: tool.name,
-        published_version: tool.live,
-        latest_version: tool.latest
-      }, el);
-      const actions = document.createElement('div');
-      actions.className = 'actions';
-      el.append(actions);
-      button('Review latest', () => loadReview(tool.id, tool.latest), actions);
-      if (tool.live !== null) {
-        button('Run tool', async () => {
-          const request = ++runFormRequest;
-          $('#run-form').hidden = true;
-          const r = await api('review', {
-            tool_id: tool.id,
-            version: tool.live
-          });
-          if (request !== runFormRequest) return;
-          runSelection = {
-            tool_id: r.tool.id,
-            version: r.version.version,
-            candidate_sha256: r.version.sha
-          };
-          $('#run-title').textContent = 'Run ' + tool.display_name + ' · version ' + r.version.version;
-          const values = {};
-          for (const [name, input] of Object.entries(r.workflow.inputs)) {
-            if (!input.required) continue;
-            values[name] = input.type === 'string' ? '' : input.type === 'boolean' ? false : 0;
-          }
-          $('#run-inputs').value = JSON.stringify(values, null, 2);
-          $('#run-input-schema').textContent = JSON.stringify(r.workflow.inputs, null, 2);
-          $('#run-form').hidden = false;
-          $('#run-inputs').focus();
-        }, actions);
-        button('Retire', async () => {
-          await api('retire', {
-            tool_id: tool.id,
-            revision: tool.revision
-          });
-          message(
-            'Retired. Restart external library servers to stop them adopting the old snapshot.'
-          );
-          await poll();
-        }, actions);
-      }
-      button('Version history', async () => {
-        const events = await api('history', {
-          tool_id: tool.id
-        });
-        pre(events, el);
-        const versions = [...new Set(events.map(e => e.version).filter(Boolean))];
-        for (const version of versions) button('Review version ' + version, () =>
-          loadReview(tool.id, version), el);
-      }, actions);
+    const toolsChanged = JSON.stringify(snapshot.tools) !== JSON.stringify(previous?.tools);
+    if (toolsChanged) showTools(snapshot.tools);
+    if (toolsChanged || JSON.stringify(snapshot.operations) !== JSON.stringify(previous?.operations)) {
+      showRuns(snapshot.operations, snapshot.tools);
     }
-    if (!snapshot.tools.length) $('#tool-list').textContent =
-      'No tools yet. Start a new task to create your first draft.';
+    $('#job-list').replaceChildren();
+    if (!snapshot.jobs.length) add($('#job-list'), 'p', 'Start a new task to see its progress here.', 'empty');
     for (const job of snapshot.jobs) {
       const el = card(job.id + ' · ' + job.state, $('#job-list'));
       el.dataset.key = job.id;
-      pre(job, el);
+      disclosure(el, 'Job details', job);
       if (job.question) {
         const question = document.createElement('p');
         question.textContent = job.question.prompt;
@@ -279,19 +362,6 @@ async function poll() {
           );
         }, el);
     }
-    for (const op of snapshot.operations) {
-      const el = card(op.kind + ' · ' + op.state, $('#run-list'));
-      el.dataset.key = op.id;
-      pre(op, el);
-      if (['queued', 'running'].includes(op.state)) button('Cancel operation', async () => {
-        await api('cancel-operation', {
-          operation_id: op.id
-        });
-        message('Cancellation requested.');
-      }, el);
-      if (op.result?.review) button('Review tested version', () => loadReview(op.result.review
-        .tool.id, op.result.review.version.version), el);
-    }
     if (focusKey) {
       const article = [...document.querySelectorAll('article')].find(el => el.dataset.key ===
         focusKey);
@@ -371,8 +441,16 @@ function rows(selector, example) {
   }
   return result;
 }
-for (const el of document.querySelectorAll('[data-view]')) el.addEventListener('click', () => show(
-  el.dataset.view));
+for (const el of document.querySelectorAll('[data-view]')) {
+  el.addEventListener('click', () => {
+    message('');
+    show(el.dataset.view);
+  });
+}
+$('#search').addEventListener('input', filterTools);
+$('#visibility').addEventListener('change', filterTools);
+$('#back').addEventListener('click', () => show('tools'));
+$('#all-runs').addEventListener('click', () => show('runs'));
 $('#add-input').addEventListener('click', () => row('input'));
 $('#add-field').addEventListener('click', () => row('field'));
 row('field');
@@ -456,13 +534,21 @@ $('#publish-form').addEventListener('submit', event => {
 $('#run-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {
-    const result = await api('run', {
-      ...runSelection,
-      inputs: JSON.parse($('#run-inputs').value),
-      request_key: crypto.randomUUID()
-    });
-    message('Run started: ' + result.operation_id);
-    show('runs');
+    const submit = $('#run-form .primary');
+    submit.disabled = true;
+    try {
+      const run = await api('run', {
+        ...runSelection,
+        inputs: JSON.parse($('#run-inputs').value),
+        request_key: crypto.randomUUID()
+      });
+      runningTools.set(run.operation_id, $('#run-title').textContent);
+      message('');
+      show('runs');
+      await poll();
+    } finally {
+      submit.disabled = false;
+    }
   });
 });
 $('#copy-config').addEventListener('click', () => safely(async () => {

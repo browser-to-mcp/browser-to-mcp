@@ -1,0 +1,174 @@
+// Tool names, workflow data and extracted text must stay inert, including URLs.
+export function add(parent, tag, text = '', className = '') {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+const icons = {
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  layers: 'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  check: 'M9 4H5v17h14V4h-4 M9 2h6v5H9z M8.5 14l2.5 2.5 5-5',
+  clock: 'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9 M12 7v5l3.4 2',
+  code: 'M7 7l-5 5 5 5 M17 7l5 5-5 5 M14 4l-4 16',
+  plus: 'M12 4v16 M4 12h16',
+  play: 'M6 4l13 8-13 8z',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6',
+  box: 'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M8 4l9 5'
+};
+
+export function icon(parent, name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const path = document.createElementNS(ns, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'icon');
+  path.setAttribute('d', icons[name]);
+  svg.append(path);
+  parent.prepend(svg);
+}
+
+export function disclosure(parent, title, value) {
+  const details = add(parent, 'details');
+  add(details, 'summary', title);
+  add(details, 'pre', JSON.stringify(value, null, 2));
+  return details;
+}
+
+// Keep the JSON editor as the source of truth. Editing one field must never
+// reset an optional value, add omitted defaults or discard unknown JSON keys.
+export function inputFields(parent, editor, inputs) {
+  parent.replaceChildren();
+  const controls = new Map();
+  const defaults = Object.create(null);
+  for (const [name, spec] of Object.entries(inputs)) {
+    const label = add(parent, 'label', name);
+    add(label, 'small', spec.type + (spec.required ? ' · required' : ' · optional'));
+    const boolean = spec.type === 'boolean';
+    const control = add(label, boolean ? 'select' : 'input');
+    control.setAttribute('aria-label', name);
+    control.required = spec.required;
+    if (boolean) {
+      if (!spec.required) control.add(new Option('Use default', ''));
+      for (const value of ['true', 'false']) control.add(new Option(value, value));
+    } else {
+      control.type = spec.type === 'string' ? 'text' : 'number';
+      if (spec.type === 'number') control.step = 'any';
+      control.placeholder = spec.required ? 'Enter a value' : 'Use default';
+      if (spec.min_length) control.minLength = spec.min_length;
+    }
+    if (spec.description) add(label, 'span', spec.description, 'hint');
+    if (spec.required) defaults[name] = spec.type === 'string' ? '' : boolean ? false : 0;
+    controls.set(name, control);
+    control.addEventListener('input', () => {
+      const values = JSON.parse(editor.value);
+      if (control.value === '' && (!spec.required || control.type === 'number')) {
+        delete values[name];
+      } else {
+        values[name] = boolean ? control.value === 'true' :
+          spec.type === 'string' ? control.value : control.valueAsNumber;
+      }
+      editor.value = JSON.stringify(values, null, 2);
+    });
+  }
+  if (!controls.size) add(parent, 'p', 'This tool takes no inputs.');
+  editor.value = JSON.stringify(defaults, null, 2);
+  editor.oninput = () => {
+    let values;
+    try {
+      values = JSON.parse(editor.value);
+    } catch {
+      // Leave partial edits alone until the JSON is complete.
+    }
+    const valid = values && typeof values === 'object' && !Array.isArray(values);
+    editor.setCustomValidity(valid ? '' : 'Enter a JSON object with the input values.');
+    for (const [key, control] of controls) {
+      control.disabled = !valid;
+      control.value = valid && Object.hasOwn(values, key) ? values[key] : '';
+    }
+  };
+  editor.oninput();
+}
+
+export function operationInfo(op, tools) {
+  const result = op.result;
+  const publication = result?.publication;
+  const tool = tools.find(t => t.id === publication?.tool_id);
+  const label = {evaluate: 'Evaluation', preview: 'Draft preview', run: 'Tool run'}[op.kind];
+  const name = tool?.display_name || result?.review?.tool?.display_name || label;
+  const partial = Object.values(result?.outputs || {}).some(value =>
+    isPaging(value) && !value.complete);
+  let state = op.state;
+  if (result?.status === 'failed' || result?.report?.eligible === false) state = 'failed';
+  else if (partial) state = 'partial';
+  const meta = [];
+  if (publication) meta.push('v' + publication.version);
+  if (result?.review) meta.push('Evaluation');
+  if (Number.isFinite(result?.duration_seconds)) meta.push(result.duration_seconds.toFixed(2) + ' s');
+  return {name, state, meta: meta.join(' · ')};
+}
+
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const readable = key => key.replaceAll('_', ' ');
+const columnName = key => key === 'price_text' ? 'Price' : readable(key).replace(/\burl\b/g, 'URL');
+const isPaging = value => record(value) && Number.isInteger(value.pages_read) &&
+  typeof value.complete === 'boolean' && typeof value.stop_reason === 'string';
+
+function records(parent, rows) {
+  if (!rows.length) {
+    add(parent, 'p', 'No matching records.');
+    return;
+  }
+  const columns = [...new Set(rows.flatMap(row => Object.keys(row)))];
+  const scroll = add(parent, 'div', '', 'table-scroll');
+  const table = add(scroll, 'table');
+  const header = table.createTHead().insertRow();
+  for (const key of columns) add(header, 'th', columnName(key)).scope = 'col';
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    for (const key of columns) {
+      const value = Object.hasOwn(row, key) ? row[key] : null;
+      const cell = tr.insertCell();
+      cell.dataset.label = columnName(key);
+      cell.textContent = value ?? '—';
+    }
+  }
+}
+
+export function renderResult(parent, op) {
+  const result = op.result;
+  if (op.error) add(parent, 'p', op.error, 'warning');
+  if (!result) return;
+  if (result.status === 'failed') {
+    add(parent, 'p', [result.category, result.path, result.message].filter(Boolean).join(' · '),
+      'warning');
+  }
+  if (result.report) {
+    add(parent, 'p', result.report.eligible ? 'Evaluation passed. Review before publishing.' :
+      'Evaluation did not pass. Check the results before trying again.');
+  }
+  if (result.trace_error) add(parent, 'p', 'Trace unavailable. See technical details.', 'warning');
+  const outputs = Object.entries(result.outputs || {});
+  const fields = [];
+  for (const [key, value] of outputs) {
+    if (isPaging(value)) {
+      const pages = value.pages_read + (value.pages_read === 1 ? ' page' : ' pages');
+      const reason = value.stop_reason === 'end' ? 'End of results' : readable(value.stop_reason);
+      add(parent, 'p', pages + ' read · ' + (value.complete ? '' : 'Partial results · ') + reason,
+        value.complete ? 'summary' : 'warning');
+    } else if (Array.isArray(value) && value.every(record)) {
+      add(parent, 'h4', readable(key) + ' (' + value.length + ')');
+      records(parent, value);
+    } else if (record(value)) {
+      add(parent, 'h4', readable(key));
+      records(parent, [value]);
+    } else {
+      fields.push([key, value]);
+    }
+  }
+  if (fields.length) records(parent, [Object.fromEntries(fields)]);
+}

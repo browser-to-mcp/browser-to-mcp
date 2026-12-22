@@ -71,7 +71,8 @@ def test_run_form_omits_optional_page_limit_and_accepts_explicit_override(tmp_pa
             await page.get_by_role("button", name="Run tool", exact=True).click()
             inputs = page.get_by_label("Inputs (JSON)", exact=True)
             await expect(inputs).to_have_value(json.dumps({"query": ""}, indent=2))
-            await inputs.fill('{"query":"notebook"}')
+            await page.locator("#run-fields input[aria-label=query]").fill("notebook")
+            assert json.loads(await inputs.input_value()) == {"query": "notebook"}
             await page.get_by_role("button", name="Run published version").click()
             await until(lambda: len(submitted) == 1)
             assert submitted[0].max_pages == 20
@@ -80,9 +81,79 @@ def test_run_form_omits_optional_page_limit_and_accepts_explicit_override(tmp_pa
             await page.get_by_role("button", name="Run tool", exact=True).click()
             await expect(inputs).to_have_value(json.dumps({"query": ""}, indent=2))
             await inputs.fill('{"query":"notebook","max_pages":1}')
+            await expect(page.locator("#run-fields input[aria-label=max_pages]")).to_have_value("1")
             await page.get_by_role("button", name="Run published version").click()
             await until(lambda: len(submitted) == 2)
             assert submitted[1].max_pages == 1
+            await browser.close()
+
+    with interface(tmp_path) as (_, server):
+        asyncio.run(exercise(server))
+
+
+def test_library_filters_and_results_keep_web_content_inert(tmp_path):
+    title = "<strong>Untrusted product</strong>"
+    record = {"name": title, "price": 0, "available": False}
+    outputs = {
+        "products": [record],
+        "collection": {"complete": False, "pages_read": 1, "stop_reason": "page_limit"},
+    }
+    operations = [
+        {"id": "result", "kind": "run", "state": "completed", "result": {"outputs": outputs}},
+        {
+            "id": "error",
+            "kind": "run",
+            "state": "completed",
+            "result": {"status": "failed", "category": "permission", "message": "Blocked"},
+        },
+    ]
+
+    async def exercise(server):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page(viewport={"width": 390, "height": 844})
+            await page.add_init_script(
+                "Object.defineProperty(navigator, 'clipboard', {"
+                "value: {writeText: async text => { window.copied = text; }}})"
+            )
+
+            async def status(route):
+                await route.fulfill(
+                    json={
+                        "worker_ready": True,
+                        "tools": [
+                            dict(id="a", name="books", display_name="Catalog", live=1, latest=2),
+                            dict(id="b", name="search", display_name="News", live=None, latest=1),
+                        ],
+                        "jobs": [],
+                        "operations": operations,
+                    }
+                )
+
+            await page.route("**/api", status)
+            await page.goto(server.url)
+            await expect(page.locator("#tool-list article")).to_have_count(2)
+            await page.get_by_label("Search tools").fill("BOOKS")
+            await expect(page.locator("#tool-list article:visible")).to_have_count(1)
+            await page.get_by_label("Filter tools").select_option("offline")
+            await expect(page.locator("#no-match")).to_be_visible()
+            await page.get_by_label("Search tools").clear()
+            await expect(page.get_by_role("button", name="Run tool")).to_have_count(0)
+            await page.get_by_role("button", name="Run history", exact=True).click()
+            result = page.locator("#run-list article").first
+            await expect(result.locator("td")).to_have_text([title, "0", "false"])
+            await expect(result.locator("td strong")).to_have_count(0)
+            await expect(result.locator(".badge")).to_have_text("partial")
+            await expect(result.locator(".warning")).to_contain_text("page limit")
+            await expect(page.locator("#run-list article").last.locator(".badge")).to_have_text(
+                "failed"
+            )
+            await expect(result.locator("pre")).to_be_hidden()
+            await result.get_by_role("button", name="Copy JSON").click()
+            assert json.loads(await page.evaluate("window.copied")) == outputs
+            await result.locator("summary").click()
+            assert json.loads(await result.locator("pre").inner_text()) == operations[0]
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             await browser.close()
 
     with interface(tmp_path) as (_, server):

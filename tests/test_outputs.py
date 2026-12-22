@@ -199,7 +199,7 @@ def test_sensitive_boolean_text_uses_the_same_rendering_as_workflow_inputs() -> 
 
 
 def test_documented_multiple_output_workflow_validates() -> None:
-    text = (SOURCE.parents[1] / "docs" / "OUTPUTS.md").read_text(encoding="utf-8")
+    text = (SOURCE.parents[1] / "docs" / "WORKFLOWS.md").read_text(encoding="utf-8")
     yaml_text = text.split("```yaml\n", 1)[1].split("```", 1)[0]
     workflow = Workflow.model_validate(yaml.safe_load(yaml_text))
     validate_workflow_policy(workflow)

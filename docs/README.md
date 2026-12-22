@@ -1,52 +1,68 @@
-# Browser to MCP guides
+# Connect an MCP client
 
-Start with the [local demo](../README.md#quickstart) to call a real MCP tool
-against an included practice site. The guides below follow the path from a
-first lookup to a reusable, reviewed tool.
+[Quickstart](../README.md#quickstart) · [Create a tool](AUTHORING.md) ·
+[Write YAML](WORKFLOWS.md) · [Test and publish](TOOL_LIBRARY.md)
 
-## Try it
+Run commands from the cloned repository after [setup](../README.md#quickstart).
+The default [workflows](../workflows/) search live websites.
+`hn_search` returns visible Hacker News results and `wikipedia_search`
+returns article or search text. Both require a non-empty `query`. Live calls
+can fail if a site redirects or changes its layout.
 
-| I want to… | Start here |
-| --- | --- |
-| Run a tool from the terminal and inspect a trace | [Setup and demo](DEMO.md) |
-| Connect an MCP client | [Local server configuration](DEMO.md#connect-an-mcp-client) |
-| Use a browser dashboard | [Local interface](LOCAL_INTERFACE.md) |
-| See pagination, duplicate rows, and errors | [Two-page practice catalog](PAGING.md#try-it-locally) |
-| Record a lookup and call it with a different input | [Local book walkthrough](ONBOARDING_CHECK.md#a-walkthrough-without-an-external-website) |
+## Try a call
 
-## Build and review a tool
-
-- **Record a demonstration.** [Capture a task](RECORDING.md), then
-  [choose inputs and outputs](AUTHORING.md) and export a YAML workflow.
-- **Describe a task.** [Prepare a draft with an assistant](TASK_BUILDER.md),
-  [configure an optional model provider](MODEL_PROVIDERS.md), or
-  [follow and cancel jobs](BUILD_JOBS.md).
-- **Write YAML.** Review the [workflow contract](WORKFLOWS.md) and
-  [browser restrictions](BROWSER_POLICY.md). Choose [individual fields](OUTPUTS.md)
-  or [structured records](RECORD_OUTPUTS.md) with optional [pagination](PAGING.md).
-- **Check and publish.** [Test against independent answers](DRAFT_CHECKS.md)
-  before [publishing a local version](TOOL_LIBRARY.md). You can also expose
-  selected published tools through [one catalog interface](CATALOG.md).
-
-## Inspect native WebMCP tools
-
-The experimental `discover` command lists tools a page already exposes.
-It saves a snapshot without invoking the tools or turning them into workflows.
-Use it only on trusted public pages. This separate inspection path does not
-apply the workflow runner's [browser policy](BROWSER_POLICY.md#local-use-and-future-hosting).
+The included client starts and stops a local server. This example visits Hacker News.
 
 ```bash
-uv run browser-to-mcp discover https://webmcp.sh/ \
-  --browser-arg=--enable-features=WebMCPTesting
+uv run python examples/mcp_demo.py --input query=python --trace-dir traces
 ```
 
-## Understand the project
+Look for `call.outputs.results` and `call.trace_path`. For a fully local example,
+run `uv run python -m examples.local_demo` instead.
 
-| Topic | Guides |
-| --- | --- |
-| Design and scope | [Product specification](PRODUCT_SPEC.md) · [Build plan](BUILD_PLAN.md) |
-| Example selection | [Book lookup](PILOT.md) · [Three-site pilot](THREE_SITE_PILOT.md) |
-| Test evidence | [Recording through MCP](JOURNEY_CHECKS.md) · [Release checks](RELEASE_CHECKS.md) · [Readiness](READINESS.md) |
-| Maintenance | [Contributing](../CONTRIBUTING.md) · [Security reports](../SECURITY.md) · [Release checklist](RELEASE.md) |
+## Client configuration
 
-[Back to Browser to MCP](../README.md)
+For a client that supports STDIO and `cwd`, replace the path below with the
+absolute path to your checkout. Restart the client and ask it to call
+`wikipedia_search` with `{"query":"Python"}`.
+
+```json
+{
+  "mcpServers": {
+    "browser-to-mcp": {
+      "command": "uv",
+      "args": ["run", "browser-to-mcp", "server", "--workflow-dir", "workflows"],
+      "cwd": "/absolute/path/to/browser-to-mcp"
+    }
+  }
+}
+```
+
+The client launches this command itself.
+
+```bash
+uv run browser-to-mcp server --workflow-dir workflows
+```
+
+The directory server loads **every workflow in the folder** at startup.
+Review all YAML files first. One invalid or duplicate tool blocks startup.
+For approved versions only, use the [library server](TOOL_LIBRARY.md).
+
+## Troubleshooting
+
+- **Missing Python or Chromium** — Run `uv python install 3.11` and repeat
+  setup. On Linux, use a non-root account with Chromium sandbox support.
+  Check startup with `uv run python scripts/check_chromium_sandbox.py`.
+- **Silent server** — STDIO waits for a client. Restart the server after changing workflows.
+- **Failed call** — Validate the YAML and inspect the plan before running the browser.
+
+```bash
+uv run browser-to-mcp validate workflows/hn_search.yaml
+uv run browser-to-mcp dry-run workflows/hn_search.yaml
+uv run browser-to-mcp replay workflows/hn_search.yaml --input query=python
+```
+
+Try `--input query=` to see a deliberate failure. The CLI exits with code 2
+and reports `"category": "input"` and `"path": "inputs.query"` before opening Chromium.
+For browser errors, inspect the step and category in the saved trace. Keep
+[diagnostic files private](../SECURITY.md).

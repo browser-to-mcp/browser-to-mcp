@@ -10,23 +10,26 @@ import pytest
 from browser_to_mcp.cli import build_parser
 
 ROOT = Path(__file__).parents[1]
-DEMO_PATH = ROOT / "docs" / "DEMO.md"
+DEMO_PATH = ROOT / "docs" / "README.md"
 WORKFLOW_PATH = ROOT / "workflows" / "hn_search.yaml"
 DEMO_SCRIPT = ROOT / "examples" / "mcp_demo.py"
 
 
 def test_demo_documents_every_supported_local_onboarding_command() -> None:
-    document = DEMO_PATH.read_text(encoding="utf-8")
+    document = "\n".join(
+        path.read_text(encoding="utf-8") for path in (ROOT / "README.md", DEMO_PATH)
+    )
 
     for command in (
         "uv python install 3.11",
         "uv sync --locked --all-groups",
         "uv run playwright install chromium",
+        "uv run python -m examples.local_demo",
         "uv run browser-to-mcp validate workflows/hn_search.yaml",
         "uv run browser-to-mcp dry-run workflows/hn_search.yaml",
         "uv run browser-to-mcp replay workflows/hn_search.yaml",
         "uv run browser-to-mcp server --workflow-dir workflows",
-        "uv run python examples/mcp_demo.py --query python --trace-dir traces",
+        "uv run python examples/mcp_demo.py --input query=python --trace-dir traces",
     ):
         assert command in document
 

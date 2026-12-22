@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "Local catalog correctness",
   "mode": "controlled",
-  "requirements_source": "docs/THREE_SITE_PILOT.md: fixed local catalog rows and failures",
+  "requirements_source": "docs/WORKFLOWS.md#local-catalog: fixed local catalog rows and failures",
   "expectations_source": "Fixed Blue/Green/Red values written separately from the page renderer",
   "not_applicable": {
     "combined_filters": "This example has only one input."

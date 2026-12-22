@@ -1,180 +1,129 @@
-# Writing workflows
+# Write a workflow
 
-Recording, preview, and replay share the [browser restrictions](BROWSER_POLICY.md).
-Only GET, HEAD, and OPTIONS are allowed; HTTP redirects and unsupported browser
-capabilities fail the session. A method or `read_only` label cannot guarantee
-that a website action has no side effects. Review the linked migration steps.
+After [setup](../README.md#quickstart), copy a [working example](../workflows/)
+into a separate folder. Set a unique tool name and list only the
+[hosts you need](../SECURITY.md#browser-access) in `permissions.allowed_domains`.
 
+## Inputs and outputs
 
-The [recorder](RECORDING.md) can capture public browser demonstrations into a
-separate draft. Drafts require review and are not workflow YAML or MCP tools.
-For `press` steps, an optional `selector` targets the key press at that element.
-Without a selector, replay uses the current keyboard focus.
+- Declare each input and put `{{item}}` in a whole URL path segment or query
+  value. Pass plain text. The runner encodes it once.
+- Give each step an ID, timeout and safety settings. Use `risk: read_only`,
+  `idempotency: safe`, `retry: none` and `confirmation: never`.
+- Match each output name to the ID of its extraction step. All outputs are
+  required. Add a success assertion and run `validate` before replay.
+- Use `extract_text` for individual values. Integers, finite numbers and
+  lowercase `true` or `false` must parse as JSON literals. Keep formatted
+  prices such as **£12.50** as strings. Blank text fails.
 
-## Step safety declarations and retries
+<details>
+<summary>Example YAML for four typed outputs</summary>
 
-Every step must explicitly declare its timeout, risk, idempotency, retry, and
-confirmation policy:
+Replace the illustrative URL, host and selectors with ones you have reviewed.
 
 ```yaml
-timeout_seconds: 30
+name: catalog_lookup
+description: Return the title, stock, price, and availability shown on a reviewed page.
+version: 1
 risk: read_only
-idempotency: safe
-retry: none
-confirmation: never
+manifest:
+  version: 1
+permissions:
+  allowed_domains: [example.com]
+inputs:
+  item:
+    type: string
+steps:
+  - id: open
+    action: goto
+    url: "https://example.com/catalog/{{item}}"
+    timeout_seconds: 30
+    risk: read_only
+    idempotency: safe
+    retry: none
+    confirmation: never
+  - id: title
+    action: extract_text
+    selector: "#product-title"
+    timeout_seconds: 30
+    risk: read_only
+    idempotency: safe
+    retry: none
+    confirmation: never
+  - id: stock_count
+    action: extract_text
+    selector: "#stock-count"
+    timeout_seconds: 30
+    risk: read_only
+    idempotency: safe
+    retry: none
+    confirmation: never
+  - id: price
+    action: extract_text
+    selector: "#price"
+    timeout_seconds: 30
+    risk: read_only
+    idempotency: safe
+    retry: none
+    confirmation: never
+  - id: available
+    action: extract_text
+    selector: "#available"
+    timeout_seconds: 30
+    risk: read_only
+    idempotency: safe
+    retry: none
+    confirmation: never
+outputs:
+  title:
+    type: string
+  stock_count:
+    type: integer
+  price:
+    type: number
+  available:
+    type: boolean
+success:
+  - id: stock_present
+    assertion: output_not_empty
+    field: stock_count
+  - id: availability_present
+    assertion: output_not_empty
+    field: available
 ```
 
-V0 attempts each declared browser step at most once. If an action fails or
-times out, the run stops and reports the failure. Set `retry: none` on every
-step. `retry: one` and `retry: bounded` are stored contract vocabulary reserved
-for future execution support; current V0 policy rejects both. There is no
-automatic action retry, backoff, or repair.
+</details>
 
-Idempotency describes whether repeating an action has the same effect as doing
-it once. Declaring `idempotency: safe` or `idempotency: retryable` does not ask
-the engine to repeat it or enable retries. All three idempotency values remain
-available for review, including `non_retryable`, and all require `retry: none`.
-These declarations record reviewed safety intent; they do not prove an
-arbitrary website action is safe.
+## Local catalog
 
-Unsupported retries produce a `policy` error with the exact step path, for
-example:
+Use `extract_records` for a [single page](../examples/records/catalog.yaml)
+or a [paged list](../examples/paging/catalog.yaml). Set the row selector,
+fields, item limit and duplicate policy. An empty list needs both
+`allow_empty: true` and a matching empty-state marker.
 
-```text
-policy: steps.search.retry: V0 does not support retries. Set retry to none.
-```
-
-The existing contradiction check takes precedence when an explicitly
-`non_retryable` step requests `one` or `bounded`. Its error remains:
-
-```text
-policy: steps.search.retry: A non_retryable step must declare retry: none.
-```
-
-Validation, dry-run, replay, and MCP startup use the same policy. The public
-replay function and replay engine also recheck the policy for workflows passed
-directly in code. Unsupported settings are refused before browser startup;
-an invalid MCP workflow directory registers no tools. Existing workflows using
-`retry: none` need no changes. Required safety declarations, risk checks,
-timeouts, and confirmation restrictions still apply.
-
-## Named typed outputs
-
-Each declared output is required and must have an `extract_text`, `extract_records`,
-or `download` step with the same ID. The engine validates and converts all outputs before
-reporting completion. Strings retain their extracted text; integers, finite
-numbers, and booleans follow explicit JSON parsing rules. Valid `0` and `false`
-pass a presence check. See [OUTPUTS.md](OUTPUTS.md) for the full rules, a
-four-field workflow, compatibility, and error/redaction behavior. Bounded records
-and lists use row-relative extraction; see [RECORD_OUTPUTS.md](RECORD_OUTPUTS.md).
-
-A [paging record step](PAGING.md) also produces its declared `status_output`
-object. This summary contains `pages_read`, `complete`, and `stop_reason`; it
-does not need a separate extraction step. Each summary has one paging owner.
-
-## URL inputs
-
-Use `{{input_name}}` to insert a declared input. Spaces around the name, as in
-`{{ query }}`, are allowed. Expressions and filters are not supported.
-
-## Query values
-
-The existing Hacker News and Wikipedia templates keep working without edits:
-
-```yaml
-url: "https://hn.algolia.com/?q={{query}}"
-```
-
-Pass the original text as input, including any spaces or punctuation:
+Start the practice site in one terminal.
 
 ```bash
-uv run browser-to-mcp replay workflows/hn_search.yaml --input 'query=C++ & tools'
+uv run python tests/paging/paging_site.py --port 8767
 ```
 
-The URL becomes `https://hn.algolia.com/?q=C%2B%2B%20%26%20tools`. After decoding
-the query, the server receives exactly `C++ & tools` as one value. Input cannot
-add parameters or a fragment, or select a different website.
+In another terminal, validate and run the paged workflow.
 
-Inputs are UTF-8 percent-encoded **once**, as data. Do not pre-encode them:
-`%2F` is literal input and becomes `%252F` on the wire; decoding once returns
-the three characters `%2F`, not `/`. Spaces become `%20`; literal `+`, `&`,
-`#`, and `%` become `%2B`, `%26`, `%23`, and `%25` respectively.
-
-Placeholders may occupy all or part of a query value, may be repeated, and may
-use different declared inputs. Fixed URL text is preserved without decoding
-or re-encoding, including duplicate parameters, blank values, and fragments:
-
-```yaml
-url: "https://hn.algolia.com/?q={{query}}&sort=byDate#results"
+```bash
+uv run browser-to-mcp validate examples/paging/catalog.yaml
+uv run browser-to-mcp replay examples/paging/catalog.yaml --input case=full
 ```
 
-Any fixed percent escape adjacent to a placeholder must be complete. For
-example, use `?q=%25{{query}}` to prefix a literal `%`. Templates such as
-`?q=%{{query}}` or `?q=%2{{query}}` are refused: input must not finish an escape
-sequence and change what the server decodes.
-
-## Individual path segments
-
-A path placeholder must occupy one whole segment between `/` separators:
-
-```yaml
-url: "https://example.com/items/{{item}}/details?lang=en#summary"
-```
-
-Declare `item` in `inputs` and `example.com` in `permissions.allowed_domains`.
-With input `../a/b?x=1`, the path becomes
-`/items/..%2Fa%2Fb%3Fx%3D1/details`. The value occupies one escaped segment;
-it cannot add path separators, query parameters, or a fragment. Servers should
-split the escaped path into segments before decoding each segment once.
-
-Empty input, `.` and `..` are refused for path placeholders with an `input`
-error before browser startup. They cannot represent a nonempty data segment:
-browsers normalize dot segments even when their dots are percent-encoded.
-These values remain valid in query values when the input's own constraints
-allow them. Use another workflow for websites whose routers reinterpret
-escaped separators or decode values repeatedly.
-
-## Supported positions and errors
-
-| Position | Supported? |
+| Input | Expected result |
 | --- | --- |
-| Query value, such as `?q={{query}}` | Yes |
-| Whole path segment, such as `/items/{{item}}/details` | Yes |
-| Part of a path segment, such as `/{{item}}.html` | No |
-| Scheme, hostname, port, or credentials | No |
-| Query parameter name, such as `?{{name}}=value` | No |
-| Fragment, such as `#{{section}}` | No |
+| `full` | Two pages. Blue Notebook (£12.50), Green Notebook (£0.00), Red Notebook (£9.75), in order. The repeated green product URL appears once. |
+| `single` | The same three rows on one page. |
+| `empty` | One page with an explicit empty marker and no rows. |
+| `broken` | The first row lacks a price. Extraction fails at `outputs.products.0.price_text`. |
 
-Unsupported positions and malformed placeholder syntax fail workflow validation
-with a `schema` error, before a browser starts or an MCP tool is registered.
-URLs must use a fixed, absolute `http://` or `https://` address. Fixed URL text
-cannot contain raw whitespace, controls, or backslashes; percent-encode static
-characters when needed. Whitespace inside a valid placeholder is allowed.
+Check `collection.complete` even on success. The summary also reports
+`pages_read` and `stop_reason`. A page limit can leave valid partial results.
+Setting `max_pages_input: max_pages` in a task lets callers lower the reviewed
+limit. A broken page fails the call without returning a partial list.
 
-Declare every input used in a URL template with `required: true`. Workflow
-validation reports a `schema` error at the offending step's URL when it
-references an optional input. Missing or undeclared inputs at replay produce
-`input` errors at `inputs.<name>` before browser startup, including inputs used
-only in later navigation steps.
-
-An input resembling `https://another.example/path` is still data within its
-declared value or segment. The runtime checks the final rendered URL against
-the shared scheme, domain, URL, and method policy. HTTP redirects are refused
-before following them; use the reviewed final URL directly. No dynamic domains
-are supported.
-
-## Compatibility
-
-CLI replay and MCP calls share this implementation. Existing query templates
-require no syntax changes. Workflows that relied on an input injecting raw URL
-syntax must move those fixed separators into the reviewed YAML. Dynamic
-authorities, fragments, parameter names, and partial path placeholders are now
-rejected explicitly.
-
-Only `goto.url` uses URL encoding. Ordinary `fill` values, selectors, text,
-and keys keep their existing plain-text substitution behavior. Passing
-`C++ & tools` into a fill action still types exactly that text.
-
-The automated tests use Chromium and a controlled local HTTP server. They
-assert the decoded request values and fixed URL structure through both CLI
-and MCP calls; they do not measure public-site reliability.
+Leave the site running to [test and publish](TOOL_LIBRARY.md), or stop it with Ctrl+C.

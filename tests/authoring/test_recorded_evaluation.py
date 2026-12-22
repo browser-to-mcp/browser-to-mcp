@@ -49,7 +49,7 @@ def test_recorder_export_passes_the_shared_gate(catalog, tmp_path):
             {
                 "name": "Recorded book lookup",
                 "mode": "controlled",
-                "requirements_source": "PILOT.md: two known books and explicit failures",
+                "requirements_source": "docs/AUTHORING.md: book lookup and failure cases",
                 "expectations_source": "Fixed titles and prices, independent of recording",
                 "cases": cases,
                 "not_applicable": {

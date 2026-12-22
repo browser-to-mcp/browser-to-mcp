@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/browser-to-mcp/browser-to-mcp/blob/main/SECURITY.md
     about: Read how to report sensitive issues privately before sharing details.
   - name: Setup and troubleshooting
-    url: https://github.com/browser-to-mcp/browser-to-mcp/blob/main/docs/DEMO.md#troubleshooting
+    url: https://github.com/browser-to-mcp/browser-to-mcp/blob/main/docs/README.md#troubleshooting
     about: Check local Chromium and MCP setup and learn how to inspect a failed run.

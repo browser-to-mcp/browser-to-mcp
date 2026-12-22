@@ -5,6 +5,7 @@ __pycache__/
 .ruff_cache/
 *.py[cod]
 traces/
+!tests/fixtures/catalogs/**/evaluation/traces/
 recordings/
 reports/
 .browser-to-mcp-jobs/

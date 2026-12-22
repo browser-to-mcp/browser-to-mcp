@@ -10,7 +10,7 @@ select_groups = PLAN["select_groups"]
 
 
 def test_markdown_only_pr_runs_documented_examples():
-    groups = select_groups(["README.md", "docs/OUTPUTS.md"])
+    groups = select_groups(["README.md", "docs/WORKFLOWS.md"])
     assert groups == {"docs": ["tests/test_demo_docs.py", "tests/test_outputs.py"]}
 
 
@@ -19,7 +19,7 @@ def test_markdown_only_pr_runs_documented_examples():
     [
         [],
         ["README.md", "src/browser_to_mcp/cli.py"],
-        ["docs/evidence/attempt/report.md"],
+        ["docs/nested/example.md"],
         [".github/workflows/test.yml"],
         ["tests/fixture.md"],
         ["docs/diagram.svg"],

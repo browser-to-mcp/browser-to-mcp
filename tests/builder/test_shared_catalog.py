@@ -22,6 +22,8 @@ from browser_to_mcp.loader import Publication, load_workflow
 from browser_to_mcp.replay import replay_workflow
 from browser_to_mcp.server import ServerConfigurationError, create_server
 
+EVIDENCE = Path(__file__).parents[1] / "fixtures" / "catalogs"
+
 
 @pytest.fixture
 def catalogs(tmp_path):
@@ -189,7 +191,7 @@ def test_published_catalog_over_stdio(catalogs, tmp_path, monkeypatch):
     plan = dict(
         name="Fixed catalog",
         mode="controlled",
-        requirements_source="THREE_SITE_PILOT.md",
+        requirements_source="docs/WORKFLOWS.md#local-catalog",
         expectations_source="Independent notebook answers",
         timeout_seconds=5,
         not_applicable={"combined_filters": "Only one input"},
@@ -418,7 +420,7 @@ def test_book_example_refuses_new_pagination(tmp_path, has_next):
 def test_saved_book_evidence_is_complete_and_matches_example():
     from browser_to_mcp.evaluation.service import verify_evaluation
 
-    root = Path("docs/evidence/shared-books-2026-11-01")
+    root = EVIDENCE / "shared-books-2026-11-01"
     for directory, candidate in (
         (root, Path("examples/catalog/books.yaml")),
         (root / "initial", root / "initial/evaluation/draft.candidate"),
@@ -441,7 +443,7 @@ def test_saved_book_evidence_is_complete_and_matches_example():
 def test_saved_catalog_evidence_is_complete_and_matches_example(catalog, date):
     from browser_to_mcp.evaluation.service import verify_evaluation
 
-    root = Path(f"docs/evidence/shared-{catalog}-{date}")
+    root = EVIDENCE / f"shared-{catalog}-{date}"
     report = verify_evaluation(
         Path(f"examples/catalog/{catalog}.yaml"),
         root / "plan.json",

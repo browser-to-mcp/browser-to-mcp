@@ -9,8 +9,12 @@ BROWSER_TO_MCP_RELEASE_REPORT=reports/release.json \
 ```
 
 Use a new report name for each run. Earlier attempts stay available for review.
-CI saves the report, exact drafts, expected answers, test results and run traces
-for fourteen days, including failed runs.
+CI runs the two journeys in parallel. Each keeps all three layouts together
+so its session checks cover all 90 calls. Download
+`browser-to-mcp-test-evidence-search` for `release.json` and
+`browser-to-mcp-test-evidence-catalog` for `catalog.json`. CI saves the reports,
+exact drafts, expected answers, test results and run traces for fourteen days,
+including failed runs.
 
 The check creates a tool three times for each local layout: book cards, a laptop
 table and delayed clothing cards. It uses fixed assistant replies, real Chromium,

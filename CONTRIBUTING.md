@@ -50,7 +50,7 @@ For a quick check, run the tests closest to the change. For example, the
 following tests exercise the setup instructions and the local MCP demo.
 
 ```bash
-uv run pytest tests/test_demo_docs.py -q
+uv run pytest tests/test_demo_docs.py tests/test_local_demo.py -q
 ```
 
 For changes to code or packaging, run the same core checks used by CI.
@@ -70,6 +70,19 @@ cover the intended result and a broken page, such as a missing price. Use the
 Keep workflows read-only. Preserve explicit domains, timeouts, retries and
 success checks. Changes involving accounts, writes, payments, uploads or
 messages need separate design and security review.
+
+## Read the CI results
+
+For PRs that only change Markdown files directly in the repository root or
+`docs/`, CI checks the documented commands, client configuration and output
+examples without installing Chromium. Changes to code, workflows, test fixtures,
+or saved evidence run the full suite. Pushes to `main` always run the full suite.
+
+The [test workflow](.github/workflows/test.yml) runs six groups in parallel.
+The **Pytest** check requires every selected group to pass. Open the individual
+group for its ten slowest tests and its `browser-to-mcp-test-evidence-<group>`
+artifact. The [test plan](scripts/ci_matrix.py) assigns new test directories to
+`core` by default. Pushing an update cancels older test runs for the same PR.
 
 ## Open a pull request
 

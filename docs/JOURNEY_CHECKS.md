@@ -26,10 +26,11 @@ BROWSER_TO_MCP_JOURNEY_REPORT=reports/journey.json \
 ```
 
 Use `uv run pytest` for the full regression suite. On Linux, Chromium may also
-need system packages; CI installs them using `playwright install --with-deps chromium`.
-The report directory is ignored by Git. CI uploads the JSON report and both test
-result files as `browser-to-mcp-test-evidence`, even when a test fails. Artifacts
-are retained for fourteen days.
+need system packages. CI uses `playwright install --with-deps --only-shell chromium`
+for headless tests. The report directory is ignored by Git. The CI artifact
+`browser-to-mcp-test-evidence-journey` contains the recording report and the test
+results for the group. Available evidence is retained for fourteen days, including
+on test failures.
 
 ## What the software observes
 

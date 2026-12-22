@@ -8,39 +8,72 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  pytest:
-    name: Pytest
+  plan:
+    name: Select test groups
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Include both parents of the PR merge commit for the changed-file check.
+          fetch-depth: 2
+      - id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci_matrix.py >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests / ${{ matrix.name }}
+    needs: plan
     # Playwright's Chromium needs unprivileged user namespaces for its sandbox.
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - run: uv sync --locked --all-groups
-      - run: uv run playwright install --with-deps chromium
+      - name: Install Chromium headless shell
+        if: matrix.name != 'docs'
+        run: uv run playwright install --with-deps --only-shell chromium
       - name: Verify sandboxed Chromium starts
+        if: matrix.name != 'docs'
         env:
           DEBUG: pw:browser
         run: uv run python scripts/check_chromium_sandbox.py
-      - name: Unit and existing browser checks
+      - name: Run ${{ matrix.name }} tests
         env:
+          PYTEST_ADDOPTS: ${{ matrix.args }}
           BROWSER_TO_MCP_EVALUATION_EVIDENCE: reports/evaluation
-        run: uv run pytest --ignore=tests/authoring/test_journey.py --ignore=tests/release --junitxml=reports/unit.xml
-      - name: Real recording-to-MCP journey and 30 controlled runs
-        env:
           BROWSER_TO_MCP_JOURNEY_REPORT: reports/journey.json
-        run: uv run pytest tests/authoring/test_journey.py -q --junitxml=reports/journey.xml
-      - name: Search and shared catalog journeys, nine builds and 90 calls each
-        env:
           BROWSER_TO_MCP_RELEASE_REPORT: reports/release.json
           BROWSER_TO_MCP_CATALOG_REPORT: reports/catalog.json
-        run: uv run pytest tests/release -q --junitxml=reports/release.xml
+        run: uv run pytest --durations=10 --junitxml=reports/${{ matrix.name }}.xml
       - name: Save test results and measured journey outcomes
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-to-mcp-test-evidence
+          name: browser-to-mcp-test-evidence-${{ matrix.name }}
           path: reports/
           retention-days: 14
+
+  # Preserve the existing required check, including on documentation-only PRs.
+  pytest:
+    name: Pytest
+    needs: [plan, tests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every selected group to pass
+        run: |
+          test "${{ needs.plan.result }}" = success
+          test "${{ needs.tests.result }}" = success

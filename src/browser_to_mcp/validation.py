@@ -105,13 +105,28 @@ def validate_workflow_policy(workflow: Workflow) -> None:
         if step.action is StepAction.GOTO:
             _validate_navigation(step.id, step.url, workflow)
 
+    inventory = any(step.for_each for step in workflow.steps)
+    if inventory:
+        from browser_to_mcp.inventory.schema import check_contract
+
+        try:
+            check_contract(workflow)
+        except ValueError as error:
+            raise WorkflowValidationError(
+                FailureCategory.SCHEMA, "steps.for_each", "Invalid bounded inventory contract."
+            ) from error
+    elif any(field.type == "array" for field in workflow.inputs.values()):
+        raise WorkflowValidationError(
+            FailureCategory.SCHEMA, "inputs", "Category lists require an inventory loop."
+        )
+
     producers = {step.id: step for step in workflow.steps}
     paging_status = _validate_paging_outputs(workflow, producers)
     for name, definition in workflow.outputs.items():
         name_error = schema_field_name_error(name)
         if name_error:
             raise WorkflowValidationError(FailureCategory.SCHEMA, f"outputs.{name}", name_error)
-        if name in paging_status:
+        if inventory or name in paging_status:
             continue
         producer = producers.get(name)
         if producer is None or producer.action not in {
@@ -138,7 +153,16 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                     "Extracted fields must exactly match the record schema.",
                 )
             for field, extraction in producer.record.fields.items():
-                if extraction.source != "text" and definition.record_fields[field].type != "string":
+                if extraction.source == "class_token":
+                    if definition.record_fields[field].type != "integer":
+                        raise WorkflowValidationError(
+                            FailureCategory.SCHEMA,
+                            f"steps.{name}.record.fields.{field}",
+                            "Mapped class tokens require an integer field.",
+                        )
+                elif (
+                    extraction.source != "text" and definition.record_fields[field].type != "string"
+                ):
                     raise WorkflowValidationError(
                         FailureCategory.SCHEMA,
                         f"steps.{name}.record.fields.{field}",

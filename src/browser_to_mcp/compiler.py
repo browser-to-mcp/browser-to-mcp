@@ -81,7 +81,7 @@ def compile_workflow(loaded: LoadedWorkflow) -> CompiledWorkflow:
 
     workflow = loaded.workflow
     name = _tool_name(workflow)
-    input_model = _input_model(workflow)
+    input_model = compile_input_model(workflow)
     output_model = _output_model(loaded)
     return CompiledWorkflow(
         loaded=loaded,
@@ -123,8 +123,13 @@ def _tool_name(workflow: Workflow) -> str:
     return workflow.name
 
 
-def _input_model(workflow: Workflow) -> type[StrictArguments]:
+def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
     fields: dict[str, tuple[Any, Any]] = {}
+    inventory_types = {}
+    if workflow.inventory:
+        from browser_to_mcp.inventory.schema import input_types
+
+        inventory_types = input_types(workflow.inventory)
     limits = {
         s.paging.max_pages_input: s.paging.max_pages
         for s in workflow.steps
@@ -132,6 +137,9 @@ def _input_model(workflow: Workflow) -> type[StrictArguments]:
     }
     for name, definition in workflow.inputs.items():
         _validate_field_name(name, f"inputs.{name}")
+        if name in inventory_types:
+            fields[name] = (inventory_types[name], _field(..., definition))
+            continue
         annotation = _type_for(definition.type, f"inputs.{name}.type")
         if definition.type == "number":
             annotation = Annotated[annotation, Field(allow_inf_nan=False)]

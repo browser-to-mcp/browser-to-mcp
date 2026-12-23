@@ -15,6 +15,7 @@ from browser_to_mcp.jobs.candidate import ASSIGNMENT
 from browser_to_mcp.jobs.models import BuildReport, JobError
 from browser_to_mcp.structured_outputs import OutputValidationError
 
+from . import inventory
 from .contracts import check_task, make_candidate, proposal_schema
 from .provider import DraftProvider, provider_from_environment
 
@@ -81,10 +82,13 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
     browser_started = monotonic()
     try:
         browser = await context.browser()
-        await browser.goto(task.start_url)
-        observation = safe_observation(await browser.inspect(), task.start_url)
-        if observation.get("has_password"):
-            raise JobError("task_login")
+        if task.inventory:
+            observation = await inventory.observe_inventory(browser, task, safe_observation)
+        else:
+            await browser.goto(task.start_url)
+            observation = safe_observation(await browser.inspect(), task.start_url)
+            if observation.get("has_password"):
+                raise JobError("task_login")
     except PlaywrightTimeoutError:
         raise JobError("page_timeout") from None
     except PlaywrightError:
@@ -95,7 +99,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         raise
     schema = proposal_schema()
     task_context = dict(
-        instructions=INSTRUCTIONS,
+        instructions=inventory.INSTRUCTIONS if task.inventory else INSTRUCTIONS,
         task=task.model_dump(),
         proposal_schema=schema,
         untrusted_page=observation,
@@ -150,10 +154,13 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
 
 
 async def _check_draft(context, task, loaded, data, *, browser=None):
-    if browser is None:
+    if browser is None or task.inventory:
         try:
             browser = await context.browser()
-            await browser.goto(task.start_url)
+            if task.inventory:
+                await browser.goto(task.start_url, pinned=True)
+            else:
+                await browser.goto(task.start_url)
         except PlaywrightTimeoutError:
             raise JobError("page_timeout") from None
         except PlaywrightError:

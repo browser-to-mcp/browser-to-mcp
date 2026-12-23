@@ -82,6 +82,10 @@ MESSAGES = {
         "input definitions, and output fields. Use public data only. "
         "Choose object or array, or answer the shape question."
     ),
+    "invalid_inventory_proposal": (
+        "Submit only the inventory selectors for category links, a numbered listing "
+        "with rating tokens, and all required detail fields. Keep paths and limits in the task."
+    ),
     "invalid_proposal": (
         "The model draft did not match the task or supported workflow rules. "
         "Check the requested fields and URL inputs, then start a new attempt."
@@ -181,13 +185,17 @@ MESSAGES.update({f"page_{code}": message for code, message in BROWSER_MESSAGES.i
 
 
 class JobError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, path: str | None = None):
+        self.path = path
         self.code = code
         self.message = MESSAGES[code]
         super().__init__(self.message)
 
     def payload(self):
-        return {"status": "error", "code": self.code, "message": self.message}
+        payload = {"status": "error", "code": self.code, "message": self.message}
+        if self.path:
+            payload["path"] = self.path
+        return payload
 
 
 class Failure(ClosedModel):

@@ -2,15 +2,35 @@
 
 from collections.abc import Sequence
 
-from playwright.async_api import Browser, Playwright
+from playwright.async_api import Browser, Playwright, async_playwright
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 LAUNCH_MESSAGES = {
-    "chromium_missing": "Chromium is not installed. Run 'uv run playwright install chromium'.",
+    "chromium_missing": (
+        "Chromium is missing. Run 'browser-to-mcp init' for npm or "
+        "'uv run playwright install chromium' in a Python checkout."
+    ),
+    "chromium_sandbox": (
+        "Chromium could not initialize its sandbox. Use a non-root account and a host "
+        "that allows sandboxed Chromium. On Linux check user namespace support. "
+        "Keep the browser sandbox enabled."
+    ),
+    "chromium_permissions": (
+        "The environment denied Chromium startup. Run 'browser-to-mcp doctor' in the "
+        "same terminal or agent environment. Check the host's browser launch permissions."
+    ),
+    "chromium_dependencies": (
+        "Chromium is missing system libraries. Install the Playwright system dependencies "
+        "for Chromium, then run 'browser-to-mcp doctor'."
+    ),
+    "chromium_display": (
+        "Chromium needs a graphical session for this operation. Use a desktop session "
+        "or run a headless replay instead."
+    ),
     "chromium_startup": (
-        "Could not start sandboxed Chromium. Run as a non-root user and check that your "
-        "system allows Chromium to use its sandbox."
+        "Could not start sandboxed Chromium. Run 'browser-to-mcp doctor' in the same "
+        "environment and check browser permissions and system dependencies."
     ),
     "chromium_arguments": "Remove Chromium arguments that disable sandbox protections.",
 }
@@ -36,6 +56,37 @@ class ChromiumLaunchError(Exception):
         super().__init__(LAUNCH_MESSAGES[code])
 
 
+def _launch_failure(message: str) -> str:
+    """Classify known errors without exposing Playwright's command line or browser logs."""
+    details = message.lower()
+    markers = {
+        "chromium_missing": ("executable doesn't exist", "executable not found"),
+        "chromium_dependencies": (
+            "missing dependencies",
+            "error while loading shared libraries",
+            "library not loaded:",
+        ),
+        "chromium_display": ("missing x server", "without having a xserver running"),
+        "chromium_sandbox": (
+            "no usable sandbox",
+            "running as root without",
+            "failed to move to new namespace",
+            "failed to create a user namespace",
+            "sandbox initialization failed",
+        ),
+        "chromium_permissions": (
+            "operation not permitted",
+            "permission denied",
+            "spawn eacces",
+            "spawn eperm",
+        ),
+    }
+    for code, patterns in markers.items():
+        if any(pattern in details for pattern in patterns):
+            return code
+    return "chromium_startup"
+
+
 async def launch_chromium(
     playwright: Playwright,
     *,
@@ -53,7 +104,18 @@ async def launch_chromium(
     except PlaywrightTimeoutError:
         raise
     except PlaywrightError as error:
-        code = (
-            "chromium_missing" if "Executable doesn't exist" in str(error) else "chromium_startup"
-        )
-        raise ChromiumLaunchError(code) from None
+        raise ChromiumLaunchError(_launch_failure(str(error))) from None
+
+
+async def check_chromium() -> str:
+    """Exercise the real sandbox with a blank tab. Never navigate to a website."""
+    try:
+        async with async_playwright() as playwright:
+            browser = await launch_chromium(playwright, headless=True)
+            try:
+                await browser.new_page()
+                return browser.version
+            finally:
+                await browser.close()
+    except (PlaywrightError, OSError) as error:
+        raise ChromiumLaunchError(_launch_failure(str(error))) from None

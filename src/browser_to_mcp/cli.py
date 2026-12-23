@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 
 from browser_to_mcp.authoring.command import run_author
+from browser_to_mcp.chromium import ChromiumLaunchError, check_chromium
+from browser_to_mcp.connect import add_connect_parser, run_connect
 from browser_to_mcp.evaluation.command import add_evaluation_parsers, run_evaluation
 from browser_to_mcp.interface.command import add_interface_parser, run_interface
 from browser_to_mcp.jobs.command import add_jobs_parser, run_jobs
@@ -26,6 +28,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(prog="browser-to-mcp")
     subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser(
+        "doctor", help="Check sandboxed Chromium startup locally without visiting a website."
+    )
+    add_connect_parser(subparsers)
     add_jobs_parser(subparsers)
     add_evaluation_parsers(subparsers)
     add_library_parser(subparsers)
@@ -164,6 +170,16 @@ def run(arguments: list[str] | None = None) -> int:
     parser = build_parser()
     namespace = parser.parse_args(arguments)
 
+    if namespace.command == "doctor":
+        try:
+            version = asyncio.run(check_chromium())
+        except ChromiumLaunchError as error:
+            _print_error("failed", error.code, "chromium", str(error))
+            return 2
+        print(json.dumps({"status": "ready", "chromium": version, "sandbox": True}))
+        return 0
+    if namespace.command == "connect":
+        return run_connect(namespace)
     if namespace.command == "ui":
         return run_interface(namespace)
     if namespace.command == "library":

@@ -39,6 +39,39 @@ https://github.com/user-attachments/assets/7b9c04f5-74e2-4b8e-95f2-fff2781e19da
 
 ## Quickstart
 
+### npm
+
+Use Node.js 22 or newer on macOS or Linux (glibc), on x64 or arm64.
+Preview the five read-only starters with `npx browser-to-mcp templates`,
+or install the CLI and run it in your project folder.
+
+```bash
+npm install -g browser-to-mcp
+browser-to-mcp init
+browser-to-mcp doctor
+browser-to-mcp ui
+```
+
+Open the private URL printed by the dashboard. First use needs internet
+access to set up Python, locked dependencies and sandboxed Chromium.
+Setup keeps existing files and leaves starter tools unpublished.
+
+To try the clothing catalog in Codex, open another terminal in the same
+folder. Review the workflow and approve its checks, then review the paths
+before adding both MCP servers to your Codex profile.
+
+```bash
+browser-to-mcp templates enable clothing
+browser-to-mcp connect codex --dry-run
+browser-to-mcp connect codex
+```
+
+Restart Codex and ask it to call `practice_clothing` with `max_pages=10`
+and report the product count and pages read. See the
+[connection guide](docs/README.md) for other MCP clients.
+
+### Python demo
+
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git.
 Run the local demo with Python 3.11 or newer.
 

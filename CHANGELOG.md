@@ -1,5 +1,17 @@
 # Changelog
 
+## npm 0.0.1-alpha.3 - pending approval
+
+- Stage the npm CLI with GitHub Actions provenance after the checks on
+  `main` pass. Public release requires maintainer approval on npm.
+
+## npm 0.0.1-alpha.2 - 2026-12-23
+
+- Add the `browser-to-mcp` npm CLI with automatic runtime setup, five read-only
+  starters and `browser-to-mcp connect codex` for build jobs and approved tools.
+- Add `templates enable` for reviewed catalogs and `doctor` to diagnose
+  sandboxed browser startup. Verify an MCP tool call from the packed CLI.
+
 ## Unreleased
 
 - Add a [local MCP demo](examples/local_demo.py), four [guides](docs/),

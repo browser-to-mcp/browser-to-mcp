@@ -38,9 +38,7 @@ def test_run_form_omits_optional_page_limit_and_accepts_explicit_override(tmp_pa
                         worker_ready=False,
                         jobs=[],
                         operations=[],
-                        executable="browser-to-mcp",
-                        jobs_directory="jobs",
-                        library_directory="library",
+                        mcp_servers={},
                         tools=[
                             dict(
                                 id="demo", name="Catalog", display_name="Catalog", live=1, latest=1

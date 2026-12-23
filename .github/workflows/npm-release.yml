@@ -1,0 +1,100 @@
+name: Stage npm release
+
+on:
+  workflow_run:
+    workflows: [Test, Lint, Workflow contract]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: stage-npm-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'browser-to-mcp/browser-to-mcp' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node packages/cli/scripts/plan-stage.mjs
+
+  stage:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    environment: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    outputs:
+      integrity: ${{ steps.archive.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+      - name: Build the tested revision with its assigned alpha version
+        id: archive
+        run: |
+          npm install --global npm@11.21.3 --ignore-scripts
+          npm ci --ignore-scripts
+          npm run version:cli -- "$VERSION" --allow-same-version --offline --ignore-scripts
+          npm run pack:cli
+          archive="browser-to-mcp-$VERSION.tgz"
+          npm install --global --prefix "$RUNNER_TEMP/cli" --offline --ignore-scripts "$PWD/$archive"
+          test "$("$RUNNER_TEMP/cli/bin/browser-to-mcp" --version)" = "$VERSION"
+          echo "integrity=sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)" >> "$GITHUB_OUTPUT"
+      - name: Stage with provenance and wait for an npm maintainer to approve
+        run: |
+          npm stage publish "./browser-to-mcp-$VERSION.tgz" --provenance --tag latest --access public --ignore-scripts
+          echo "Review browser-to-mcp@$VERSION in npm Staged Packages. Approval is required to publish." >> "$GITHUB_STEP_SUMMARY"
+
+  record:
+    needs: [plan, stage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Record the staged version and checksum without changing main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          INTEGRITY: ${{ needs.stage.outputs.integrity }}
+        run: |
+          tag="npm-v$VERSION"
+          api="repos/$GITHUB_REPOSITORY/git"
+          object=$(gh api "$api/tags" -f tag="$tag" -f type=commit -f object="$GITHUB_SHA" \
+            -f message="Staged browser-to-mcp@$VERSION with integrity $INTEGRITY" --jq .sha)
+          gh api "$api/refs" -f ref="refs/tags/$tag" -f sha="$object" --silent

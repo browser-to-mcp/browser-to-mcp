@@ -73,7 +73,7 @@ def read_json(path: Path):
     return _json(read_bytes(path))
 
 
-def _prepare(candidate: Path, suite_path: Path, expected_suite_sha256: str):
+def prepare_evaluation(candidate: Path, suite_path: Path, expected_suite_sha256: str):
     candidate_data = read_bytes(candidate, 262144)
     loaded, _ = check_candidate(candidate_data.decode("utf-8"))
     if any(item.sensitive for item in loaded.workflow.inputs.values()) or has_sensitive_outputs(
@@ -351,7 +351,7 @@ def _save_report(report, directory):
 
 async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, generation=None):
     """Use normal typed inputs and replay; no model, retries, publication or answer edits."""
-    loaded, compiled, suite, candidate_data, suite_data = _prepare(
+    loaded, compiled, suite, candidate_data, suite_data = prepare_evaluation(
         candidate, suite_path, expected_suite_sha256
     )
     candidate_hash = digest(candidate_data)
@@ -492,7 +492,7 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
 
 def verify_evaluation(candidate, suite_path, directory, expected_suite_sha256):
     """Publication seam for #64. Recompute verdicts from the approved plan and saved traces."""
-    loaded, compiled, suite, candidate_data, _ = _prepare(
+    loaded, compiled, suite, candidate_data, _ = prepare_evaluation(
         candidate, suite_path, expected_suite_sha256
     )
     candidate_hash = digest(candidate_data)

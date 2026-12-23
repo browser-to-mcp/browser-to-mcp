@@ -1,0 +1,24 @@
+{
+  "name": "browser-to-mcp-workspace",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "format:check": "prettier --check packages/cli/src packages/cli/test packages/cli/scripts",
+    "test": "npm test --workspaces",
+    "test:pack": "npm run test:pack --workspace browser-to-mcp",
+    "pack:cli": "npm pack --workspace browser-to-mcp",
+    "version:cli": "npm version --workspace browser-to-mcp --no-git-tag-version",
+    "verify:cli": "node packages/cli/scripts/verify-release.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 96
+  }
+}

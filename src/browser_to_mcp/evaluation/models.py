@@ -61,7 +61,7 @@ class Suite(Closed):
     requirements_source: Text
     expectations_source: Text
     mode: Literal["controlled", "live", "mixed"]
-    timeout_seconds: Annotated[int, Field(ge=1, le=120)] = 30
+    timeout_seconds: Annotated[int, Field(ge=1, le=300)] = 30
     wall_seconds: Annotated[int, Field(ge=1, le=3600)] = 300
     not_applicable: dict[Coverage, Text] = Field(default_factory=dict)
     cases: Annotated[list[Case], Field(min_length=1, max_length=100)]

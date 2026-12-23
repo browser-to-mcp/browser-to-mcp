@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.jobs.candidate import check_candidate
 from browser_to_mcp.models import StructuredOutput
-from browser_to_mcp.replay import WorkflowExecutionError, replay_workflow
+from browser_to_mcp.replay import WorkflowExecutionError, render_input_pairs, replay_workflow
 from browser_to_mcp.tracing import TraceStorageError, WorkflowTrace, has_sensitive_outputs
 
 from .models import (
@@ -86,13 +86,20 @@ def prepare_evaluation(candidate: Path, suite_path: Path, expected_suite_sha256:
         raise ValueError("The test plan differs from the independently approved plan hash.")
     # Parse the same bytes whose hash was checked, even if the path changes later.
     suite = Suite.model_validate(_json(suite_data))
+    if not loaded.workflow.inventory and suite.timeout_seconds > 120:
+        raise ValueError("Only inventory evaluations may exceed 120 seconds per case.")
     for case in suite.cases:
-        if case.fixture_html is not None and (
-            len(loaded.workflow.steps) != 2
-            or loaded.workflow.steps[0].action != "goto"
-            or loaded.workflow.steps[1].action != "extract_records"
-        ):
-            raise ValueError("Fixtures require a single navigation and record extraction.")
+        if case.fixture_html is not None:
+            # Offline HTML can prove a missing category, never a multi-document success.
+            if loaded.workflow.inventory:
+                if not (
+                    isinstance(case.expected, ExpectedError)
+                    and case.expected.category == "assertion"
+                    and case.expected.path.split(".")[:2] == ["outputs", "categories"]
+                ):
+                    raise ValueError("Inventory fixtures can only prove a category refusal.")
+            elif [s.action for s in loaded.workflow.steps] != ["goto", "extract_records"]:
+                raise ValueError("Fixtures require a single navigation and record extraction.")
         if isinstance(case.expected, ExpectedOutputs):
             outputs_model = compiled.output_model.model_fields["outputs"].annotation
             outputs_model.model_validate(case.expected.outputs)
@@ -169,7 +176,7 @@ def _coverage_blockers(workflow, suite, observations):
         isinstance(o, StructuredOutput) and o.type == "array" for o in workflow.outputs.values()
     ):
         required.add("zero_results")
-    if any(step.paging for step in workflow.steps):
+    if any(step.paging or step.for_each for step in workflow.steps):
         required.add("multiple_pages")
     blockers = []
     by_id = {item.case_id: item for item in observations}
@@ -249,6 +256,8 @@ def _coverage_blockers(workflow, suite, observations):
         blockers.append("zero_results: an empty result or explicit refusal is required.")
     if "multiple_pages" in required:
         status_names = [step.paging.status_output for step in workflow.steps if step.paging]
+        if workflow.inventory:
+            status_names.append("collection")
         if not any(
             c.required
             and "multiple_pages" in c.covers
@@ -395,10 +404,7 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                         )
                     )
                     continue
-                pairs = [
-                    f"{key}={str(v).lower() if isinstance(v, bool) else v}"
-                    for key, v in values.items()
-                ]
+                pairs = render_input_pairs(loaded.workflow, values)
                 previous_traces = set(traces.glob("*.json"))
                 try:
                     result = await replay_workflow(

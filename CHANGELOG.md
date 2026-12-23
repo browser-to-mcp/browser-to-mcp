@@ -1,5 +1,10 @@
 # Changelog
 
+## npm 0.0.1-alpha.3 - pending approval
+
+- Stage the npm CLI with GitHub Actions provenance after the checks on
+  `main` pass. Public release requires maintainer approval on npm.
+
 ## npm 0.0.1-alpha.2 - 2026-12-23
 
 - Add the `browser-to-mcp` npm CLI with automatic runtime setup, five read-only

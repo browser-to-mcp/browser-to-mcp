@@ -1,0 +1,27 @@
+{
+  "name": "browser-to-mcp",
+  "version": "0.0.1-alpha.2",
+  "description": "Turn read-only browser workflows into reusable MCP tools.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/browser-to-mcp/browser-to-mcp.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/browser-to-mcp/browser-to-mcp#readme",
+  "bugs": "https://github.com/browser-to-mcp/browser-to-mcp/issues",
+  "keywords": ["mcp", "playwright", "browser-automation"],
+  "type": "module",
+  "bin": { "browser-to-mcp": "dist/index.js" },
+  "engines": { "node": ">=22" },
+  "os": ["darwin", "linux"],
+  "cpu": ["arm64", "x64"],
+  "files": ["dist"],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:pack": "node --test test/packed.mjs"
+  }
+}

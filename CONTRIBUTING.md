@@ -25,15 +25,41 @@ The full suite runs real Chromium locally without provider keys. Open a pull
 request against `main` with the user-visible change and test results. Check
 the diff for credentials, dashboard URLs and private recordings.
 
+For CLI changes, use Node.js 22+ and run `npm ci`, `npm run format:check`,
+`npm test` and `npm run test:pack` from the root. The last command installs
+a real tarball in a temporary prefix and exercises the dashboard, Chromium
+and both MCP servers. `npm run pack:cli` produces a local tarball containing
+the compiled CLI, Python wheel, lockfile and reviewed starter workflows.
+Edit sources in `packages/cli/src` and `src/browser_to_mcp`. Build output
+and the package copies of the README and license are generated.
+
 ## Checks and releases
 
 [CI](.github/workflows/test.yml) checks examples without Chromium for PRs
 limited to Markdown directly in the root or `docs/`. Other changes and pushes
-to `main` run six groups in parallel. Each group saves
+to `main` run the npm check alongside six Python groups. Each Python group saves
 `browser-to-mcp-test-evidence-<group>` for 14 days. Keep the
 [verified catalog fixtures](tests/fixtures/catalogs/) intact. See the
 [archived pilot notes and reports](https://github.com/browser-to-mcp/browser-to-mcp/tree/ae4b092fc31408f4ead30b6411b838774e03d27f/docs)
 for earlier measurements.
+
+### npm CLI
+
+The CLI uses SemVer independently of the Python wheel. From the repo root,
+run `npm run version:cli -- prerelease --preid=alpha` for the next alpha or
+`npm run version:cli -- patch` to graduate the current prerelease to stable.
+This updates the workspace and lockfile together. Add a dated
+`## npm <version> - YYYY-MM-DD` entry to the changelog and run the CLI checks.
+
+Commit the source, run `npm run pack:cli` and inspect the resulting tarball
+with `npm publish ./browser-to-mcp-<version>.tgz --dry-run --tag alpha`.
+Publish the same file with `--access public` in place of `--dry-run`.
+The first alpha bootstraps `latest`. Use `alpha` for subsequent previews and
+`latest` for stable releases. Run `npm run verify:cli` on the original tarball,
+then annotate the source commit with `npm-v<version>` and the reported integrity.
+Use a new version for every correction.
+
+### Python
 
 Before a release, review [#66](https://github.com/browser-to-mcp/browser-to-mcp/issues/66)
 for outstanding user, model and cost checks. Update the changelog, package

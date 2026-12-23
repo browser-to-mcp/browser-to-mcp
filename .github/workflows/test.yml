@@ -66,10 +66,31 @@ jobs:
           path: reports/
           retention-days: 14
 
+  npm:
+    name: Tests / npm package
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.matrix).include[0].name != 'docs' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check
+      - run: npm test
+      - run: uv run --locked playwright install-deps chromium
+      - run: npm run test:pack
+
   # Preserve the existing required check, including on documentation-only PRs.
   pytest:
     name: Pytest
-    needs: [plan, tests]
+    needs: [plan, tests, npm]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -77,3 +98,4 @@ jobs:
         run: |
           test "${{ needs.plan.result }}" = success
           test "${{ needs.tests.result }}" = success
+          test "${{ needs.npm.result }}" = success || test "${{ needs.npm.result }}" = skipped

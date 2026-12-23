@@ -61,7 +61,46 @@ def test_recorder_explains_startup_failure_and_closes_playwright(monkeypatch):
     assert len(messages) == 1
     assert "sandboxed Chromium" in messages[0]
     assert "Raw Chromium" not in messages[0]
-    launch.assert_awaited_once_with(
-        headless=False, chromium_sandbox=True, channel=None, args=None
-    )
+    launch.assert_awaited_once_with(headless=False, chromium_sandbox=True, channel=None, args=None)
     stop.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("No usable sandbox! Permission denied", "chromium_sandbox"),
+        ("Failed to move to new namespace: Operation not permitted", "chromium_sandbox"),
+        ("Running as root without --no-sandbox is not supported", "chromium_sandbox"),
+        ("bootstrap_check_in: Permission denied", "chromium_permissions"),
+        ("spawn EACCES", "chromium_permissions"),
+        ("Host system is missing dependencies", "chromium_dependencies"),
+        ("error while loading shared libraries", "chromium_dependencies"),
+        ("Missing X server or $DISPLAY", "chromium_display"),
+        ("Executable doesn't exist", "chromium_missing"),
+        ("unknown failure", "chromium_startup"),
+    ],
+)
+def test_startup_diagnostic_keeps_logs_private_and_never_retries(message, code):
+    launch = AsyncMock(side_effect=PlaywrightError(f"{message} /private/secret"))
+    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+    with pytest.raises(ChromiumLaunchError) as raised:
+        asyncio.run(launch_chromium(playwright, headless=True))
+    assert raised.value.code == code
+    assert "secret" not in str(raised.value)
+    assert "--no-sandbox" not in str(raised.value)
+    launch.assert_awaited_once_with(headless=True, chromium_sandbox=True, channel=None, args=None)
+
+
+def test_doctor_reports_missing_browser_without_leaking_paths(monkeypatch, capsys, tmp_path):
+    import json
+
+    from browser_to_mcp.cli import run
+
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "private-missing-path"))
+    assert run(["doctor"]) == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert "private-missing-path" not in output.err
+    result = json.loads(output.err)
+    assert result["category"] == "chromium_missing"
+    assert "browser-to-mcp init" in result["message"]

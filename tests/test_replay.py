@@ -995,9 +995,8 @@ def test_replay_reports_missing_chromium(monkeypatch: pytest.MonkeyPatch) -> Non
         asyncio.run(replay_module.replay_workflow(loaded, ["query=mcp"]))
 
     assert error.value.category is ExecutionFailureCategory.RUNTIME
-    assert error.value.message == (
-        "Chromium is not installed. Run 'uv run playwright install chromium'."
-    )
+    assert "browser-to-mcp init" in error.value.message
+    assert "uv run playwright install chromium" in error.value.message
 
 
 def test_replay_maps_playwright_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:

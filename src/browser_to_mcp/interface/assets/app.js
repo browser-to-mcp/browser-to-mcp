@@ -371,18 +371,7 @@ async function poll() {
         preventScroll: true
       });
     }
-    const command = directory => ({
-      command: snapshot.executable,
-      args: directory
-    });
-    const config = {
-      mcpServers: {
-        build_jobs: command(['jobs', '--directory', snapshot.jobs_directory, 'server']),
-        published_tools: command(['library', '--directory', snapshot.library_directory,
-          'server'
-        ])
-      }
-    };
+    const config = { mcpServers: snapshot.mcp_servers };
     $('#mcp-config').textContent = JSON.stringify(config, null, 2);
   } catch (error) {
     message(error.message, true);

@@ -7,7 +7,6 @@ import fcntl
 import json
 import os
 import sqlite3
-import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,6 +14,7 @@ from uuid import uuid4
 
 from browser_to_mcp.builder.provider import provider_from_environment
 from browser_to_mcp.compiler import compile_workflow
+from browser_to_mcp.connect import mcp_servers
 from browser_to_mcp.evaluation.models import Suite
 from browser_to_mcp.evaluation.service import digest, evaluate, read_bytes
 from browser_to_mcp.jobs.api import dispatch
@@ -167,9 +167,7 @@ class Interface:
             "operations": operations,
             "provider_ready": provider_ready,
             "worker_ready": bool(self._worker and not self._worker.done()),
-            "jobs_directory": str(self.jobs.directory),
-            "executable": str(Path(sys.executable).with_name("browser-to-mcp")),
-            "library_directory": str(self.library.directory),
+            "mcp_servers": mcp_servers(self.jobs.directory, self.library.directory),
         }
 
     def operation(self, key):
@@ -383,11 +381,7 @@ class Interface:
             loaded, _ = check_candidate(source.decode())
         else:
             loaded = next(
-                (
-                    w
-                    for w in self.library.published()
-                    if w.publication.tool_id == args["tool_id"]
-                ),
+                (w for w in self.library.published() if w.publication.tool_id == args["tool_id"]),
                 None,
             )
             if loaded is None:
@@ -436,7 +430,6 @@ class Interface:
                 raise
 
         return execute
-
 
 
 def vars_publication(loaded):

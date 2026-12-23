@@ -9,6 +9,7 @@ from browser_to_mcp.compiler import SchemaCompilationError
 from browser_to_mcp.jobs.models import JobError
 from browser_to_mcp.server import ServerConfigurationError, create_server
 
+from .enable import add_enable_parser, enable
 from .store import Library, LibraryError
 
 
@@ -18,6 +19,7 @@ def add_library_parser(subparsers):
     )
     parser.add_argument("--directory", type=Path, default=Path(".browser-to-mcp-library"))
     commands = parser.add_subparsers(dest="library_command", required=True)
+    add_enable_parser(commands)
     imp = commands.add_parser(
         "import", help="Validate YAML and import an immutable draft, never publish."
     )
@@ -64,8 +66,11 @@ def add_library_parser(subparsers):
 
 def run_library(args):
     try:
-        library = Library(args.directory)
         op = args.library_command
+        if op == "enable":
+            print(json.dumps(enable(args), sort_keys=True))
+            return 0
+        library = Library(args.directory)
         if op == "server":
             create_server(
                 library.published(), args.trace_dir, args.timeout_seconds, catalogs=args.catalog

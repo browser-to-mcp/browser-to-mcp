@@ -45,19 +45,24 @@ for earlier measurements.
 
 ### npm CLI
 
-The CLI uses SemVer independently of the Python wheel. From the repo root,
-run `npm run version:cli -- prerelease --preid=alpha` for the next alpha or
-`npm run version:cli -- patch` to graduate the current prerelease to stable.
-This updates the workspace and lockfile together. Add a dated
-`## npm <version> - YYYY-MM-DD` entry to the changelog and run the CLI checks.
+After Test, Lint and Workflow contract pass on the same `main` revision,
+[Stage npm release](.github/workflows/npm-release.yml) checks for changed
+package inputs. It picks the next alpha above any published or reserved
+number, using the checked-in version as a minimum. The runner updates its
+own workspace and lockfile. It never pushes version changes to `main`.
 
-Commit the source, run `npm run pack:cli` and inspect the resulting tarball
-with `npm publish ./browser-to-mcp-<version>.tgz --dry-run --tag alpha`.
-Publish the same file with `--access public` in place of `--dry-run`.
-The first alpha bootstraps `latest`. Use `alpha` for subsequent previews and
-`latest` for stable releases. Run `npm run verify:cli` on the original tarball,
-then annotate the source commit with `npm-v<version>` and the reported integrity.
-Use a new version for every correction.
+The `npm` environment is limited to `main`. Its npm trusted publisher can
+only stage a package. Review the provenance, version and checksum in
+[npm Staged Packages](https://docs.npmjs.com/staged-publishing/) and approve
+the intended candidate with 2FA. Reject older pending candidates first.
+Approval updates `latest` while the project is in alpha. Automatic staging
+stops if `latest` changes release series.
+
+The annotated `npm-v<version>` tag reserves a build number. To reproduce
+an approved version, check out its tag in a clean directory and run `npm ci`.
+If the tag is newer than the workspace version, run
+`npm run version:cli -- <version>` with the number from the tag.
+Run `npm run pack:cli` and `npm run verify:cli` to compare the archive with npm.
 
 ### Python
 

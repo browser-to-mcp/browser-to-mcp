@@ -307,7 +307,7 @@ def test_bad_pin_never_starts_browser(evaluation_site, tmp_path, monkeypatch):
         {"cases": []},
         {"unknown": True},
         {"timeout_seconds": True},
-        {"timeout_seconds": 121},
+        {"timeout_seconds": 301},
         {"mode": "ci_and_live"},
         {"wall_seconds": 3601},
     ],
@@ -316,6 +316,11 @@ def test_bad_plans_are_rejected(change):
     value = suite("http://127.0.0.1:1234") | change
     with pytest.raises(ValueError):
         Suite.model_validate(value)
+
+
+def test_ordinary_evaluations_keep_original_deadline(evaluation_site, tmp_path):
+    with pytest.raises(ValueError, match="120 seconds"):
+        invoke(tmp_path, evaluation_site, plan_change=lambda raw: raw.update(timeout_seconds=121))
 
 
 def test_timeout_retains_completed_checks_and_all_untested_cases(evaluation_site, tmp_path):

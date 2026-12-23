@@ -40,7 +40,7 @@ export function disclosure(parent, title, value) {
 
 // Keep the JSON editor as the source of truth. Editing one field must never
 // reset an optional value, add omitted defaults or discard unknown JSON keys.
-export function inputFields(parent, editor, inputs) {
+export function inputFields(parent, editor, inputs, categories = []) {
   parent.replaceChildren();
   const controls = new Map();
   const defaults = Object.create(null);
@@ -48,10 +48,15 @@ export function inputFields(parent, editor, inputs) {
     const label = add(parent, 'label', name);
     add(label, 'small', spec.type + (spec.required ? ' · required' : ' · optional'));
     const boolean = spec.type === 'boolean';
-    const control = add(label, boolean ? 'select' : 'input');
+    const array = spec.type === 'array';
+    const control = add(label, boolean || array ? 'select' : 'input');
     control.setAttribute('aria-label', name);
     control.required = spec.required;
-    if (boolean) {
+    if (array) {
+      control.multiple = true;
+      control.size = Math.min(categories.length, 6);
+      for (const name of categories) control.add(new Option(name, name));
+    } else if (boolean) {
       if (!spec.required) control.add(new Option('Use default', ''));
       for (const value of ['true', 'false']) control.add(new Option(value, value));
     } else {
@@ -61,14 +66,15 @@ export function inputFields(parent, editor, inputs) {
       if (spec.min_length) control.minLength = spec.min_length;
     }
     if (spec.description) add(label, 'span', spec.description, 'hint');
-    if (spec.required) defaults[name] = spec.type === 'string' ? '' : boolean ? false : 0;
+    if (spec.required) defaults[name] = array ? [] : spec.type === 'string' ? '' : boolean ? false : 0;
     controls.set(name, control);
     control.addEventListener('input', () => {
       const values = JSON.parse(editor.value);
       if (control.value === '' && (!spec.required || control.type === 'number')) {
         delete values[name];
       } else {
-        values[name] = boolean ? control.value === 'true' :
+        values[name] = array ? Array.from(control.selectedOptions, option => option.value) :
+          boolean ? control.value === 'true' :
           spec.type === 'string' ? control.value : control.valueAsNumber;
       }
       editor.value = JSON.stringify(values, null, 2);
@@ -87,7 +93,14 @@ export function inputFields(parent, editor, inputs) {
     editor.setCustomValidity(valid ? '' : 'Enter a JSON object with the input values.');
     for (const [key, control] of controls) {
       control.disabled = !valid;
-      control.value = valid && Object.hasOwn(values, key) ? values[key] : '';
+      const value = valid && Object.hasOwn(values, key) ? values[key] : '';
+      if (control.multiple) {
+        for (const option of control.options) {
+          option.selected = Array.isArray(value) && value.includes(option.value);
+        }
+      } else {
+        control.value = value;
+      }
     }
   };
   editor.oninput();

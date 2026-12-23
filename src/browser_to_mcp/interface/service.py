@@ -23,7 +23,7 @@ from browser_to_mcp.jobs.models import JobError, State
 from browser_to_mcp.jobs.store import JobStore
 from browser_to_mcp.jobs.worker import work, worker_lock
 from browser_to_mcp.library.store import Library
-from browser_to_mcp.replay import replay_workflow
+from browser_to_mcp.replay import render_input_pairs, replay_workflow
 from browser_to_mcp.tracing import TraceStorageError
 
 
@@ -401,12 +401,11 @@ class Interface:
         )
 
         async def execute(key):
-            pairs = [
-                f"{name}={str(value).lower() if isinstance(value, bool) else value}"
-                for name, value in values.items()
-            ]
+            pairs = render_input_pairs(loaded.workflow, values)
+            loop = loaded.workflow.steps[-1]
+            timeout = loop.timeout_seconds if loop.for_each else 60
             try:
-                result = await replay_workflow(loaded, pairs, self.directory / "traces", 60)
+                result = await replay_workflow(loaded, pairs, self.directory / "traces", timeout)
                 return {
                     "publication": vars_publication(loaded),
                     "outputs": result.outputs,

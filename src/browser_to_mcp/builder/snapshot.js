@@ -1,5 +1,5 @@
 // Fixed application code. Never execute code supplied by a page or model.
-() => {
+inventory => {
   const nodes = [];
   let clipped = false;
   const excluded = 'script,style,noscript,template,input,textarea,select,option,[contenteditable],iframe';
@@ -11,6 +11,8 @@
     const attrs = {};
     for (const key of ['id', 'class', 'role', 'title', 'href', 'aria-label']) {
       const value = element.getAttribute(key);
+      if (inventory && key === 'href' && (value?.length > 512 ||
+          element.matches('[download],[disabled],[aria-disabled="true"],[target]:not([target="_self"])'))) continue;
       if (value) attrs[key] = value.slice(0, 512);
     }
     const id = nodes.length;
@@ -20,6 +22,9 @@
       if (clipped) break;
       const tag = child.tagName.toLowerCase();
       counts[tag] = (counts[tag] || 0) + 1;
+      // Keep navigation and table rows, sample only the first few repeated product cards.
+      if (inventory && counts[tag] > 3 && (element.tagName === 'OL' ||
+          child.querySelector('article') || tag === 'ARTICLE')) continue;
       walk(child, id, counts[tag], depth + 1);
     }
   };

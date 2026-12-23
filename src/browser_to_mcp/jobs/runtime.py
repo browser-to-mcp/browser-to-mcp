@@ -127,7 +127,9 @@ class JobBrowser:
         if self._boundary.failure:
             raise JobError("page_" + self._boundary.failure.code) from None
 
-    async def goto(self, url):
+    async def goto(self, url, *, pinned=False):
+        if pinned:
+            self._boundary.expect_document(url)
         response = await self._call(
             lambda: self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
         )
@@ -139,14 +141,14 @@ class JobBrowser:
         self._context.store.reserve(self._context.job_id, output_bytes=len(text.encode()))
         return text
 
-    async def inspect(self):
+    async def inspect(self, *, inventory=False):
         """Take a bounded DOM view using fixed application code, never model-generated JS."""
 
         async def snapshot():
             # A short settling window covers simple delayed lists, not arbitrary app readiness.
             await self._page.wait_for_timeout(500)
             script = files("browser_to_mcp.builder").joinpath("snapshot.js").read_text("utf-8")
-            return await self._page.evaluate(script)
+            return await self._page.evaluate(script, inventory)
 
         value = await self._call(snapshot)
         data = json.dumps(value, ensure_ascii=False)
@@ -157,13 +159,54 @@ class JobBrowser:
 
     async def preview(self, workflow):
         """Validate the proposed fields on this page using the normal fixed extractor."""
+        if workflow.inventory:
+            await self._preview_inventory(workflow)
+            return
         step = workflow.steps[-1].model_copy(update={"paging": None})
         definition = workflow.outputs[step.id]
         raw = await self._call(lambda: extract_records(self._page, step, definition))
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
+        self._check_sample(checked)
+
+    def _check_sample(self, checked):
         check_record_preview(checked)
         if ASSIGNMENT.search(json.dumps(checked)):
             raise JobError("preview_failed")
         self._context.store.reserve(
             self._context.job_id, output_bytes=len(json.dumps(checked).encode())
         )
+
+    async def _preview_inventory(self, workflow):
+        from browser_to_mcp.inventory.readers import (
+            listing_reader,
+            read_categories,
+            read_detail,
+            read_listing,
+        )
+        from browser_to_mcp.paging import check_page_url
+
+        plan = workflow.inventory
+        categories = await self._call(
+            lambda: read_categories(self._page, workflow, plan.scope.categories)
+        )
+        self._check_sample(categories)
+        first = categories[0]
+        await self.goto(first["url"], pinned=True)
+        reader = listing_reader(plan, first["url"])
+        rows, nav = await self._call(
+            lambda: read_listing(self._page, reader, plan, workflow.steps[0].url)
+        )
+        self._check_sample(rows)
+        if not nav["end"]:
+            check_page_url(
+                first["url"], nav["url"], 2, reader, workflow.permissions.allowed_domains
+            )
+        if not rows:
+            raise JobError("preview_failed")
+        await self.goto(rows[0]["url"], pinned=True)
+        product = await self._call(
+            lambda: read_detail(self._page, plan, rows[0], "outputs.result.0")
+        )
+        if product["category"] != first["name"]:
+            raise JobError("preview_failed")
+        self._check_sample(product)

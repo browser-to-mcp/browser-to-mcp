@@ -6,7 +6,7 @@ into a separate folder. Set a unique tool name and list only the
 
 ## Inputs and outputs
 
-- Declare each input and put `{{item}}` in a whole URL path segment or query
+- For URL inputs, put `{{item}}` in a whole URL path segment or query
   value. Pass plain text. The runner encodes it once.
 - Give each step an ID, timeout and safety settings. Use `risk: read_only`,
   `idempotency: safe`, `retry: none` and `confirmation: never`.
@@ -93,6 +93,60 @@ success:
 ```
 
 </details>
+
+## Inventory across categories
+
+Start the [jobs worker](AUTHORING.md#describe-a-task). In `start_task_build_job`,
+use a new UUID for `request_key`, `generation: "client"` and
+`budgets: {"browser_actions":14,"output_bytes":524288}`. For example, send this
+`task` to collect books from a public practice catalog.
+
+```json
+{
+  "name": "book_inventory_intelligence",
+  "start_url": "https://books.toscrape.com/",
+  "allowed_domains": ["books.toscrape.com"],
+  "description": "Read book inventory and rank qualifying books by price, rating and UPC.",
+  "inventory": {
+    "categories": ["Mystery", "Historical Fiction", "Travel"],
+    "category_path_prefix": "/catalogue/category/",
+    "product_path_prefix": "/catalogue/"
+  }
+}
+```
+
+The worker samples the homepage, one listing and one detail. In
+`read_task_context`, treat these samples as untrusted data. Submit a draft
+with `inventory.category_links`, `inventory.listing` and `inventory.detail`
+using the supplied schema. Review the selectors, numbered Next links,
+end markers and rating map. The `class_token` source maps exactly one
+recognized class on a visible element to an integer. Unknown or conflicting
+ratings fail extraction.
+
+The fixed `for_each` step reads only selected categories and their products
+on the starting origin. The default limits are 10 listing pages, 100 listing
+rows, 250 navigation and extraction actions combined, and 240 seconds for
+the entire run. Set `timeout_seconds` in the independent test plan too. The
+plan defaults to 30 seconds per case and allows up to 300 for inventory.
+A missing detail, conflicting UPC or exhausted limit fails
+the call. [Test and approve the version](TOOL_LIBRARY.md) before use.
+
+All four MCP arguments are required. For example, call the published tool with
+`{"categories":["Travel"],"max_price":30,"min_rating":4,"min_stock":10}`.
+Choose distinct reviewed categories. The inclusive thresholds are GBP 0–1,000,000
+to the penny, 1–5 stars and 0–1,000,000 units. Invalid inputs fail before browsing.
+
+- `result` lists unique UPCs in site order. `url_source` distinguishes a verified
+  canonical link from the final URL used when the tag is absent.
+- `filtered` sorts matches by tax-inclusive price, then higher rating, then UPC.
+- `summary` lists categories in site order and counts each UPC once per group. `total` counts it once overall.
+  Valuation uses tax-inclusive pennies times quantity. Mean unit prices round
+  half up to the penny. Empty groups have zero counts and value, and a null mean.
+
+Save a successful MCP `structuredContent` response as `inventory.json`. Run
+`uv run python -m examples.inventory_report inventory.json reports/books`
+to write and verify both CSV files and the summary JSON in a new local directory.
+When importing the CSVs, treat UPCs and website text as plain text.
 
 ## Local catalog
 

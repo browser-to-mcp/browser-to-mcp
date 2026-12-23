@@ -59,12 +59,27 @@
       for (const [name, spec] of Object.entries(fields)) {
         const cells = spec.selector === ':scope' ? [row] : row.querySelectorAll(spec.selector);
         if (cells.length > 1) return failure('ambiguous_cell', i, name);
-        if (!cells.length) { record[name] = null; continue; }
+        if (!cells.length) {
+          if (spec.source === 'class_token') return failure('missing_token', i, name);
+          record[name] = null;
+          continue;
+        }
         const cell = cells[0];
         if (!row.contains(cell) || !visible(cell) ||
             cell.closest('input,textarea,select,[contenteditable],iframe'))
           return failure('unsupported_cell', i, name);
-        let value = spec.source === 'text' ? cell.innerText : cell.getAttribute(spec.source);
+        let value;
+        if (spec.source === 'class_token') {
+          if (cell.closest('button, option, [hidden], [aria-hidden="true"]') ||
+              !cell.checkVisibility({opacityProperty:true, visibilityProperty:true}))
+            return failure('unsupported_cell', i, name);
+          const matches = Object.keys(spec.tokens).filter(token => cell.classList.contains(token));
+          if (matches.length !== 1)
+            return failure(matches.length ? 'contradictory_tokens' : 'missing_token', i, name);
+          value = String(spec.tokens[matches[0]]);
+        } else {
+          value = spec.source === 'text' ? cell.innerText : cell.getAttribute(spec.source);
+        }
         if (value === null || value === undefined || value === '') { record[name] = null; continue; }
         if (value.length > cellLimit * 2 || [...value].length > cellLimit) return failure('cell_limit', i, name);
         if (spec.text_before !== null && spec.text_before !== undefined) {

@@ -341,3 +341,37 @@ def test_browser_creates_previews_tests_publishes_and_runs_with_real_mcp(tmp_pat
 
     with pilot() as url, interface(tmp_path, worker=True) as (service, server):
         asyncio.run(exercise(service, server, url))
+
+
+def test_inventory_form_retains_reviewed_category_names(tmp_path):
+    async def exercise(server):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(server.url)
+            await page.evaluate("""async () => {
+                const {inputFields} = await import('/views.js');
+                const form = document.createElement('div');
+                const editor = document.createElement('textarea');
+                editor.id = 'inventory-test';
+                document.body.append(form,editor);
+                inputFields(form,editor,{categories:{type:'array',required:true}},
+                            ['Books, maps', 'Travel', 'Art']);
+            }""")
+            categories = page.locator("select[aria-label=categories]")
+            editor = page.locator("#inventory-test")
+            await categories.select_option(["Books, maps", "Travel"])
+            assert json.loads(await editor.input_value()) == {
+                "categories": ["Books, maps", "Travel"]
+            }
+            await editor.fill('{"categories":["Art"],"min_stock":3}')
+            await expect(categories).to_have_values(["Art"])
+            await categories.select_option(["Travel"])
+            assert json.loads(await editor.input_value()) == {
+                "categories": ["Travel"],
+                "min_stock": 3,
+            }
+            await browser.close()
+
+    with interface(tmp_path) as (_, server):
+        asyncio.run(exercise(server))

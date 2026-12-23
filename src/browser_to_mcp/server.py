@@ -12,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.tools.base import Tool
 from mcp.server.fastmcp.utilities.func_metadata import FuncMetadata
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import ValidationError
 
 from browser_to_mcp.compiler import (
     CompiledWorkflow,
@@ -23,6 +24,7 @@ from browser_to_mcp.models import Workflow
 from browser_to_mcp.replay import (
     WorkflowExecutionError,
     parse_input_pairs,
+    render_input_pairs,
     replay_workflow,
 )
 from browser_to_mcp.tracing import redact_text
@@ -163,7 +165,7 @@ def _workflow_tool(
     async def invoke(**kwargs: object) -> CallToolResult:
         """Replay one validated workflow with protocol-safe structured results."""
 
-        input_pairs = _input_pairs(workflow, kwargs)
+        input_pairs = render_input_pairs(workflow, kwargs)
         try:
             # Keep this preflight explicit so malformed values never start a browser.
             parse_input_pairs(input_pairs, workflow)
@@ -196,7 +198,8 @@ def _workflow_tool(
     invoke.__name__ = workflow.name
     invoke.__doc__ = workflow.description
 
-    metadata = WorkflowFuncMetadata(
+    metadata_class = InventoryMetadata if workflow.inventory else WorkflowFuncMetadata
+    metadata = metadata_class(
         arg_model=compiled.input_model,
         output_model=compiled.output_model,
         output_schema=compiled.output_schema,
@@ -226,15 +229,20 @@ class WorkflowFuncMetadata(FuncMetadata):
         return super().convert_result(result)
 
 
-def _input_pairs(workflow: Workflow, values: dict[str, object]) -> list[str]:
-    pairs: list[str] = []
-    for name in workflow.inputs:
-        value = values.get(name)
-        if value is None:
-            continue
-        rendered = str(value).lower() if isinstance(value, bool) else str(value)
-        pairs.append(f"{name}={rendered}")
-    return pairs
+class InventoryMetadata(WorkflowFuncMetadata):
+    """Keep JSON input types intact and return field-level errors without echoing values."""
+
+    async def call_fn_with_arg_validation(
+        self, fn, fn_is_async, arguments_to_validate, arguments_to_pass_directly=None
+    ):
+        try:
+            checked = self.arg_model.model_validate(arguments_to_validate, strict=True)
+        except ValidationError as error:
+            from browser_to_mcp.inventory.schema import input_error
+
+            path, message = input_error(error)
+            return _result({"category": "input", "path": path, "message": message}, is_error=True)
+        return await fn(**checked.model_dump())
 
 
 def _result(payload: dict[str, Any], *, is_error: bool = False) -> CallToolResult:

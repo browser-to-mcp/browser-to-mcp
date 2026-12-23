@@ -925,7 +925,9 @@ def test_replay_boundaries_refuse_retries_before_browser_start(
     browser_start.assert_not_called()
 
 
-@pytest.mark.parametrize("action", list(StepAction))
+# A for_each loop requires an entire inventory contract. Its child failures are tested
+# with the real multi-page browser fixture in tests/release/test_inventory_failures.py.
+@pytest.mark.parametrize("action", [a for a in StepAction if a != StepAction.FOR_EACH])
 @pytest.mark.parametrize("failure_type", [PlaywrightError, PlaywrightTimeoutError])
 def test_failed_actions_are_attempted_once_and_stop_the_run(
     monkeypatch, action: StepAction, failure_type: type[Exception]

@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from browser_to_mcp.inventory.contracts import ForEach, Tokens
+
 ScalarValue = str | int | float | bool
 RecordValue = dict[str, ScalarValue | None]
 OutputValue = ScalarValue | RecordValue | list[RecordValue]
@@ -59,6 +61,7 @@ class StepAction(StrEnum):
     WAIT_FOR_TEXT = "wait_for_text"
     EXTRACT_TEXT = "extract_text"
     EXTRACT_RECORDS = "extract_records"
+    FOR_EACH = "for_each"
     DOWNLOAD = "download"
 
 
@@ -119,7 +122,7 @@ class Permissions(StrictModel):
 class WorkflowInput(StrictModel):
     """Typed input accepted by a generated MCP tool."""
 
-    type: Literal["string", "integer", "number", "boolean"]
+    type: Literal["string", "integer", "number", "boolean", "array"]
     required: bool = True
     sensitive: bool = False
     description: str | None = None
@@ -202,13 +205,16 @@ OutputDefinition = Annotated[WorkflowOutput | StructuredOutput, Field(discrimina
 
 class RecordExtractionField(StrictModel):
     selector: str = Field(min_length=1, max_length=512)
-    source: Literal["text", "title", "href"] = "text"
+    source: Literal["text", "title", "href", "class_token"] = "text"
+    tokens: Tokens | None = None
     normalize_whitespace: StrictBool = True
     text_before: str | None = Field(default=None, min_length=1, max_length=64)
     path_prefix: str | None = Field(default=None, max_length=512)
 
     @model_validator(mode="after")
     def validate_source(self):
+        if (self.source == "class_token") != (self.tokens is not None):
+            raise ValueError("Only class_token fields require an explicit token mapping.")
         if self.text_before is not None and self.source != "text":
             raise ValueError("text_before requires a text source.")
         if self.source == "href":
@@ -230,6 +236,8 @@ class RecordExtractionField(StrictModel):
     @model_serializer(mode="wrap")
     def serialize_field(self, handler):
         result = handler(self)
+        if self.tokens is None:
+            result.pop("tokens", None)
         if self.text_before is None:
             result.pop("text_before", None)  # Preserve existing reviewed manifest identities.
         return result
@@ -300,6 +308,7 @@ class WorkflowStep(StrictModel):
     text: str | None = None
     record: RecordExtraction | None = None
     paging: Paging | None = None
+    for_each: ForEach | None = None
     timeout_seconds: PositiveInt
     risk: Risk
     idempotency: Idempotency
@@ -319,7 +328,10 @@ class WorkflowStep(StrictModel):
             StepAction.EXTRACT_TEXT: ("selector",),
             StepAction.EXTRACT_RECORDS: ("selector", "record"),
             StepAction.DOWNLOAD: ("selector",),
+            StepAction.FOR_EACH: ("for_each",),
         }
+        if self.for_each and self.action is not StepAction.FOR_EACH:
+            raise ValueError("Only for_each accepts a collection plan.")
         missing = [field for field in requirements[self.action] if not getattr(self, field)]
         if missing:
             fields = ", ".join(missing)
@@ -342,6 +354,8 @@ class WorkflowStep(StrictModel):
     @model_serializer(mode="wrap")
     def serialize_step(self, handler):
         result = handler(self)
+        if self.for_each is None:
+            result.pop("for_each", None)
         if self.record is None:
             result.pop("record", None)  # Existing scalar manifests retain their identity.
         if self.paging is None:
@@ -370,6 +384,11 @@ class Workflow(StrictModel):
     steps: list[WorkflowStep] = Field(min_length=1)
     outputs: dict[str, OutputDefinition] = Field(min_length=1)
     success: list[SuccessAssertion] = Field(min_length=1)
+
+    @property
+    def inventory(self) -> ForEach | None:
+        # Guided authoring can execute an empty suffix after its initial navigation.
+        return self.steps[-1].for_each if self.steps else None
 
     @model_validator(mode="after")
     def validate_unique_identifiers(self) -> Workflow:

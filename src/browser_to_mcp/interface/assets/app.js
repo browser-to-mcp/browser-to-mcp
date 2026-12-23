@@ -108,7 +108,8 @@ async function openTool(tool) {
   $('#run-title').textContent = tool.display_name;
   $('#run-description').textContent = r.workflow.description;
   $('#run-version').textContent = tool.name + ' · v' + r.version.version;
-  inputFields($('#run-fields'), $('#run-inputs'), r.workflow.inputs);
+  const categories = r.workflow.steps.at(-1)?.for_each?.scope.categories;
+  inputFields($('#run-fields'), $('#run-inputs'), r.workflow.inputs, categories);
   $('#run-input-schema').textContent = JSON.stringify(r.workflow.inputs, null, 2);
   $('#run-form details').open = false;
   message('');

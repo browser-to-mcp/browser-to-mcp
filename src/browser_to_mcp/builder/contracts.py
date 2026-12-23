@@ -11,6 +11,16 @@ from pydantic import Field, StrictBool, ValidationError, model_validator
 
 from browser_to_mcp.authoring.plan import bind_input, build_workflow, step_fields
 from browser_to_mcp.browser_policy import SECRET_NAME, SECRET_VALUE, request_violation
+from browser_to_mcp.inventory.contracts import (
+    Detail,
+    ForEach,
+    InventoryScope,
+    InventorySelectors,
+    Listing,
+)
+from browser_to_mcp.inventory.schema import category_source
+from browser_to_mcp.inventory.schema import inputs as inventory_inputs
+from browser_to_mcp.inventory.schema import outputs as inventory_outputs
 from browser_to_mcp.jobs.candidate import ASSIGNMENT, MAX_SOURCE_BYTES, check_candidate
 from browser_to_mcp.jobs.models import ClosedModel, JobError
 from browser_to_mcp.models import (
@@ -53,16 +63,29 @@ class TaskRequest(ClosedModel):
     allowed_domains: list[str] = Field(min_length=1, max_length=16)
     inputs: dict[str, TaskInput] = Field(max_length=16)
     fields: dict[str, TaskField] = Field(min_length=1, max_length=16)
+    inventory: InventoryScope | None = None
     shape: Literal["object", "array"] | None = None
     max_items: Limit = 50
     max_pages: Annotated[int, Field(strict=True, ge=1, le=20)] = 1
     max_pages_input: str | None = Field(default=None, min_length=1, max_length=64)
-    timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=120)] = 30
+    timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=300)] = 30
     allow_empty: StrictBool = False
     unique_by: str | None = None
 
     @model_validator(mode="after")
     def boundaries(self):
+        if self.inventory:
+            if (
+                self.inputs
+                or self.shape != "array"
+                or self.max_pages_input
+                or self.max_pages < len(self.inventory.categories)
+                or self.unique_by != "upc"
+                or self.fields != _inventory_fields(self.inventory)
+            ):
+                raise ValueError("Use the fixed inventory schema and a page per category.")
+        if not self.inventory and self.timeout_seconds > 120:
+            raise ValueError("Single listing tasks are limited to 120 seconds.")
         if not self.description.strip():
             raise ValueError("Describe the task.")
         self.allowed_domains = Permissions(allowed_domains=self.allowed_domains).allowed_domains
@@ -103,11 +126,41 @@ class TaskRequest(ClosedModel):
         return self
 
 
+def _inventory_fields(scope):
+    from browser_to_mcp.inventory.schema import PRODUCT
+
+    return {
+        name: TaskField(
+            type=kind,
+            description=name.replace("_", " "),
+            link_path_prefix=scope.product_path_prefix if name == "product_url" else None,
+        )
+        for name, kind in PRODUCT.items()
+    }
+
+
 def check_task(value) -> tuple[TaskRequest, bytes]:
     try:
+        if isinstance(value, dict) and value.get("inventory") is not None:
+            scope = InventoryScope.model_validate(value["inventory"])
+            value = (
+                dict(
+                    inputs={},
+                    fields=_inventory_fields(scope),
+                    shape="array",
+                    unique_by="upc",
+                    max_items=100,
+                    max_pages=10,
+                    timeout_seconds=240,
+                )
+                | value
+            )
         task = TaskRequest.model_validate(value)
         data = json.dumps(
-            task.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, allow_nan=False
+            task.model_dump(mode="json", exclude={"inventory"} if not task.inventory else set()),
+            sort_keys=True,
+            ensure_ascii=False,
+            allow_nan=False,
         ).encode()
         if len(data) > MAX_SOURCE_BYTES:
             raise ValueError
@@ -136,6 +189,7 @@ class Proposal(ClosedModel):
     record: RecordExtraction | None = None
     bindings: dict[str, Binding] = Field(default_factory=dict, max_length=16)
     paging: PageLinks | None = None
+    inventory: InventorySelectors | None = None
 
 
 def proposal_schema():
@@ -183,13 +237,75 @@ def _url_step(task, bindings):
     return result
 
 
+def _inventory_error(location=()):
+    # Validation locations may include arbitrary field names or page-supplied tokens.
+    # Only return names declared in the public proposal schema.
+    path = "proposal.inventory"
+    if len(location) >= 2 and location[0] == "inventory":
+        stage = location[1]
+        if stage in InventorySelectors.model_fields:
+            path += f".{stage}"
+            model = {"listing": Listing, "detail": Detail}.get(stage)
+            if model and len(location) >= 3 and location[2] in model.model_fields:
+                path += f".{location[2]}"
+    return JobError("invalid_inventory_proposal", path=path)
+
+
+def _inventory_candidate(task, proposal):
+    selectors = proposal.inventory
+    if (
+        not task.inventory
+        or not selectors
+        or proposal.reason
+        or proposal.bindings
+        or proposal.record
+        or proposal.area
+        or proposal.paging
+    ):
+        raise _inventory_error()
+    loop = ForEach(
+        source="categories",
+        scope=task.inventory,
+        max_pages=task.max_pages,
+        max_items=task.max_items,
+        listing=selectors.listing,
+        detail=selectors.detail,
+    )
+    steps = [
+        step_fields("goto", "open", url=task.start_url),
+        step_fields(
+            "extract_records",
+            "categories",
+            selector="body",
+            record=category_source(selectors.category_links, task.inventory),
+        ),
+        step_fields("for_each", "result", for_each=loop, timeout_seconds=task.timeout_seconds),
+    ]
+    loaded = build_workflow(
+        task.name,
+        task.description,
+        task.allowed_domains,
+        steps,
+        inventory_inputs(),
+        {k: v.model_dump(exclude_none=True) for k, v in inventory_outputs(loop).items()},
+    )
+    return check_candidate(loaded.workflow.model_dump_json(exclude_none=True))
+
+
 def make_candidate(task: TaskRequest, response: str):
     try:
         if not isinstance(response, str) or len(response.encode()) > 65536:
             raise ValueError
-        plan = Proposal.model_validate_json(response)
+        try:
+            plan = Proposal.model_validate_json(response)
+        except ValidationError as error:
+            if task.inventory:
+                raise _inventory_error(error.errors(include_input=False)[0]["loc"]) from None
+            raise
         if plan.status == "unsupported":
             raise JobError("task_" + (plan.reason or "ambiguous"))
+        if task.inventory or plan.inventory:
+            return _inventory_candidate(task, plan)
         if plan.reason is not None or not plan.area or not plan.record or task.shape is None:
             raise ValueError
         if set(plan.record.fields) != set(task.fields):

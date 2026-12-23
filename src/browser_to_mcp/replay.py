@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import math
 import platform
 import re
@@ -22,6 +23,7 @@ from uuid import uuid4
 
 from playwright.async_api import Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from pydantic import ValidationError
 
 from browser_to_mcp.browser_policy import (
     BrowserBoundary,
@@ -211,14 +213,21 @@ class PlaywrightReplayEngine:
                         violation.message,
                     )
         try:
-            async with asyncio.timeout(self.overall_timeout_seconds):
+            limit = self.overall_timeout_seconds
+            if workflow.inventory:
+                limit = min(limit, workflow.steps[-1].timeout_seconds)
+            async with asyncio.timeout(limit):
                 return await self._run(workflow, inputs, failure_screenshot_path)
         except TimeoutError as error:
             raise WorkflowExecutionError(
                 ExecutionFailureCategory.RUNTIME,
                 "replay",
-                f"Workflow exceeded overall timeout of {self.overall_timeout_seconds} seconds."
-                + (" Collection is incomplete." if any(s.paging for s in workflow.steps) else ""),
+                f"Workflow exceeded overall timeout of {limit} seconds."
+                + (
+                    " Collection is incomplete."
+                    if any(s.paging or s.for_each for s in workflow.steps)
+                    else ""
+                ),
                 actions=getattr(error.__cause__, "actions", ()),
                 browser_version=getattr(error.__cause__, "browser_version", "unknown"),
             ) from error
@@ -236,7 +245,7 @@ class PlaywrightReplayEngine:
                 evaluation_page = None
                 if self._evaluation_html is not None:
                     if (
-                        len(workflow.steps) != 2
+                        (len(workflow.steps) != 2 and not workflow.inventory)
                         or workflow.steps[0].action != StepAction.GOTO
                         or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
                     ):
@@ -298,6 +307,17 @@ class PlaywrightReplayEngine:
                 await browser.close()
 
 
+def render_input_pairs(workflow: Workflow, values: dict[str, object]) -> list[str]:
+    pairs: list[str] = []
+    for name in workflow.inputs:
+        value = values.get(name)
+        if value is None:
+            continue
+        rendered = json.dumps(value) if isinstance(value, (bool, list)) else str(value)
+        pairs.append(f"{name}={rendered}")
+    return pairs
+
+
 def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, object]:
     """Parse and type-check CLI input pairs before browser startup."""
 
@@ -345,6 +365,19 @@ def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, o
                 )
             continue
         parsed_inputs[name] = _parse_input_value(name, raw_value, definition)
+    if workflow.inventory:
+        from browser_to_mcp.compiler import compile_input_model
+        from browser_to_mcp.inventory.schema import input_error
+
+        try:
+            return (
+                compile_input_model(workflow)
+                .model_validate(parsed_inputs, strict=True)
+                .model_dump()
+            )
+        except ValidationError as error:
+            path, message = input_error(error)
+            raise WorkflowExecutionError(ExecutionFailureCategory.INPUT, path, message) from None
     for step in workflow.steps:
         if step.paging and step.paging.max_pages_input:
             name = step.paging.max_pages_input
@@ -369,6 +402,8 @@ def _parse_input_value(name: str, value: str, definition: WorkflowInput) -> obje
         return value
 
     try:
+        if definition.type == "array":
+            return json.loads(value)
         if definition.type == "integer":
             return int(value)
         if definition.type == "number":
@@ -382,7 +417,7 @@ def _parse_input_value(name: str, value: str, definition: WorkflowInput) -> obje
             return number
         if definition.type == "boolean" and value.lower() in {"true", "false"}:
             return value.lower() == "true"
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise WorkflowExecutionError(
             ExecutionFailureCategory.INPUT,
             f"inputs.{name}",
@@ -567,7 +602,7 @@ def _persist_trace(
     finished_at = datetime.now(UTC)
     trace = WorkflowTrace(
         schema_version=3
-        if any(s.paging for s in loaded.workflow.steps)
+        if any(s.paging or s.for_each for s in loaded.workflow.steps)
         else 2
         if any(isinstance(d, StructuredOutput) for d in loaded.workflow.outputs.values())
         else 1,
@@ -677,6 +712,7 @@ async def execute_steps(
 
     outputs: dict[str, OutputValue] = {}
     actions: list[ActionResult] = []
+    plan = workflow.inventory
     for step in workflow.steps:
         page_evidence: list[TracePage] = []
         output_key: str | None = step.id if step.id in workflow.outputs else None
@@ -700,12 +736,18 @@ async def execute_steps(
                         f"steps.{step.id}.url",
                         violation.message,
                     )
+                if plan:
+                    if boundary is None:
+                        raise PagingPermissionError(
+                            "steps.open", "Inventory needs a protected browser."
+                        )
+                    boundary.expect_document(url)
                 response = await page.goto(
                     url,
                     wait_until="domcontentloaded",
                     timeout=step.timeout_seconds * 1000,
                 )
-                if any(s.paging for s in workflow.steps) and (
+                if any(s.paging or s.for_each for s in workflow.steps) and (
                     response is None or not 200 <= response.status < 300
                 ):
                     _check_boundary(boundary, step.id)
@@ -747,7 +789,11 @@ async def execute_steps(
                 if output_key is not None:
                     outputs[output_key] = extracted
             elif step.action is StepAction.EXTRACT_RECORDS:
-                if step.paging:
+                if plan:
+                    from browser_to_mcp.inventory.readers import read_categories
+
+                    outputs[step.id] = await read_categories(page, workflow, inputs["categories"])
+                elif step.paging:
                     outputs[step.id], outputs[step.paging.status_output] = await collect_pages(
                         page,
                         step,
@@ -759,6 +805,18 @@ async def execute_steps(
                     )
                 else:
                     outputs[step.id] = await extract_records(page, step, workflow.outputs[step.id])
+            elif step.action is StepAction.FOR_EACH:
+                from browser_to_mcp.inventory.traversal import Traversal
+
+                traversal = Traversal(
+                    page,
+                    workflow,
+                    boundary,
+                    lambda: _check_boundary(boundary, step.id),
+                    page_evidence,
+                    outputs[step.for_each.source],
+                )
+                outputs.update(await traversal.run(inputs))
             elif step.action is StepAction.DOWNLOAD:
                 async with page.expect_download(
                     timeout=step.timeout_seconds * 1000
@@ -794,7 +852,7 @@ async def execute_steps(
                 if isinstance(error, PagingPermissionError)
                 else ExecutionFailureCategory.ASSERTION,
                 error.path,
-                error.message + (" Collection is incomplete." if step.paging else ""),
+                error.message + (" Collection is incomplete." if step.paging or plan else ""),
                 actions=tuple(actions)
                 + (
                     ActionResult(
@@ -808,7 +866,7 @@ async def execute_steps(
                 ),
             ) from None
         except WorkflowExecutionError as error:
-            if step.paging:
+            if step.paging or plan:
                 error.message += " Collection is incomplete; no results were returned."
             if not error.actions:
                 error.actions = tuple(actions) + (
@@ -837,7 +895,7 @@ async def execute_steps(
             else:
                 category = ExecutionFailureCategory.RUNTIME
                 message = _runtime_message(error)
-            if step.paging:
+            if step.paging or plan:
                 if violation:
                     message = violation.message
                 elif isinstance(error, TimeoutError):

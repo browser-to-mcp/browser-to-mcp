@@ -118,6 +118,13 @@ class BrowserBoundary:
         self._has_document = False
         self._notify = notify or (lambda _: None)
         self.closing = False
+        self._pinned_url: str | None = None
+        self._pending = False
+
+    def expect_document(self, url: str) -> None:
+        """Inventory traversal grants exactly one navigation per checked destination."""
+        self._pinned_url = url
+        self._pending = True
 
     def deny(self, code: str) -> None:
         if self.closing or code not in MESSAGES:
@@ -179,6 +186,8 @@ class BrowserBoundary:
             if frame.url == "about:blank" and not self._has_document:
                 return
             self._has_document = True
+            if self._pinned_url and frame.url != self._pinned_url:
+                self.deny("blocked_navigation")
             violation = request_violation(frame.url, "GET", self.domains, navigation=True)
             if violation:
                 self.deny(violation.code)
@@ -210,6 +219,12 @@ class BrowserBoundary:
                 self.deny("frame" if self.page and frame.page == self.page else "duplicate_tab")
                 await route.abort()
                 return
+            if self._pinned_url and request.is_navigation_request():
+                if not self._pending or request.url != self._pinned_url:
+                    self.deny("blocked_navigation")
+                    await route.abort()
+                    return
+                self._pending = False
             if self._evaluation_page is not None:
                 url, markup = self._evaluation_page
                 if (
@@ -223,6 +238,11 @@ class BrowserBoundary:
                     await route.fulfill(
                         status=200, content_type="text/html; charset=utf-8", body=markup
                     )
+                return
+            # Inventory reads text and links. Avoid downloading every catalog image.
+            # Check methods, origins, frames and fixture restrictions before skipping assets.
+            if self._pinned_url and request.resource_type in {"image", "media"}:
+                await route.abort()
                 return
             # continue_ follows redirect chains without rerouting their later hops.
             # Fetch one response only; never release a redirect to the browser.

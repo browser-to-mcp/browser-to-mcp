@@ -51,10 +51,12 @@ class TracePage(BaseModel):
     """Counts and outcomes only: no page addresses, identities, or cell contents."""
 
     model_config = ConfigDict(extra="forbid")
+    parent_index: int | None = Field(default=None, ge=0, le=99, exclude_if=lambda v: v is None)
+    row_index: int | None = Field(default=None, ge=0, le=99, exclude_if=lambda v: v is None)
     page_number: int = Field(ge=1, le=20)
     rows_read: int = Field(ge=0, le=100)
     records_collected: int = Field(ge=0, le=100)
-    outcome: Literal["next", "end", "page_limit", "record_limit", "failed", "cancelled"]
+    outcome: Literal["next", "end", "page_limit", "record_limit", "failed", "cancelled", "detail"]
     duration_seconds: float = Field(ge=0)
 
 

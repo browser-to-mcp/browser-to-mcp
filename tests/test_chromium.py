@@ -70,6 +70,7 @@ def test_recorder_explains_startup_failure_and_closes_playwright(monkeypatch):
     [
         ("No usable sandbox! Permission denied", "chromium_sandbox"),
         ("Failed to move to new namespace: Operation not permitted", "chromium_sandbox"),
+        ("FATAL:sandbox/linux/services/credentials.cc:131] Permission denied", "chromium_sandbox"),
         ("Running as root without --no-sandbox is not supported", "chromium_sandbox"),
         ("bootstrap_check_in: Permission denied", "chromium_permissions"),
         ("spawn EACCES", "chromium_permissions"),
@@ -104,3 +105,5 @@ def test_doctor_reports_missing_browser_without_leaking_paths(monkeypatch, capsy
     result = json.loads(output.err)
     assert result["category"] == "chromium_missing"
     assert "browser-to-mcp init" in result["message"]
+    assert "PLAYWRIGHT_BROWSERS_PATH" in result["message"]
+    assert "403" not in result["message"]

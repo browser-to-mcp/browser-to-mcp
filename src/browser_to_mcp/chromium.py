@@ -8,12 +8,15 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 LAUNCH_MESSAGES = {
     "chromium_missing": (
-        "Chromium is missing. Run 'browser-to-mcp init' for npm or "
-        "'uv run playwright install chromium' in a Python checkout."
+        "The required Chromium build is missing from this Playwright cache. "
+        "Set PLAYWRIGHT_BROWSERS_PATH to a compatible cache root or run "
+        "'browser-to-mcp init' for npm or 'uv run playwright install chromium' "
+        "in a Python checkout. If the download was denied, check CDN or proxy access."
     ),
     "chromium_sandbox": (
         "Chromium could not initialize its sandbox. Use a non-root account and a host "
-        "that allows sandboxed Chromium. On Linux check user namespace support. "
+        "that allows sandboxed Chromium. On Linux check whether the host and "
+        "container policies permit user namespaces. "
         "Keep the browser sandbox enabled."
     ),
     "chromium_permissions": (
@@ -73,6 +76,7 @@ def _launch_failure(message: str) -> str:
             "failed to move to new namespace",
             "failed to create a user namespace",
             "sandbox initialization failed",
+            "fatal:sandbox/linux/services/credentials.cc",
         ),
         "chromium_permissions": (
             "operation not permitted",
@@ -107,11 +111,11 @@ async def launch_chromium(
         raise ChromiumLaunchError(_launch_failure(str(error))) from None
 
 
-async def check_chromium() -> str:
+async def check_chromium(*, channel: str | None = None) -> str:
     """Exercise the real sandbox with a blank tab. Never navigate to a website."""
     try:
         async with async_playwright() as playwright:
-            browser = await launch_chromium(playwright, headless=True)
+            browser = await launch_chromium(playwright, headless=True, channel=channel)
             try:
                 await browser.new_page()
                 return browser.version

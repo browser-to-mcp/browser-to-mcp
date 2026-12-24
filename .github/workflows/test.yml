@@ -87,10 +87,64 @@ jobs:
       - run: uv run --locked playwright install-deps chromium
       - run: npm run test:pack
 
+  debian:
+    name: Tests / clean Debian 13 x64 npm install
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.matrix).include[0].name != 'docs' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Pack the CLI and prepare a clean Debian image
+        run: |
+          npm ci --ignore-scripts
+          mkdir "$RUNNER_TEMP/consumer"
+          npm run pack:cli -- --pack-destination "$RUNNER_TEMP/consumer"
+          sha256sum "$RUNNER_TEMP/consumer/"*.tgz
+          cp packages/cli/{package.json,test/packed.mjs} "$RUNNER_TEMP/consumer"
+          version=$(uv export --locked --no-dev --no-hashes --no-emit-project | sed -n 's/^playwright==//p')
+          test -n "$version"
+          docker build --build-arg "PLAYWRIGHT_VERSION=$version" -t cli-debian13 \
+            -f packages/cli/test/debian.Dockerfile "$RUNNER_TEMP/consumer"
+      - name: Install as a non-root user and verify sandboxed replay
+        working-directory: ${{ runner.temp }}
+        run: |
+          # Chromium needs nested user namespaces. Run the image read-only with
+          # Bubblewrap so the browser can create its sandbox without Docker privileges.
+          if ! command -v bwrap; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+          mkdir rootfs
+          container=$(docker create cli-debian13)
+          docker export "$container" | tar -xf - -C rootfs
+          docker rm "$container"
+          env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/node \
+            BROWSER_TO_MCP_TEST_TARBALL=/consumer/cli.tgz PLAYWRIGHT_BROWSERS_PATH=/home/node/browser-cache \
+            bwrap --unshare-all --share-net --die-with-parent --uid 1000 --gid 1000 \
+              --ro-bind "$PWD/rootfs" / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /home/node \
+              --ro-bind /etc/resolv.conf /etc/resolv.conf --chdir /consumer sh -ec '
+                . /etc/os-release
+                echo "$PRETTY_NAME, $(uname -m), Node $(node --version), uid $(id -u)"
+                test "$ID" = debian
+                test "$VERSION_ID" = 13
+                test "$(uname -m)" = x86_64
+                test "$(dpkg --print-architecture)" = amd64
+                test "$(id -u)" != 0
+                test ! -e "$PLAYWRIGHT_BROWSERS_PATH"
+                exec node --test packed.mjs
+              '
+
   # Preserve the existing required check, including on documentation-only PRs.
   pytest:
     name: Pytest
-    needs: [plan, tests, npm]
+    needs: [plan, tests, npm, debian]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -99,3 +153,4 @@ jobs:
           test "${{ needs.plan.result }}" = success
           test "${{ needs.tests.result }}" = success
           test "${{ needs.npm.result }}" = success || test "${{ needs.npm.result }}" = skipped
+          test "${{ needs.debian.result }}" = success || test "${{ needs.debian.result }}" = skipped

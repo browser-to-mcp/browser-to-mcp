@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -121,14 +121,66 @@ async function replayStarter(command, options) {
   }
 }
 
-test('install and exercise the release outside the checkout', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'browser-to-mcp release '));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+async function checkBrowserSetup(cli, options, dir) {
+  const requests = [];
+  const denied = createServer((req, res) => {
+    requests.push(req.url);
+    res.writeHead(403).end('private error page');
+  });
+  denied.listen(0, '127.0.0.1');
+  await once(denied, 'listening');
+  try {
+    const host = `http://127.0.0.1:${denied.address().port}/private-mirror`;
+    const env = {
+      ...options.env,
+      NO_PROXY: '127.0.0.1',
+      no_proxy: '127.0.0.1',
+      PLAYWRIGHT_DOWNLOAD_HOST: host,
+      PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST: host,
+    };
+    const missing = {
+      ...options,
+      env: { ...env, PLAYWRIGHT_BROWSERS_PATH: join(dir, 'empty cache') },
+    };
+    const execute = promisify(execFile);
+    await assert.rejects(execute(cli, ['init'], missing), (error) => {
+      assert.equal(error.code, 1);
+      assert.equal(error.stdout, '');
+      assert.match(error.stderr, /chromium_download.*chromium-headless-shell v\d+.*HTTP 403/);
+      assert.match(error.stderr, /PLAYWRIGHT_BROWSERS_PATH/);
+      assert.match(error.stderr, /PLAYWRIGHT_DOWNLOAD_HOST/);
+      assert.doesNotMatch(error.stderr, /private-mirror|private error page|127\.0\.0\.1/);
+      return true;
+    });
+    assert.ok(requests.length > 0);
+    requests.length = 0;
+
+    await assert.rejects(execute(cli, ['doctor'], missing), (error) => {
+      assert.equal(error.code, 2);
+      assert.equal(JSON.parse(error.stderr).category, 'chromium_missing');
+      return true;
+    });
+    const retry = await execute(cli, ['init', '--template', 'books'], { ...options, env });
+    assert.match(retry.stdout, /Kept existing/);
+    assert.doesNotMatch(retry.stderr, /Installing Chromium/);
+    assert.deepEqual(requests, [], 'doctor and a cached install must stay off the CDN');
+  } finally {
+    denied.close();
+  }
+}
+
+function pack(dir) {
   execFileSync('npm', ['pack', '--silent', '--pack-destination', dir]);
-  const archive = join(
+  return join(
     dir,
     readdirSync(dir).find((name) => name.endsWith('.tgz')),
   );
+}
+
+test('install and exercise the release outside the checkout', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'browser-to-mcp release '));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const archive = process.env.BROWSER_TO_MCP_TEST_TARBALL || pack(dir);
   const cwd = join(dir, 'consumer project');
   const prefix = join(dir, 'global');
   const home = join(dir, 'runtime');
@@ -171,24 +223,23 @@ test('install and exercise the release outside the checkout', async (t) => {
   const health = JSON.parse(run('doctor'));
   assert.equal(health.status, 'ready');
   assert.equal(health.sandbox, true);
-  const missing = spawnSync(cli, ['doctor'], {
-    ...options,
-    env: { ...options.env, PLAYWRIGHT_BROWSERS_PATH: join(dir, 'missing') },
-  });
-  assert.equal(missing.status, 2);
-  assert.equal(JSON.parse(missing.stderr).category, 'chromium_missing');
+  t.diagnostic(
+    `Chromium ${health.chromium} started with sandboxing on ${process.platform}/${process.arch}.`,
+  );
+  await checkBrowserSetup(cli, options, dir);
+  t.diagnostic('Verified HTTP 403 reporting and cache reuse without a browser download.');
 
   const starters = readdirSync(join(cwd, 'starters'));
   assert.equal(starters.length, 5);
   for (const starter of starters) {
     assert.equal(JSON.parse(run('validate', join('starters', starter))).status, 'valid');
   }
-  assert.match(run('init', '--template', 'books'), /Kept existing/);
   const invalid = spawnSync(cli, ['validate', 'missing.yaml'], options);
   assert.equal(invalid.status, 2);
   assert.equal(JSON.parse(invalid.stderr).status, 'invalid');
 
   await replayStarter(cli, options);
+  t.diagnostic('Verified local browser replay through the CLI and MCP tools/call.');
   await checkDashboard(cli, options);
   const directoryTools = await listTools(
     {
@@ -217,6 +268,13 @@ test('install and exercise the release outside the checkout', async (t) => {
   );
   assert.equal(imported.version.state, 'draft');
   const config = JSON.parse(run('connect', 'codex', '--dry-run')).mcpServers;
+  const browsers = options.env.PLAYWRIGHT_BROWSERS_PATH;
+  if (browsers) {
+    assert.equal(
+      config['browser-to-mcp'].env.PLAYWRIGHT_BROWSERS_PATH,
+      browsers === '0' ? browsers : resolve(cwd, browsers),
+    );
+  }
   const jobs = await listTools(config['browser-to-mcp-jobs'], dir);
   assert.ok(jobs.includes('start_task_build_job'));
   assert.deepEqual(await listTools(config['browser-to-mcp'], dir), []);

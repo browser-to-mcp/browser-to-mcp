@@ -5,15 +5,7 @@ import { readManifest } from './config/paths.js';
 import { ensureRuntime, type SetupMode } from './runtime/install.js';
 import { runEngine } from './runtime/process.js';
 
-const browserCommands = new Set([
-  'ui',
-  'replay',
-  'server',
-  'discover',
-  'record',
-  'author',
-  'evaluate',
-]);
+const browserCommands = new Set(['ui', 'replay', 'server', 'author', 'evaluate']);
 
 function connectsLibrary(args: string[]): boolean {
   const jobsOnly =
@@ -28,6 +20,13 @@ export function setupMode(command: string, args: string[]): SetupMode {
   }
 
   switch (command) {
+    case 'record':
+      return 'full-browser';
+    case 'discover':
+      return args.includes('--browser-channel=chromium') ||
+        args.some((arg, index) => arg === '--browser-channel' && args[index + 1] === 'chromium')
+        ? 'full-browser'
+        : 'browser';
     case 'connect':
       return connectsLibrary(args) ? 'browser' : 'engine';
     case 'library':

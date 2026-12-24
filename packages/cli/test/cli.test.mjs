@@ -18,6 +18,7 @@ import { test } from 'node:test';
 import { setupMode } from '../dist/cli.js';
 import { copyTemplates, selectTemplates } from '../dist/commands/templates.js';
 import { ensurePrivateDirectory, readManifest, runtimePaths } from '../dist/config/paths.js';
+import { ensureChromium, installDiagnostic } from '../dist/runtime/chromium.js';
 import { resolveUv } from '../dist/runtime/uv.js';
 
 function temporary(t) {
@@ -58,6 +59,7 @@ test('only browser-backed commands install Chromium', () => {
     ['validate'],
     ['dry-run'],
     ['replay', '-h'],
+    ['record', '--help'],
     ['connect', 'codex', '--dry-run'],
     ['connect', 'codex', '--only', 'jobs'],
     ['jobs', 'server'],
@@ -67,6 +69,7 @@ test('only browser-backed commands install Chromium', () => {
   }
   for (const [command, ...args] of [
     ['ui'],
+    ['discover'],
     ['replay'],
     ['connect', 'codex'],
     ['jobs', 'worker'],
@@ -76,6 +79,52 @@ test('only browser-backed commands install Chromium', () => {
   ]) {
     assert.equal(setupMode(command, args), 'browser');
   }
+  assert.equal(setupMode('record', []), 'full-browser');
+  assert.equal(setupMode('discover', ['--browser-channel', 'chromium']), 'full-browser');
+  assert.equal(setupMode('discover', ['--browser-channel=chromium']), 'full-browser');
+});
+
+test('Chromium setup reports download and local failures without exposing installer output', () => {
+  for (const [details, expected] of [
+    ['Download failed: server returned code 502', /HTTP 502/],
+    ['Download failed: ECONNRESET', /chromium_download.*HTTPS_PROXY/],
+    ['EACCES: denied', /chromium_install.*cannot write/],
+    ['ENOSPC', /chromium_install.*disk space/],
+    ['unknown error', /chromium_install/],
+  ]) {
+    const message = installDiagnostic(details + ' https://user:secret@example.org/private');
+    assert.match(message, expected);
+    assert.doesNotMatch(message, /secret|private|example.org|403/);
+  }
+  const ffmpeg = installDiagnostic(
+    'Downloading (playwright chromium v123)\nDownloading (playwright ffmpeg v456)\n' +
+      'Download failed: server returned code 403',
+  );
+  assert.match(ffmpeg, /ffmpeg v456.*HTTP 403/);
+  assert.doesNotMatch(ffmpeg, /v123/);
+});
+
+test('a failed sandbox check invalidates readiness without attempting a download', (t) => {
+  const environment = temporary(t);
+  const python = join(environment, 'python');
+  const paths = { environment, python };
+  writeFileSync(python, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  ensureChromium(paths, 'browser');
+
+  writeFileSync(
+    python,
+    `#!/bin/sh
+if [ "$2" = "-m" ]; then
+  touch "$0.download"
+  exit 1
+fi
+echo 'chromium_sandbox — Sandbox unavailable.' >&2
+exit 1
+`,
+  );
+  assert.throws(() => ensureChromium(paths, 'repair'), /chromium_sandbox/);
+  assert.throws(() => ensureChromium(paths, 'browser'), /chromium_sandbox/);
+  assert.equal(existsSync(python + '.download'), false);
 });
 
 test('runtime permissions and symlinks are checked without changing existing permissions', (t) => {

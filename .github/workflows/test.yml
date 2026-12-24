@@ -103,10 +103,14 @@ jobs:
           enable-cache: false
       - name: Pack the CLI and prepare a clean Debian image
         run: |
+          # Reproduce the reported preview for this verification run.
+          npm install --global npm@11.21.3 --ignore-scripts
           npm ci --ignore-scripts
+          npm run version:cli -- 0.0.1-alpha.4.local.1 --offline --ignore-scripts
           mkdir "$RUNNER_TEMP/consumer"
           npm run pack:cli -- --pack-destination "$RUNNER_TEMP/consumer"
           sha256sum "$RUNNER_TEMP/consumer/"*.tgz
+          echo "289c2b296b66b75738ba128cb62219d37a82735211670f4ebedaa951439b3ab8  $RUNNER_TEMP/consumer/browser-to-mcp-0.0.1-alpha.4.local.1.tgz" | sha256sum --check
           cp packages/cli/{package.json,test/packed.mjs} "$RUNNER_TEMP/consumer"
           version=$(uv export --locked --no-dev --no-hashes --no-emit-project | sed -n 's/^playwright==//p')
           test -n "$version"

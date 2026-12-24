@@ -52,9 +52,10 @@ browser-to-mcp doctor
 browser-to-mcp ui
 ```
 
-Open the private URL printed by the dashboard. First use needs internet
-access to set up Python, locked dependencies and sandboxed Chromium.
-Setup keeps existing files and leaves starter tools unpublished.
+Open the private URL printed by the dashboard. First use downloads missing
+dependencies and checks sandboxed Chromium. Setup keeps existing files and
+leaves starter tools unpublished. If the browser download returns HTTP 403,
+[use a compatible Playwright cache or an approved mirror](docs/README.md#chromium-setup).
 
 To try the clothing catalog in Codex, open another terminal in the same
 folder. Review the workflow and approve its checks, then review the paths

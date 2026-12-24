@@ -1,6 +1,4 @@
-import { createHash } from 'node:crypto';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import {
   engineDirectory,
   ensurePrivateDirectory,
@@ -9,10 +7,11 @@ import {
   runtimePaths,
   type RuntimePaths,
 } from '../config/paths.js';
+import { type BrowserMode, ensureChromium } from './chromium.js';
 import { engineEnvironment, runSetup } from './process.js';
 import { resolveUv } from './uv.js';
 
-export type SetupMode = 'engine' | 'browser' | 'repair';
+export type SetupMode = 'engine' | BrowserMode;
 
 async function installEngine(paths: RuntimePaths): Promise<void> {
   const uv = await resolveUv(paths.home);
@@ -54,24 +53,6 @@ async function installEngine(paths: RuntimePaths): Promise<void> {
   );
 }
 
-function installBrowser(paths: RuntimePaths, repair: boolean): void {
-  const env = engineEnvironment();
-  const location = env.PLAYWRIGHT_BROWSERS_PATH || 'default';
-  const key = createHash('sha256').update(location).digest('hex');
-  const stamp = join(paths.environment, '.browser-' + key);
-
-  if (!repair && existsSync(stamp)) {
-    return;
-  }
-
-  // A failed repair must invalidate a previous check for this location.
-  rmSync(stamp, { force: true });
-  console.error('Installing and checking sandboxed Chromium…');
-  runSetup(paths.python, ['-I', '-m', 'playwright', 'install', 'chromium'], { env });
-  runSetup(paths.python, ['-I', join(engineDirectory, 'check_chromium_sandbox.py')], { env });
-  writeFileSync(stamp, '', { mode: 0o600 });
-}
-
 export async function ensureRuntime(mode: SetupMode): Promise<string> {
   const paths = runtimePaths(runtimeHome(), readManifest());
   ensurePrivateDirectory(paths.home);
@@ -81,7 +62,7 @@ export async function ensureRuntime(mode: SetupMode): Promise<string> {
   }
 
   if (mode !== 'engine') {
-    installBrowser(paths, mode === 'repair');
+    ensureChromium(paths, mode);
   }
   return paths.executable;
 }

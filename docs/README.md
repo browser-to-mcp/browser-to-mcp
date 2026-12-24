@@ -58,11 +58,41 @@ the pinned uv download from Astral, uses Python 3.11 if available and fetches
 it otherwise. Set `BROWSER_TO_MCP_UV` to a trusted uv executable to skip the
 download. Runtimes live under `~/.browser-to-mcp` by default. To override
 this, use an absolute private directory with mode 0700 in `BROWSER_TO_MCP_HOME`.
-Run `browser-to-mcp doctor` from the failing environment to open a blank
-sandboxed tab without visiting a site. If Chromium is missing, rerun
-`browser-to-mcp init`. For permission failures, check the terminal or agent's
-browser launch permissions. On Linux, check Playwright system libraries
-and user namespace support. Leave Chromium sandboxing enabled.
+
+### Chromium setup
+
+`chromium_download` with **HTTP 403** means the browser download was denied
+before the workflow reached your site. Ask your administrator about CDN
+access, `HTTPS_PROXY` or an approved [Playwright mirror](https://playwright.dev/python/docs/browsers#download-from-artifact-repository)
+via `PLAYWRIGHT_DOWNLOAD_HOST`. Retry `browser-to-mcp init` after fixing access.
+
+To reuse a [Playwright cache](https://playwright.dev/python/docs/browsers#managing-browser-binaries),
+use the same OS, CPU architecture and Playwright browser revision. Point to
+the trusted **parent directory** containing `chromium_headless_shell-<revision>`
+(for example, `chromium_headless_shell-1228` for build v1228).
+Linux normally uses `~/.cache/ms-playwright` and macOS uses
+`~/Library/Caches/ms-playwright`. A system Chrome executable or a Mac cache
+cannot supply a Linux headless shell. To prepare a cache on another Linux
+machine with download access, run the same CLI version's `init` with the
+variable set and transfer the cache to the worker.
+
+```bash
+export PLAYWRIGHT_BROWSERS_PATH=/absolute/path/to/ms-playwright
+browser-to-mcp doctor
+browser-to-mcp init
+```
+
+Run these as the worker's user. Keep the variable set for the dashboard,
+workers and `connect codex`. Reconnect existing clients if the path changes.
+`doctor` checks a blank sandboxed tab without downloading Chromium.
+`chromium_missing` means Playwright could not find its build in that environment.
+`init` reuses a working shell or installs it. Recording needs desktop Chromium,
+which the CLI checks separately on first use.
+
+For `chromium_dependencies`, install the [Playwright system libraries](https://playwright.dev/python/docs/browsers#install-system-dependencies).
+For `chromium_sandbox`, use a non-root account and check that both the
+Linux host and container allow user namespaces. Keep the sandbox enabled.
+For `chromium_permissions`, check the worker's browser launch permissions.
 
 ## Python checkout
 

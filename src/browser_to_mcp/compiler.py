@@ -144,7 +144,10 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         if definition.type == "number":
             annotation = Annotated[annotation, Field(allow_inf_nan=False)]
         default: Any = ...
-        if name in limits:
+        if name == "count" and workflow.listing_limit:
+            annotation = Annotated[StrictInt, Field(ge=1, le=workflow.listing_limit)]
+            default = None
+        elif name in limits:
             annotation = Annotated[annotation, Field(ge=1, le=limits[name])]
             default = limits[name]
         elif not definition.required:

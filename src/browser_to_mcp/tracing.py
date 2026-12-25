@@ -13,7 +13,14 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
-from browser_to_mcp.models import OutputValue, StructuredOutput, Workflow
+from browser_to_mcp.models import (
+    MAX_LISTING_BATCHES,
+    MAX_LISTING_ROWS,
+    MAX_LISTING_SCAN_ROWS,
+    OutputValue,
+    StructuredOutput,
+    Workflow,
+)
 
 TRACE_STORAGE_MESSAGE = (
     "Could not save the replay trace. Check the trace directory and available disk space."
@@ -53,10 +60,20 @@ class TracePage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     parent_index: int | None = Field(default=None, ge=0, le=99, exclude_if=lambda v: v is None)
     row_index: int | None = Field(default=None, ge=0, le=99, exclude_if=lambda v: v is None)
-    page_number: int = Field(ge=1, le=20)
-    rows_read: int = Field(ge=0, le=100)
-    records_collected: int = Field(ge=0, le=100)
-    outcome: Literal["next", "end", "page_limit", "record_limit", "failed", "cancelled", "detail"]
+    page_number: int = Field(ge=1, le=MAX_LISTING_BATCHES)
+    rows_read: int = Field(ge=0, le=MAX_LISTING_SCAN_ROWS)
+    records_collected: int = Field(ge=0, le=MAX_LISTING_ROWS)
+    outcome: Literal[
+        "next",
+        "end",
+        "page_limit",
+        "first_page",
+        "requested_count",
+        "record_limit",
+        "failed",
+        "cancelled",
+        "detail",
+    ]
     duration_seconds: float = Field(ge=0)
 
 

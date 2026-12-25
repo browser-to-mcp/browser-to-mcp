@@ -33,15 +33,19 @@ class OutputValidationError(ValueError):
         return f"{self.path}: {self.message}"
 
 
-def scalar_value(raw: object, kind: str, path: str) -> ScalarValue:
+def scalar_value(raw: object, kind: str, path: str, *, typed_json: bool = False) -> ScalarValue:
     try:
-        if not isinstance(raw, str):
-            raise ValueError
         if kind == "string":
-            if not raw.strip():
+            if not isinstance(raw, str) or not raw.strip():
                 raise ValueError
             return raw
-        parsed = json.loads(raw, parse_float=Decimal, parse_constant=lambda _: None)
+        if not typed_json and not isinstance(raw, str):
+            raise ValueError
+        parsed = (
+            raw
+            if typed_json
+            else json.loads(raw, parse_float=Decimal, parse_constant=lambda _: None)
+        )
         if kind == "integer" and type(parsed) is int:
             return parsed
         if kind == "boolean" and type(parsed) is bool:
@@ -55,7 +59,9 @@ def scalar_value(raw: object, kind: str, path: str) -> ScalarValue:
         raise OutputValidationError(path, f"Output must contain {EXPECTATIONS[kind]}.") from None
 
 
-def validate_outputs(workflow: Workflow, raw_outputs: dict[str, object]) -> dict[str, OutputValue]:
+def validate_outputs(
+    workflow: Workflow, raw_outputs: dict[str, object], *, typed_json: bool = False
+) -> dict[str, OutputValue]:
     for name in raw_outputs:
         if name not in workflow.outputs:
             raise OutputValidationError(
@@ -68,16 +74,20 @@ def validate_outputs(workflow: Workflow, raw_outputs: dict[str, object]) -> dict
             raise OutputValidationError(path, "Required output was not extracted.")
         raw = raw_outputs[name]
         if not isinstance(definition, StructuredOutput):
-            outputs[name] = scalar_value(raw, definition.type, path)
+            outputs[name] = scalar_value(raw, definition.type, path, typed_json=typed_json)
             continue
+        if workflow.http and isinstance(raw, list) and len(raw) > 1:
+            raise OutputValidationError(path, "Expected a single item.")
         producer = next((s for s in workflow.steps if s.id == name), None)
         outputs[name] = validate_record_output(
-            raw, definition, producer.record if producer else None, path
+            raw, definition, producer.record if producer else None, path, typed_json=typed_json
         )
     return outputs
 
 
-def validate_record_output(raw, definition: StructuredOutput, extraction, path: str):
+def validate_record_output(
+    raw, definition: StructuredOutput, extraction, path: str, *, typed_json: bool = False
+):
     """Validate one page or final output using the same conversion and identity rules."""
     if definition.type == "array":
         if not isinstance(raw, list) or len(raw) > definition.max_items:
@@ -107,7 +117,7 @@ def validate_record_output(raw, definition: StructuredOutput, extraction, path: 
                 )
             if isinstance(value, str) and len(value) > MAX_CELL_CHARS:
                 raise OutputValidationError(field_path, "Record field exceeds the text limit.")
-            row[field] = scalar_value(value, schema.type, field_path)
+            row[field] = scalar_value(value, schema.type, field_path, typed_json=typed_json)
         converted.append(row)
     if extraction and extraction.duplicates != "keep":
         seen = {}

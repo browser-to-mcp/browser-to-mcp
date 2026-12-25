@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from browser_to_mcp.browser_policy import request_violation
+from browser_to_mcp.http_lookup.policy import validate_endpoint
 from browser_to_mcp.models import (
     Confirmation,
     Idempotency,
@@ -104,6 +105,9 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             )
         if step.action is StepAction.GOTO:
             _validate_navigation(step.id, step.url, workflow)
+
+    if workflow.http:
+        _validate_http(workflow)
 
     inventory = any(step.for_each for step in workflow.steps)
     if inventory:
@@ -228,6 +232,36 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                 FailureCategory.SCHEMA,
                 f"success.{assertion.id}.field",
                 f"Output field '{assertion.field}' is not declared.",
+            )
+
+
+def _validate_http(workflow: Workflow) -> None:
+    lookup = workflow.http
+    if set(lookup.fields) != set(workflow.outputs):
+        raise WorkflowValidationError(
+            FailureCategory.SCHEMA, "http.fields", "Map exactly the declared outputs."
+        )
+    if any(
+        step.paging or step.for_each or step.action == StepAction.DOWNLOAD
+        for step in workflow.steps
+    ):
+        raise WorkflowValidationError(
+            FailureCategory.POLICY, "http", "HTTP lookups support one item without downloads."
+        )
+    try:
+        validate_endpoint(lookup.url, workflow.permissions.allowed_domains)
+    except ValueError as error:
+        raise WorkflowValidationError(FailureCategory.PERMISSION, "http.url", str(error)) from None
+    if set(TEMPLATE_PATTERN.findall(lookup.url)) != set(workflow.inputs):
+        raise WorkflowValidationError(
+            FailureCategory.SCHEMA, "http.url", "Bind every declared input in the HTTP endpoint."
+        )
+    for definition in workflow.inputs.values():
+        if not definition.required or definition.sensitive:
+            raise WorkflowValidationError(
+                FailureCategory.SCHEMA,
+                "http.url",
+                "Use only required, public workflow inputs in the endpoint.",
             )
 
 

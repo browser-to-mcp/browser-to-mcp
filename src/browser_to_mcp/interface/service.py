@@ -24,7 +24,7 @@ from browser_to_mcp.jobs.store import JobStore
 from browser_to_mcp.jobs.worker import work, worker_lock
 from browser_to_mcp.library.store import Library
 from browser_to_mcp.replay import render_input_pairs, replay_workflow
-from browser_to_mcp.tracing import TraceStorageError
+from browser_to_mcp.tracing import TraceStorageError, attempt_summary
 
 
 class InterfaceError(ValueError):
@@ -409,6 +409,7 @@ class Interface:
                 return {
                     "publication": vars_publication(loaded),
                     "outputs": result.outputs,
+                    **attempt_summary(result.attempts),
                     "trace_path": result.trace_path,
                     **({"trace_error": result.trace_error} if result.trace_error else {}),
                     "duration_seconds": result.duration_seconds,
@@ -424,6 +425,7 @@ class Interface:
                         "path": error.path,
                         "message": error.message,
                         "trace_path": error.trace_path,
+                        **attempt_summary(error.attempts),
                         **({"trace_error": error.trace_error} if error.trace_error else {}),
                     }
                 raise

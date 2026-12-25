@@ -160,6 +160,13 @@ export function renderResult(parent, op) {
     add(parent, 'p', [result.category, result.path, result.message].filter(Boolean).join(' · '),
       'warning');
   }
+  for (const attempt of result.attempts || []) {
+    const method = attempt.method === 'http' ? 'HTTP' : 'Playwright';
+    const outcome = attempt.method === result.final_method ? 'Result returned' :
+      [readable(attempt.outcome), attempt.path].filter(Boolean).join(' · ');
+    add(parent, 'p', [method, outcome, attempt.duration_seconds.toFixed(2) + ' s'].join(' · '),
+      'summary');
+  }
   if (result.report) {
     add(parent, 'p', result.report.eligible ? 'Evaluation passed. Review before publishing.' :
       'Evaluation did not pass. Check the results before trying again.');

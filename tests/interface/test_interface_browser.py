@@ -99,6 +99,24 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
     operations = [
         {"id": "result", "kind": "run", "state": "completed", "result": {"outputs": outputs}},
         {
+            "id": "lookup",
+            "kind": "run",
+            "state": "completed",
+            "result": {
+                "attempts": [
+                    {
+                        "method": "http",
+                        "duration_seconds": 0.03,
+                        "outcome": "invalid_output",
+                        "path": "outputs.price",
+                    },
+                    {"method": "playwright", "duration_seconds": 0.41, "outcome": "completed"},
+                ],
+                "final_method": "playwright",
+                "outputs": {"title": title, "available": False},
+            },
+        },
+        {
             "id": "error",
             "kind": "run",
             "state": "completed",
@@ -138,6 +156,13 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
             await page.get_by_label("Search tools").clear()
             await expect(page.get_by_role("button", name="Run tool")).to_have_count(0)
             await page.get_by_role("button", name="Run history", exact=True).click()
+            lookup = page.locator("#run-list article").nth(1)
+            await expect(lookup.locator(".summary")).to_have_text(
+                [
+                    "HTTP · invalid output · outputs.price · 0.03 s",
+                    "Playwright · Result returned · 0.41 s",
+                ]
+            )
             result = page.locator("#run-list article").first
             await expect(result.locator("td")).to_have_text([title, "0", "false"])
             await expect(result.locator("td strong")).to_have_count(0)

@@ -22,6 +22,8 @@ API = {
     "login": b'<form><input type="password"></form>',
     "challenge": b'{"message":"Verify you are human"}',
     "slow": b'{"message":"rate_limit_exceeded"}',
+    "api-error": b'{"ok":false}',
+    "server-error": b'{"statusCode":503,"message":"private-response-data"}',
     "oversize": b"-" * 262145,
     "wrong": b'{"name":"Old","cost":"12.50","qty":0,"inStock":false}',
 }

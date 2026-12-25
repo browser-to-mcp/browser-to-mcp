@@ -40,13 +40,17 @@ async def call(directory, item):
     [
         ("book-42", "http"),
         ("book-43", "http"),
-        ("missing", "playwright"),
+        ("book-42", "playwright"),
+        ("book-43", "playwright"),
         ("invalid", "playwright"),
         ("wrong", "playwright"),
         ("broken", None),
     ],
 )
-def test_cli_and_mcp(tmp_path, site, launches, capsys, item, source):
+def test_cli_and_mcp(tmp_path, site, launches, capsys, item, source, monkeypatch):
+    # Exercise the very same IDs and contracts when only the response changes.
+    if source == "playwright" and item in EXPECTED:
+        monkeypatch.setattr(site, "incomplete", True)
     path = write(tmp_path, contract(site))
     code = run(
         ["replay", str(path), "--trace-dir", str(tmp_path / "traces"), "--input", f"item={item}"]
@@ -94,17 +98,38 @@ def test_cli_and_mcp(tmp_path, site, launches, capsys, item, source):
 
 
 @pytest.mark.parametrize(
-    "item", ["302", "401", "403", "429", "500", "login", "challenge", "slow", "oversize"]
+    "item",
+    [
+        "302",
+        "401",
+        "403",
+        "429",
+        "500",
+        "login",
+        "challenge",
+        "slow",
+        "oversize",
+        "api-error",
+        "server-error",
+    ],
 )
 def test_stops_before_browser(loaded, launches, site, item, tmp_path):
     with pytest.raises(WorkflowExecutionError) as failure:
         asyncio.run(replay_workflow(loaded, [f"item={item}"], tmp_path))
     launches.assert_not_called()
     assert [req[0] for req in site.requests] == [f"/api/{item}"]
-    trace = json.loads(Path(failure.value.trace_path).read_text())
+    text = Path(failure.value.trace_path).read_text()
+    assert "private-response-data" not in text
+    trace = json.loads(text)
     assert "final_method" not in trace and not trace["outputs"]
     assert len(trace["attempts"]) == 1
-    assert trace["attempts"][0]["outcome"] in {"restricted", "redirect", "http_status", "too_large"}
+    assert trace["attempts"][0]["outcome"] in {
+        "restricted",
+        "redirect",
+        "http_status",
+        "too_large",
+        "api_error",
+    }
 
 
 def array_contract(site):
@@ -154,3 +179,22 @@ def test_offline_evaluation_fixture_never_sends_http(tmp_path, site, launches):
     launches.assert_awaited_once()
     assert result.outputs == {"books": [{"name": "From the fixture"}]}
     assert site.requests == []
+
+
+@pytest.mark.parametrize("item", EXPECTED)
+def test_cli_and_mcp_browser_only_baseline(tmp_path, site, launches, capsys, item):
+    raw = contract(site)
+    del raw["http"]
+    path = write(tmp_path, raw)
+    args = ["replay", str(path), "--trace-dir", str(tmp_path / "traces"), "--input", f"item={item}"]
+    assert run(args) == 0
+    cli = json.loads(capsys.readouterr().out)
+    mcp = asyncio.run(call(tmp_path, item))
+    assert not mcp.isError
+    launches.assert_awaited_once()
+    for result in (cli, mcp.structuredContent):
+        check(result["outputs"], EXPECTED[item])
+        trace = json.loads(Path(result["trace_path"]).read_text())
+        assert "attempts" not in trace and "final_method" not in trace
+        assert len(trace["actions"]) == 5
+    assert not any(path.startswith("/api/") for path, _ in site.requests)

@@ -141,6 +141,8 @@ class JobStore:
             raise JobError("invalid_transition")
         job["state"] = state
         job["error"] = {"code": error, "message": MESSAGES[error]} if error else None
+        if error and error.startswith("chromium_"):
+            job["progress"] = "launch_browser"
         if state in TERMINAL:
             job["question"] = None
             job["answer"] = None

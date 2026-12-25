@@ -407,14 +407,18 @@ class JobStore:
             raise JobError("budget_wall_seconds")
         return job
 
-    def claim(self):
+    def claim(self, job_id=None):
         with self._db(write=True) as db:
-            row = db.execute(
-                "SELECT id FROM jobs WHERE state=? ORDER BY updated,id LIMIT 1", (State.QUEUED,)
-            ).fetchone()
-            if row is None:
+            if job_id is None:
+                row = db.execute(
+                    "SELECT id FROM jobs WHERE state=? ORDER BY updated,id LIMIT 1", (State.QUEUED,)
+                ).fetchone()
+                if row is None:
+                    return None
+                job_id = row["id"]
+            job = self._load(db, job_id)
+            if job["state"] != State.QUEUED:
                 return None
-            job = self._load(db, row["id"])
             if self.clock() >= job["deadline"]:
                 self._transition(job, State.FAILED, "budget_wall_seconds")
                 self._save(db, job)

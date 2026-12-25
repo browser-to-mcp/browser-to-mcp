@@ -5,15 +5,6 @@ import { readManifest } from './config/paths.js';
 import { ensureRuntime, type SetupMode } from './runtime/install.js';
 import { runEngine } from './runtime/process.js';
 
-const browserCommands = new Set(['ui', 'replay', 'server', 'author', 'evaluate']);
-
-function connectsLibrary(args: string[]): boolean {
-  const jobsOnly =
-    args.includes('--only=jobs') ||
-    args.some((arg, index) => arg === '--only' && args[index + 1] === 'jobs');
-  return args.includes('codex') && !jobsOnly && !args.includes('--dry-run');
-}
-
 export function setupMode(command: string, args: string[]): SetupMode {
   if (args.includes('--help') || args.includes('-h')) {
     return 'engine';
@@ -27,16 +18,12 @@ export function setupMode(command: string, args: string[]): SetupMode {
         args.some((arg, index) => arg === '--browser-channel' && args[index + 1] === 'chromium')
         ? 'full-browser'
         : 'browser';
-    case 'connect':
-      return connectsLibrary(args) ? 'browser' : 'engine';
-    case 'library':
-      return args.includes('server') || (args.includes('enable') && !args.includes('--dry-run'))
-        ? 'browser'
-        : 'engine';
     case 'jobs':
       return args.includes('worker') ? 'browser' : 'engine';
     default:
-      return browserCommands.has(command) ? 'browser' : 'engine';
+      // Replay, the dashboard and MCP can finish without any browser. The
+      // managed engine installs the shell on the first actual browser run.
+      return command === 'author' ? 'browser' : 'engine';
   }
 }
 

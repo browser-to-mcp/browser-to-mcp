@@ -371,6 +371,21 @@ class SuccessAssertion(StrictModel):
     field: str = Field(min_length=1)
 
 
+class HttpLookup(StrictModel):
+    """One fixed GET endpoint with a flat output-name to JSON-key mapping."""
+
+    url: str = Field(min_length=1, max_length=4096)
+    fields: dict[str, Annotated[str, Field(min_length=1, max_length=128)]] = Field(min_length=1)
+    timeout_seconds: float = Field(strict=True, gt=0, le=60)
+    total_timeout_seconds: float = Field(strict=True, gt=0, le=300)
+
+    @model_validator(mode="after")
+    def check_budget(self) -> HttpLookup:
+        if self.timeout_seconds >= self.total_timeout_seconds:
+            raise ValueError("Reserve time for the browser after the HTTP timeout.")
+        return self
+
+
 class Workflow(StrictModel):
     """Complete declarative contract compiled into a future MCP tool."""
 
@@ -381,6 +396,8 @@ class Workflow(StrictModel):
     manifest: Manifest
     permissions: Permissions
     inputs: dict[str, WorkflowInput]
+    # Preserve existing reviewed manifests byte for byte when no lookup is declared.
+    http: HttpLookup | None = Field(default=None, exclude_if=lambda value: value is None)
     steps: list[WorkflowStep] = Field(min_length=1)
     outputs: dict[str, OutputDefinition] = Field(min_length=1)
     success: list[SuccessAssertion] = Field(min_length=1)

@@ -19,6 +19,7 @@ from browser_to_mcp.loader import load_workflow
 from browser_to_mcp.recorder.command import run_record
 from browser_to_mcp.replay import WorkflowExecutionError, replay_workflow
 from browser_to_mcp.server import ServerConfigurationError, serve_workflows
+from browser_to_mcp.tracing import attempt_summary
 from browser_to_mcp.validation import WorkflowValidationError
 from browser_to_mcp.webmcp import discover_url
 
@@ -255,6 +256,7 @@ def _dry_run(path: Path) -> int:
                 "manifest_digest": loaded.manifest_digest,
                 "allowed_domains": workflow_contract["permissions"]["allowed_domains"],
                 "inputs": workflow_contract["inputs"],
+                **({"http": workflow_contract["http"]} if loaded.workflow.http else {}),
                 "steps": [
                     {
                         "id": step.id,
@@ -305,6 +307,7 @@ def _replay(
                 "workflow": result.workflow,
                 "manifest_digest": result.manifest_digest,
                 "outputs": result.outputs,
+                **attempt_summary(result.attempts),
                 "trace_path": result.trace_path,
                 **({"trace_error": result.trace_error} if result.trace_error else {}),
                 "actions": [

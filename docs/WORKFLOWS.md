@@ -94,6 +94,50 @@ success:
 
 </details>
 
+## Try HTTP first
+
+For the four-output example above, add this top-level block alongside
+`steps` after reviewing the public endpoint and the browser page.
+
+```yaml
+http:
+  url: "https://api.example.com/books/{{item}}"
+  fields:
+    title: name
+    stock_count: qty
+    price: cost
+    available: inStock
+  timeout_seconds: 3
+  total_timeout_seconds: 20
+```
+
+Each field maps an output name to a top-level JSON key. The caller still
+supplies only `item`. Bind every input in the URL, using required,
+non-sensitive inputs. Keep the host in `allowed_domains`. Use a public
+HTTPS endpoint that returns one JSON object under 256 KiB. Pagination,
+inventory loops and downloads are outside this option.
+
+The same output types and success checks apply to both methods. JSON numbers
+and booleans must be native values. Both `0` and `false` count. An array can
+contain one record or `[]` when the workflow explicitly allows empty results.
+
+Invalid JSON, a failed output check or an HTTP timeout discards the whole
+answer and runs the browser steps once if time remains. The total includes
+browser startup. A shorter caller deadline takes precedence. Redirects,
+access restrictions and explicit API errors stop the run, even when the
+server returns HTTP 200. If a response stalls after a login or rate-limit
+message, the runner stops without launching the browser.
+
+Review the endpoint and mapping with `browser-to-mcp dry-run catalog.yaml`.
+Run `browser-to-mcp replay catalog.yaml --input item=book-42` against your
+reviewed site. The trace lists `attempts` with timings and outcomes, plus
+`final_method` on success. To switch back to browser-only replay, remove
+`http`. Re-test and approve any changed library version before publishing.
+
+Run `uv run python tests/http_lookup/benchmark.py` for a local comparison
+using fictional books. It measures replay time and browser launches for
+browser-only runs, complete JSON replies and replies missing the price.
+
 ## Inventory across categories
 
 Start the [jobs worker](AUTHORING.md#describe-a-task). In `start_task_build_job`,

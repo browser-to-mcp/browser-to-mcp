@@ -160,6 +160,26 @@ async function checkBrowserSetup(cli, options, dir) {
       assert.equal(JSON.parse(error.stderr).category, 'chromium_missing');
       return true;
     });
+    const tools = await listTools(
+      { command: cli, args: ['server', '--workflow-dir', 'starters'], env: missing.env },
+      options.cwd,
+    );
+    assert.ok(tools.length);
+    assert.deepEqual(requests, [], 'doctor and tool discovery must stay off the CDN');
+    await assert.rejects(
+      execute(
+        cli,
+        ['replay', 'starters/wikipedia_search.yaml', '--input', 'query=local'],
+        missing,
+      ),
+      (error) => {
+        assert.match(error.stderr, /chromium_download.*HTTP 403/);
+        assert.doesNotMatch(error.stderr, /private-mirror|private error page/);
+        return true;
+      },
+    );
+    assert.ok(requests.length > 0);
+    requests.length = 0;
     const retry = await execute(cli, ['init', '--template', 'books'], { ...options, env });
     assert.match(retry.stdout, /Kept existing/);
     assert.doesNotMatch(retry.stderr, /Installing Chromium/);

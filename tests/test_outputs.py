@@ -222,3 +222,17 @@ def test_generated_mcp_schema_rejects_non_finite_numbers(number: float) -> None:
                 "duration_seconds": 0.0,
             }
         )
+
+
+def test_http_example_uses_the_same_tool_schema():
+    text = (SOURCE.parents[1] / "docs" / "WORKFLOWS.md").read_text(encoding="utf-8")
+    base, option = [
+        yaml.safe_load(section.split("```", 1)[0]) for section in text.split("```yaml\n")[1:3]
+    ]
+    browser = Workflow.model_validate(base)
+    lookup = Workflow.model_validate({**base, **option})
+    validate_workflow_policy(lookup)
+    original = compile_workflow(LoadedWorkflow(browser, "sha256:example"))
+    updated = compile_workflow(LoadedWorkflow(lookup, "sha256:example"))
+    assert updated.input_schema == original.input_schema
+    assert updated.output_schema == original.output_schema

@@ -10,7 +10,7 @@ import platform
 import re
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError
@@ -30,7 +30,10 @@ from browser_to_mcp.browser_policy import (
     BrowserViolation,
     request_violation,
 )
-from browser_to_mcp.chromium import launch_chromium
+from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
+from browser_to_mcp.chromium_install import ChromiumInstallError
+from browser_to_mcp.http_lookup.client import LookupError
+from browser_to_mcp.http_lookup.lookup import lookup
 from browser_to_mcp.loader import LoadedWorkflow
 from browser_to_mcp.models import (
     OutputValue,
@@ -47,6 +50,7 @@ from browser_to_mcp.tracing import (
     TRACE_STORAGE_MESSAGE,
     TraceAction,
     TraceAssertion,
+    TraceAttempt,
     TraceError,
     TraceMetadata,
     TracePage,
@@ -98,6 +102,7 @@ class WorkflowExecutionError(Exception):
     screenshot_path: str | None = None
     trace_path: str | None = None
     trace_error: str | None = None
+    attempts: tuple[TraceAttempt, ...] = ()
 
     def __str__(self) -> str:
         return f"{self.category}: {self.path}: {self.message}"
@@ -114,6 +119,7 @@ class ReplayResult:
     duration_seconds: float
     trace_path: str | None = None
     trace_error: str | None = None
+    attempts: tuple[TraceAttempt, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +159,7 @@ class EngineResult:
     execution: StepExecution
     assertions: tuple[AssertionResult, ...]
     browser_version: str
+    attempts: tuple[TraceAttempt, ...] = ()
 
 
 class ReplayEngine(Protocol):
@@ -212,25 +219,123 @@ class PlaywrightReplayEngine:
                         f"steps.{step.id}.url",
                         violation.message,
                     )
+        attempts: list[TraceAttempt] = []
+        limit = self.overall_timeout_seconds
         try:
-            limit = self.overall_timeout_seconds
             if workflow.inventory:
                 limit = min(limit, workflow.steps[-1].timeout_seconds)
-            async with asyncio.timeout(limit):
+            if workflow.http:
+                limit = min(limit, workflow.http.total_timeout_seconds)
+            async with asyncio.timeout(limit) as deadline:
+                # An evaluation fixture is offline and can only exercise the browser path.
+                if workflow.http and self._evaluation_html is None:
+                    return await self._run_lookup(workflow, inputs, deadline, attempts)
                 return await self._run(workflow, inputs, failure_screenshot_path)
+        except (asyncio.CancelledError, WorkflowExecutionError) as error:
+            error.attempts = tuple(attempts)
+            raise
         except TimeoutError as error:
+            failure = ""
+            if len(attempts) == 2:
+                http = attempts[0]
+                field = f" at {http.path}" if http.path else ""
+                failure = f"HTTP {http.outcome.replace('_', ' ')}{field}. Playwright timed out. "
             raise WorkflowExecutionError(
                 ExecutionFailureCategory.RUNTIME,
                 "replay",
-                f"Workflow exceeded overall timeout of {limit} seconds."
+                failure
+                + f"Workflow exceeded overall timeout of {limit} seconds."
                 + (
                     " Collection is incomplete."
                     if any(s.paging or s.for_each for s in workflow.steps)
                     else ""
                 ),
+                attempts=tuple(attempts),
                 actions=getattr(error.__cause__, "actions", ()),
                 browser_version=getattr(error.__cause__, "browser_version", "unknown"),
             ) from error
+
+    async def _run_lookup(
+        self,
+        workflow: Workflow,
+        inputs: dict[str, object],
+        deadline: asyncio.Timeout,
+        attempts: list[TraceAttempt],
+    ) -> EngineResult:
+        config = workflow.http
+        url = render_url_template(config.url, inputs)
+        started = monotonic()
+
+        def record(method: str, outcome: str, path: str | None = None) -> None:
+            attempts.append(
+                TraceAttempt(
+                    method=method,
+                    duration_seconds=monotonic() - started,
+                    outcome=outcome,
+                    path=path,
+                )
+            )
+
+        try:
+            outputs = await lookup(workflow, url)
+            assertions = evaluate_success_assertions(workflow.success, outputs)
+        except asyncio.CancelledError:
+            record("http", "deadline" if deadline.expired() else "cancelled")
+            raise
+        except (OutputValidationError, WorkflowExecutionError) as error:
+            record("http", "invalid_output", error.path)
+            reason = f"HTTP failed at {error.path}. {error.message}"
+        except LookupError as error:
+            record("http", error.code)
+            if not error.recoverable:
+                category = (
+                    ExecutionFailureCategory.PERMISSION
+                    if error.code in {"restricted", "redirect", "blocked_destination"}
+                    else ExecutionFailureCategory.RUNTIME
+                )
+                raise WorkflowExecutionError(category, "http", str(error)) from None
+            reason = f"HTTP failed. {error}"
+        except Exception:
+            record("http", "failed")
+            raise WorkflowExecutionError(
+                ExecutionFailureCategory.RUNTIME, "http", "HTTP request failed."
+            ) from None
+        else:
+            record("http", "completed")
+            return EngineResult(
+                StepExecution(outputs, ()), assertions, "not_started", tuple(attempts)
+            )
+
+        # Yield to pending cancellation before starting Playwright. Never merge attempts.
+        await asyncio.sleep(0)
+        if asyncio.get_running_loop().time() >= deadline.when():
+            raise TimeoutError
+        started = monotonic()
+        try:
+            result = await self._run(workflow, inputs, None)
+        except asyncio.CancelledError:
+            record("playwright", "deadline" if deadline.expired() else "cancelled")
+            raise
+        except WorkflowExecutionError as error:
+            record("playwright", "failed", error.path)
+            error.message = f"{reason} Playwright failed. {error.message}"
+            raise
+        except Exception as error:
+            record("playwright", "failed")
+            message = (
+                str(error)
+                if isinstance(error, (ChromiumLaunchError, ChromiumInstallError))
+                else (
+                    "Browser timed out."
+                    if isinstance(error, PlaywrightTimeoutError)
+                    else "Browser execution failed."
+                )
+            )
+            raise WorkflowExecutionError(
+                ExecutionFailureCategory.RUNTIME, "replay", f"{reason} Playwright failed. {message}"
+            ) from None
+        record("playwright", "completed")
+        return replace(result, attempts=tuple(attempts))
 
     async def _run(
         self,
@@ -239,7 +344,7 @@ class PlaywrightReplayEngine:
         failure_screenshot_path: Path | None,
     ) -> EngineResult:
         async with self._playwright_factory() as playwright:
-            browser = await launch_chromium(playwright, headless=True)
+            browser = await launch_chromium(playwright, headless=True, install_missing=True)
             browser_version = getattr(browser, "version", "unknown")
             try:
                 evaluation_page = None
@@ -467,6 +572,7 @@ async def replay_workflow(
             inputs,
             _failure_screenshot_path(trace_dir, run_id),
         )
+        attempts = getattr(engine_result, "attempts", ())
         browser_version = engine_result.browser_version
         outputs = engine_result.execution.outputs
         actions = engine_result.execution.actions
@@ -476,6 +582,7 @@ async def replay_workflow(
             ExecutionFailureCategory.RUNTIME,
             "replay",
             "Collection was cancelled and is incomplete; no results were returned.",
+            attempts=getattr(error, "attempts", ()),
             actions=getattr(error, "actions", ()),
         )
         _persist_trace(
@@ -567,8 +674,10 @@ async def replay_workflow(
         assertions=assertions,
         evaluation_fixture_sha256=fixture_hash,
         browser_version=browser_version,
+        attempts=attempts,
     )
     return ReplayResult(
+        attempts=attempts,
         workflow=loaded.workflow.name,
         manifest_digest=loaded.manifest_digest,
         outputs=outputs,
@@ -592,6 +701,7 @@ def _persist_trace(
     assertions: tuple[AssertionResult, ...],
     browser_version: str,
     error: WorkflowExecutionError | None = None,
+    attempts: tuple[TraceAttempt, ...] = (),
     evaluation_fixture_sha256: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Return a saved trace path or a safe diagnostic for storage failure."""
@@ -600,8 +710,14 @@ def _persist_trace(
         return None, None
 
     finished_at = datetime.now(UTC)
+    if error:
+        attempts = error.attempts
     trace = WorkflowTrace(
-        schema_version=3
+        attempts=list(attempts),
+        final_method=attempts[-1].method if attempts and not error else None,
+        schema_version=4
+        if loaded.workflow.http
+        else 3
         if any(s.paging or s.for_each for s in loaded.workflow.steps)
         else 2
         if any(isinstance(d, StructuredOutput) for d in loaded.workflow.outputs.values())
@@ -618,7 +734,11 @@ def _persist_trace(
             manifest_digest=loaded.manifest_digest,
             python_version=platform.python_version(),
             playwright_version=_package_version("playwright"),
-            browser_name="chromium",
+            browser_name="none"
+            if loaded.workflow.http
+            and not evaluation_fixture_sha256
+            and not any(a.method == "playwright" for a in attempts)
+            else "chromium",
             browser_version=browser_version,
             platform=platform.platform(),
             publication=(
@@ -747,14 +867,15 @@ async def execute_steps(
                     wait_until="domcontentloaded",
                     timeout=step.timeout_seconds * 1000,
                 )
-                if any(s.paging or s.for_each for s in workflow.steps) and (
+                if (workflow.http or any(s.paging or s.for_each for s in workflow.steps)) and (
                     response is None or not 200 <= response.status < 300
                 ):
                     _check_boundary(boundary, step.id)
                     raise WorkflowExecutionError(
                         ExecutionFailureCategory.RUNTIME,
                         f"steps.{step.id}",
-                        "The page returned an unsuccessful response. Collection is incomplete.",
+                        "The page returned an unsuccessful response."
+                        + ("" if workflow.http else " Collection is incomplete."),
                     )
             elif step.action is StepAction.FILL:
                 await page.locator(render_template(step.selector or "", inputs)).fill(
@@ -894,7 +1015,7 @@ async def execute_steps(
                 message = f"Action '{step.action}' timed out after {step.timeout_seconds} seconds."
             else:
                 category = ExecutionFailureCategory.RUNTIME
-                message = _runtime_message(error)
+                message = "Browser action failed." if workflow.http else _runtime_message(error)
             if step.paging or plan:
                 if violation:
                     message = violation.message

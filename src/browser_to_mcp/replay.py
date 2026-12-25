@@ -277,15 +277,11 @@ class PlaywrightReplayEngine:
             )
 
         try:
-            async with asyncio.timeout(config.timeout_seconds):
-                outputs = await lookup(workflow, url)
-                assertions = evaluate_success_assertions(workflow.success, outputs)
+            outputs = await lookup(workflow, url)
+            assertions = evaluate_success_assertions(workflow.success, outputs)
         except asyncio.CancelledError:
             record("http", "deadline" if deadline.expired() else "cancelled")
             raise
-        except TimeoutError:
-            record("http", "timeout")
-            reason = "HTTP timed out."
         except (OutputValidationError, WorkflowExecutionError) as error:
             record("http", "invalid_output", error.path)
             reason = f"HTTP failed at {error.path}. {error.message}"

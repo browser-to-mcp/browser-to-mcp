@@ -6,7 +6,12 @@ from browser_to_mcp.structured_outputs import OutputValidationError, validate_ou
 
 
 async def lookup(workflow: Workflow, url: str) -> dict[str, OutputValue]:
-    data = await fetch_json(url, workflow.permissions.allowed_domains)
+    data = await fetch_json(
+        url,
+        workflow.permissions.allowed_domains,
+        timeout_seconds=workflow.http.timeout_seconds,
+        mapped_keys=workflow.http.fields.values(),
+    )
     mapped = {name: data[key] for name, key in workflow.http.fields.items() if key in data}
     try:
         return validate_outputs(workflow, mapped, typed_json=True)

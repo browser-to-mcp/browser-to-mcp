@@ -114,7 +114,9 @@ def test_tls_identity_and_pinned_connection():
             ) as get,
         ):
             with pytest.raises(LookupError, match="HTTP request failed") as failure:
-                await fetch_json("https://api.example.org/book?a=1", ["example.org"])
+                await fetch_json(
+                    "https://api.example.org/book?a=1", ["example.org"], timeout_seconds=2
+                )
             assert not failure.value.recoverable
             assert "private" not in str(failure.value)
             dns.assert_awaited_once()
@@ -200,6 +202,28 @@ def test_stop_on_headers_before_reading_body(headers, code):
     from browser_to_mcp.http_lookup.client import _read
 
     with pytest.raises(LookupError) as error:
-        asyncio.run(_read(httpx.Response(200, headers=headers)))
+        asyncio.run(_read(httpx.Response(200, headers=headers), bytearray()))
     assert error.value.code == code
     assert not error.value.recoverable
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        b'{"status":500}',
+        b'{"statusCode":503}',
+        b'{"status":"error"}',
+        b'{"status":"FAILED"}',
+        b'{"ok":false}',
+    ],
+)
+def test_explicit_api_failure_in_a_200_response_is_terminal(value):
+    with pytest.raises(LookupError) as error:
+        _decode(value)
+    assert error.value.code == "api_error"
+    assert not error.value.recoverable
+
+
+@pytest.mark.parametrize("field", ["ok", "success"])
+def test_false_is_valid_for_a_reviewed_boolean(field):
+    assert _decode(json.dumps({field: False}).encode(), [field]) == {field: False}

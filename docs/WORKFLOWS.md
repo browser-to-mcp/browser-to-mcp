@@ -124,7 +124,9 @@ contain one record or `[]` when the workflow explicitly allows empty results.
 Invalid JSON, a failed output check or an HTTP timeout discards the whole
 answer and runs the browser steps once if time remains. The total includes
 browser startup. A shorter caller deadline takes precedence. Redirects,
-access restrictions and other request errors stop the run.
+access restrictions and explicit API errors stop the run, even when the
+server returns HTTP 200. If a response stalls after a login or rate-limit
+message, the runner stops without launching the browser.
 
 Review the endpoint and mapping with `browser-to-mcp dry-run catalog.yaml`.
 Run `browser-to-mcp replay catalog.yaml --input item=book-42` against your

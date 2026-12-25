@@ -123,3 +123,51 @@ def test_cli_failure_is_actionable_without_printing_codex_output(codex, failure,
     assert "codex" in result.err.lower()
     assert "secret" not in result.err
     codex.assert_called_once()
+
+
+@pytest.mark.parametrize("customized", [False, True])
+def test_managed_upgrade_keeps_project_and_rejects_custom_tool_rules(
+    tmp_path, monkeypatch, codex, customized
+):
+    for name in ("previous", "current"):
+        root = tmp_path / "runtime home" / name
+        (root / "bin").mkdir(parents=True)
+        (root / ".browser-to-mcp-managed").touch()
+    previous = tmp_path / "runtime home/previous/bin/browser-to-mcp"
+    current = tmp_path / "runtime home/current/bin/browser-to-mcp"
+    monkeypatch.setattr("sys.executable", str(current.with_name("python")))
+    args = ["jobs", "--directory", str(tmp_path / ".browser-to-mcp-jobs"), "server"]
+    entry = dict(
+        name="browser-to-mcp-jobs",
+        enabled=True,
+        transport=dict(type="stdio", command=str(previous), args=args),
+    )
+    detail = dict(entry, disabled_tools=["start_task_build_job"] if customized else None)
+    codex.side_effect = [
+        subprocess.CompletedProcess([], 0, stdout=json.dumps(value))
+        for value in [[entry], detail, ""]
+    ]
+    code = run(["connect", "codex", "--only", "jobs"])
+    if customized:
+        assert code == 2 and codex.call_count == 2
+    else:
+        assert code == 0
+        assert codex.call_args.args[0] == [
+            "codex",
+            "mcp",
+            "add",
+            "browser-to-mcp-jobs",
+            "--",
+            str(current),
+            *args,
+            "--managed",
+        ]
+
+
+def test_jobs_server_receives_only_the_explicit_browser_cache(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "browser cache")
+    monkeypatch.setenv("OPENAI_API_KEY", "NEVER-SEND")
+    jobs = mcp_servers(tmp_path / "jobs", tmp_path / "library")["build_jobs"]
+    assert jobs["args"][-2:] == ["server", "--managed"]
+    assert jobs["env"] == {"PLAYWRIGHT_BROWSERS_PATH": str(tmp_path / "browser cache")}

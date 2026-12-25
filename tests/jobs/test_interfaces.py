@@ -3,15 +3,58 @@
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 from uuid import uuid4
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.shared.memory import create_connected_server_and_client_session
 
 from browser_to_mcp.cli import run
+from browser_to_mcp.jobs.mcp import create_job_server
 from browser_to_mcp.jobs.models import Budgets
+
+
+def test_start_tools_advertise_and_enforce_the_same_request_key(store, candidate):
+    async def run_checks():
+        server = create_job_server(store.directory)
+        async with create_connected_server_and_client_session(server) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            task = dict(
+                name="titles",
+                description="Read titles",
+                start_url="https://example.org/books/",
+                allowed_domains=["example.org"],
+                inputs={},
+                fields={"title": {"description": "Title"}},
+                shape="array",
+            )
+            for name, payload in [
+                ("start_build_job", {"candidate": candidate}),
+                ("start_task_build_job", {"task": task}),
+            ]:
+                schema = tools[name].inputSchema
+                assert "request_key" in schema["required"]
+                field = schema["properties"]["request_key"]
+                assert "UUIDv4" in field["description"] and field["format"] == "uuid"
+                key = str(uuid4())
+                assert re.fullmatch(field["pattern"], key)
+                for bad in ("private-key-value", key.replace("-", ""), key[:14] + "1" + key[15:]):
+                    assert not re.fullmatch(field["pattern"], bad)
+                    response = await client.call_tool(name, {**payload, "request_key": bad})
+                    assert response.isError
+                    assert response.structuredContent["code"] == "invalid_request_key"
+                    assert "UUIDv4" in response.structuredContent["message"]
+                    assert bad not in response.model_dump_json()
+                args = {**payload, "request_key": key}
+                first = await client.call_tool(name, args)
+                again = await client.call_tool(name, args)
+                assert not first.isError and first.structuredContent["state"] == "queued"
+                assert again.structuredContent == first.structuredContent
+
+    asyncio.run(run_checks())
 
 
 def params(store):

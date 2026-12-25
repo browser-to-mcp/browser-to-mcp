@@ -26,6 +26,79 @@ def test_step_timeout_with_budget_runs_browser_once(loaded, launches):
     assert [a.outcome for a in result.attempts] == ["timeout", "completed"]
 
 
+@pytest.mark.parametrize("failure", ["connection_refused", "timeout"])
+def test_unavailable_api_uses_one_reviewed_browser_attempt(loaded, launches, failure):
+    async def fail(request):
+        if failure == "timeout":
+            raise httpx.ConnectTimeout("private endpoint")
+        try:
+            raise ConnectionRefusedError("private endpoint")
+        except ConnectionRefusedError as exc:
+            raise httpx.ConnectError("connection failed") from exc
+
+    with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", side_effect=fail) as get:
+        result = asyncio.run(replay_workflow(loaded, ["item=book-42"]))
+    get.assert_awaited_once()
+    launches.assert_awaited_once()
+    check(result.outputs, EXPECTED["book-42"])
+    assert [a.outcome for a in result.attempts] == [failure, "completed"]
+
+
+def test_refused_connection_with_implicit_transport_context(loaded, launches):
+    async def refuse(request):
+        try:
+            try:
+                raise ConnectionRefusedError("private endpoint")
+            except ConnectionRefusedError as refusal:
+                raise OSError("no connections") from refusal
+        except OSError:
+            raise httpx.ConnectError("unavailable") from None
+
+    with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", side_effect=refuse) as get:
+        result = asyncio.run(replay_workflow(loaded, ["item=book-42"]))
+    get.assert_awaited_once()
+    launches.assert_awaited_once()
+    assert [a.outcome for a in result.attempts] == ["connection_refused", "completed"]
+
+
+def test_read_timeout_does_not_erase_a_restriction(loaded, launches):
+    class SlowDenial(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"status":429}'
+            raise httpx.ReadTimeout("private endpoint")
+
+    response = httpx.Response(200, stream=SlowDenial())
+    with (
+        patch.object(httpx.AsyncHTTPTransport, "handle_async_request", return_value=response),
+        pytest.raises(WorkflowExecutionError) as error,
+    ):
+        asyncio.run(replay_workflow(loaded, ["item=book-42"]))
+    assert response.is_closed
+    assert [a.outcome for a in error.value.attempts] == ["restricted"]
+    launches.assert_not_called()
+
+
+@pytest.mark.parametrize("timeout", ["asyncio", "httpx"])
+def test_close_timeout_does_not_erase_a_denial(loaded, launches, timeout):
+    class SlowClose(httpx.AsyncByteStream):
+        async def aclose(self):
+            if timeout == "asyncio":
+                await wait_forever()
+            raise httpx.ReadTimeout("private endpoint")
+
+    loaded.workflow.http.timeout_seconds = 0.1
+
+    response = httpx.Response(403, stream=SlowClose())
+    with (
+        patch.object(httpx.AsyncHTTPTransport, "handle_async_request", return_value=response),
+        pytest.raises(WorkflowExecutionError) as error,
+    ):
+        asyncio.run(replay_workflow(loaded, ["item=book-42"]))
+    assert response.is_closed
+    assert [a.outcome for a in error.value.attempts] == ["restricted"]
+    launches.assert_not_called()
+
+
 def test_caller_deadline_preempts_http(loaded, launches, tmp_path):
     with (
         patch("browser_to_mcp.http_lookup.client._request", wait_forever),

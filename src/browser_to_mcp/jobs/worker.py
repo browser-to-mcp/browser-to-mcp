@@ -67,6 +67,8 @@ async def execute_phase(store, job_id, handler=prepare_phase):
             store.ask(job_id, "draft_proposal", "check_proposal")
         elif outcome == "complete":
             store.complete(job_id)
+        elif isinstance(outcome, tuple) and outcome[0] == "preview":
+            store.complete_preview(job_id, outcome[1])
         elif isinstance(outcome, tuple) and len(outcome) == 2:
             store.ask(job_id, outcome[0], outcome[1])
         else:
@@ -93,7 +95,7 @@ async def _stop_process(process):
     await process.wait()
 
 
-async def work(store, stop, *, once=False, child_command=None):
+async def work(store, stop, *, once=False, child_command=None, job_id=None):
     """Use a local lock to serialize owners; each claimed phase runs at most once."""
     with worker_lock(store):
         store.recover()
@@ -103,9 +105,9 @@ async def work(store, stop, *, once=False, child_command=None):
             if asyncio.get_running_loop().time() >= next_maintenance:
                 store.maintain()
                 next_maintenance = asyncio.get_running_loop().time() + 1
-            job = store.claim()
+            job = store.claim(job_id)
             if job is None:
-                if once:
+                if once or job_id is not None:
                     return
                 try:
                     await asyncio.wait_for(stop.wait(), 0.2)
@@ -157,7 +159,7 @@ async def work(store, stop, *, once=False, child_command=None):
                 if current["state"] == State.RUNNING:
                     store.finish_failure(job["id"], failure_code)
                 store.maintain()
-            if once:
+            if once or job_id is not None:
                 return
 
 

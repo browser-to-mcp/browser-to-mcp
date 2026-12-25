@@ -130,7 +130,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
     )
     store.set_stage(job_id, "check_draft")
     loaded, data = make_candidate(task, content)
-    checks = await _check_draft(context, task, loaded, data, browser=browser)
+    checks, _ = await _check_draft(context, task, loaded, data, browser=browser)
     provider_name = getattr(provider, "name", "controlled")
     api_provider = provider_name == "openai"
     store.record_report(
@@ -153,7 +153,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
     return "review"
 
 
-async def _check_draft(context, task, loaded, data, *, browser=None):
+async def _check_draft(context, task, loaded, data, *, browser=None, temporary=False):
     if browser is None or task.inventory:
         try:
             browser = await context.browser()
@@ -170,11 +170,12 @@ async def _check_draft(context, task, loaded, data, *, browser=None):
                 raise JobError("page_unavailable") from None
             raise
     try:
-        await browser.preview(loaded.workflow)
+        preview = await browser.preview(loaded.workflow)
     except (PlaywrightError, OutputValidationError, AuthoringError):
         raise JobError("preview_failed") from None
-    context.store.save_draft(context.job_id, data, loaded.manifest_digest)
-    return ["schema", "policy", "compiler", "first_page_preview"]
+    if not temporary:
+        context.store.save_draft(context.job_id, data, loaded.manifest_digest)
+    return ["schema", "policy", "compiler", "first_page_preview"], preview
 
 
 async def check_client_proposal(context, job):
@@ -185,7 +186,8 @@ async def check_client_proposal(context, job):
     loaded, data = make_candidate(task, store.read_artifact(job_id, "proposal").decode())
     store.set_stage(job_id, "check_draft")
     started = monotonic()
-    checks = await _check_draft(context, task, loaded, data)
+    temporary = job.get("temporary", False)
+    checks, preview = await _check_draft(context, task, loaded, data, temporary=temporary)
     store.record_report(
         job_id,
         BuildReport(
@@ -199,4 +201,4 @@ async def check_client_proposal(context, job):
             checks=checks,
         ),
     )
-    return "review"
+    return ("preview", preview) if temporary else "review"

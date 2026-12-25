@@ -51,22 +51,26 @@ or install the CLI and run it in your project folder.
 npm install -g browser-to-mcp
 browser-to-mcp init
 browser-to-mcp doctor
-browser-to-mcp ui
+browser-to-mcp connect codex
 ```
 
-Open the private URL printed by the dashboard. First use downloads missing
+Restart Codex. The jobs server runs its worker automatically. For a one-off
+read, ask “Use Browser to MCP to list the titles on this public page.
+Use a temporary job and save nothing.” Include the URL. The
+[temporary preview](docs/AUTHORING.md#temporary-reads) checks one static page
+without keeping a workflow.
+
+For the optional dashboard, run `browser-to-mcp ui` and open its private URL.
+First use downloads missing
 dependencies and checks sandboxed Chromium. Setup keeps existing files and
 leaves starter tools unpublished. If the browser download returns HTTP 403,
 [use a compatible Playwright cache or an approved mirror](docs/README.md#chromium-setup).
 
-To try the clothing catalog in Codex, open another terminal in the same
-folder. Review the workflow and approve its checks, then review the paths
-before adding both MCP servers to your Codex profile.
+To try the clothing catalog, run this in the same folder and approve the
+checks after reviewing the workflow.
 
 ```bash
 browser-to-mcp templates enable clothing
-browser-to-mcp connect codex --dry-run
-browser-to-mcp connect codex
 ```
 
 Restart Codex and ask it to call `practice_clothing` with `max_pages=10`

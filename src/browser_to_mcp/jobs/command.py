@@ -64,7 +64,12 @@ def add_jobs_parser(subparsers):
         "--once", action="store_true", help="Process at most one queued phase and exit."
     )
     commands.add_parser("cleanup", help="Remove expired records and discarded artifacts.")
-    commands.add_parser("server", help="Expose job operations over a local MCP STDIO connection.")
+    server = commands.add_parser("server", help="Expose job operations over local MCP STDIO.")
+    server.add_argument(
+        "--managed",
+        action="store_true",
+        help="Run submitted phases on demand and support temporary single-page previews.",
+    )
 
 
 def run_jobs(namespace):
@@ -80,7 +85,7 @@ def run_jobs(namespace):
         if operation == "server":
             from .mcp import create_job_server
 
-            create_job_server(namespace.directory).run(transport="stdio")
+            create_job_server(namespace.directory, managed=namespace.managed).run(transport="stdio")
             return 0
         if operation == "cleanup":
             store.maintain()

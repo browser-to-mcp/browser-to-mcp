@@ -121,8 +121,9 @@ The same output types and success checks apply to both methods. JSON numbers
 and booleans must be native values. Both `0` and `false` count. An array can
 contain one record or `[]` when the workflow explicitly allows empty results.
 
-Invalid JSON, a failed output check or an HTTP timeout discards the whole
-answer and runs the browser steps once if time remains. The total includes
+A refused TCP connection before the API replies, an HTTP timeout, invalid
+JSON or a failed output check triggers one browser attempt if time remains.
+The browser starts from scratch. DNS and TLS failures stop the run. The total includes
 browser startup. A shorter caller deadline takes precedence. Redirects,
 access restrictions and explicit API errors stop the run, even when the
 server returns HTTP 200. If a response stalls after a login or rate-limit

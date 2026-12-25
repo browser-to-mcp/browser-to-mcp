@@ -29,7 +29,7 @@ def mcp_servers(jobs: Path, library: Path) -> dict:
     servers = {
         "build_jobs": {
             "command": executable,
-            "args": ["jobs", "--directory", str(jobs), "server"],
+            "args": ["jobs", "--directory", str(jobs), "server", "--managed"],
         },
         "published_tools": {
             "command": executable,
@@ -47,7 +47,8 @@ def mcp_servers(jobs: Path, library: Path) -> dict:
     if browsers := os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         if browsers != "0":
             browsers = str(Path(browsers).absolute())
-        servers["published_tools"]["env"] = {"PLAYWRIGHT_BROWSERS_PATH": browsers}
+        for server in servers.values():
+            server["env"] = {"PLAYWRIGHT_BROWSERS_PATH": browsers}
     return servers
 
 
@@ -70,6 +71,55 @@ def _codex(*args: str) -> str:
     return result.stdout
 
 
+def _same_install(previous: str, executable: str) -> bool:
+    """Recognize a previous version installed by our npm CLI under the same runtime root."""
+    if previous == executable:
+        return True
+    if not isinstance(previous, str):
+        return False
+    old, new = Path(previous), Path(executable)
+    if not old.is_absolute() or old.parts[-2:] != ("bin", "browser-to-mcp"):
+        return False
+    return (
+        old.parent.parent.parent == new.parent.parent.parent
+        and (old.parent.parent / ".browser-to-mcp-managed").is_file()
+        and (new.parent.parent / ".browser-to-mcp-managed").is_file()
+    )
+
+
+def _can_upgrade(name: str, existing: dict, desired: dict) -> bool:
+    """Do not replace another project, a disabled server or user-customized settings."""
+    current = existing["transport"]
+    args = desired["args"]
+    if current.get("args") != args and not (
+        name == "browser-to-mcp-jobs" and current.get("args") == args[:-1]
+    ):
+        return False
+    if not _same_install(current.get("command"), desired["command"]):
+        return False
+    # 'list' omits tool restrictions. Check the complete entry before replacing it.
+    try:
+        entry = json.loads(_codex("get", name, "--json"))
+    except json.JSONDecodeError:
+        return False
+    return (
+        isinstance(entry, dict)
+        and entry.get("enabled") is True
+        and entry.get("transport") == current
+        and not current.get("env_vars")
+        and current.get("cwd") is None
+        and all(
+            entry.get(key) is None
+            for key in (
+                "enabled_tools",
+                "disabled_tools",
+                "startup_timeout_sec",
+                "tool_timeout_sec",
+            )
+        )
+    )
+
+
 def _pending(servers: dict) -> dict:
     """Preflight every name before making the first change."""
     try:
@@ -88,17 +138,23 @@ def _pending(servers: dict) -> dict:
         current = existing[name]
         transport = current.get("transport") or {}
         if (
-            not isinstance(transport, dict)
-            or current.get("enabled") is not True
-            or transport.get("type") != "stdio"
-            or transport.get("command") != desired["command"]
-            or transport.get("args") != desired["args"]
-            or (transport.get("env") or {}) != desired.get("env", {})
+            isinstance(transport, dict)
+            and current.get("enabled") is True
+            and transport.get("type") == "stdio"
+            and (transport.get("env") or {}) == desired.get("env", {})
         ):
-            raise CodexError(
-                f"Codex already has a different or disabled '{name}' entry. "
-                f"Review 'codex mcp get {name}' and remove it before switching."
-            )
+            if (
+                transport.get("command") == desired["command"]
+                and transport.get("args") == desired["args"]
+            ):
+                continue
+            if _can_upgrade(name, current, desired):
+                pending[name] = desired
+                continue
+        raise CodexError(
+            f"Codex already has a different or disabled '{name}' entry. "
+            f"Review 'codex mcp get {name}' and remove it before switching."
+        )
     return pending
 
 
@@ -120,7 +176,7 @@ def run_connect(args) -> int:
             for key, value in item.get("env", {}).items():
                 options.extend(["--env", f"{key}={value}"])
             _codex("add", name, *options, "--", item["command"], *item["args"])
-            print(f"Added {name} to Codex.")
+            print(f"Configured {name} in Codex.")
     except CodexError as error:
         print(error, file=sys.stderr)
         return 2

@@ -77,6 +77,10 @@ class Question(ClosedModel):
 
 MESSAGES = {
     **LAUNCH_MESSAGES,
+    "temporary_task": (
+        "Use temporary=true only for a single public page with generation=client "
+        "on a managed jobs server. Inventory and multi-page builds require normal review."
+    ),
     "invalid_task": (
         "Supply a name, concrete starting URL, allowed domains, task description, "
         "input definitions, and output fields. Use public data only. "
@@ -137,6 +141,10 @@ MESSAGES = {
         "Check the public URL and access; no automatic retry was made."
     ),
     "invalid_request": "Use valid job arguments and declared limits.",
+    "invalid_request_key": (
+        "Use a fresh lowercase, hyphenated UUIDv4 for request_key. "
+        "Reuse it only to retry the identical request."
+    ),
     "invalid_candidate": (
         "The candidate must be a supported public read-only workflow without secrets."
     ),

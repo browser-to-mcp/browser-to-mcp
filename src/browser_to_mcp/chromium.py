@@ -22,8 +22,15 @@ LAUNCH_MESSAGES = {
         "Keep the browser sandbox enabled."
     ),
     "chromium_permissions": (
-        "The environment denied Chromium startup. Run 'browser-to-mcp doctor' in the "
-        "same terminal or agent environment. Check the host's browser launch permissions."
+        "The environment denied Chromium startup. Use the connected managed jobs server "
+        "instead of starting a worker in an agent shell. Check host browser permissions "
+        "with 'browser-to-mcp doctor' in a regular terminal. Keep sandboxing enabled."
+    ),
+    "chromium_crash": (
+        "Sandboxed Chromium exited during startup, before opening a page. Compare "
+        "'browser-to-mcp doctor' in a regular terminal with the worker environment. "
+        "If only the agent shell fails, use the connected managed jobs server directly. "
+        "If the server also fails, check its host policy. Do not disable sandboxing."
     ),
     "chromium_dependencies": (
         "Chromium is missing system libraries. Install the Playwright system dependencies "
@@ -85,7 +92,10 @@ def _launch_failure(message: str) -> str:
             "permission denied",
             "spawn eacces",
             "spawn eperm",
+            "sandbox restriction",
+            "deny(1) mach-lookup",
         ),
+        "chromium_crash": ("signal=sigtrap", "trace/bpt trap", "exc_breakpoint"),
     }
     for code, patterns in markers.items():
         if any(pattern in details for pattern in patterns):

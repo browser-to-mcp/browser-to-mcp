@@ -1,9 +1,11 @@
-"""One bounded GET. Only explicit data errors and the step timeout permit fallback."""
+"""One bounded GET with a single reviewed fallback for recoverable failures."""
 
 import asyncio
+import errno
 import json
 import re
-from collections.abc import Collection
+import ssl
+from collections.abc import Collection, Iterator
 from decimal import Decimal, DecimalException
 
 import httpx
@@ -150,7 +152,11 @@ async def fetch_json(
     try:
         async with asyncio.timeout(timeout_seconds):
             await _request(url, domains, body)
-    except TimeoutError:
+    except (TimeoutError, httpx.TimeoutException) as timeout:
+        # Closing a rejected response can itself hit the transport or asyncio deadline.
+        for cause in _causes(timeout):
+            if isinstance(cause, LookupError) and not cause.recoverable:
+                raise cause from None
         # A stalled stream can already contain an access denial. Inspect it only for
         # terminal errors. Never return partial data, even if it happens to parse.
         if body:
@@ -161,6 +167,26 @@ async def fetch_json(
                     raise error from None
         raise LookupError("timeout", "The endpoint timed out.", recoverable=True) from None
     return _decode(body, mapped_keys)
+
+
+def _causes(error: BaseException | None) -> Iterator[BaseException]:
+    """httpx, httpcore and the async backend use both kinds of exception chaining."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        yield error
+        error = error.__cause__ or error.__context__
+
+
+def _connection_refused(error: BaseException) -> bool:
+    for cause in _causes(error):
+        if isinstance(cause, ssl.SSLError):
+            return False
+        if isinstance(cause, ConnectionRefusedError) or (
+            isinstance(cause, OSError) and cause.errno == errno.ECONNREFUSED
+        ):
+            return True
+    return False
 
 
 async def _request(url: str, domains: list[str], body: bytearray) -> None:
@@ -191,10 +217,21 @@ async def _request(url: str, domains: list[str], body: bytearray) -> None:
             extensions={"sni_hostname": host},
         )
         async with httpx.AsyncHTTPTransport(trust_env=False, retries=0) as transport:
-            response = await transport.handle_async_request(request)
+            try:
+                response = await transport.handle_async_request(request)
+            except (httpx.ConnectError, ConnectionRefusedError) as error:
+                # Only a refused connection before any response is recoverable.
+                # TLS, policy failures and HTTP denials must stay terminal.
+                if _connection_refused(error):
+                    raise LookupError(
+                        "connection_refused", "The API connection was refused.", recoverable=True
+                    ) from None
+                raise
             try:
                 await _read(response, body)
             finally:
                 await response.aclose()
+    except (httpx.TimeoutException, TimeoutError):
+        raise
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, OSError):
         raise LookupError("transport", "HTTP request failed.") from None

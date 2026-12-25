@@ -67,7 +67,8 @@ export async function run(argv: string[]): Promise<void> {
     case 'init':
       return init(args);
     default: {
-      const executable = await ensureRuntime(setupMode(command, args));
+      const server = (command === 'library' || command === 'jobs') && args.includes('server');
+      const executable = await ensureRuntime(setupMode(command, args), server);
       return runEngine(executable, argv);
     }
   }

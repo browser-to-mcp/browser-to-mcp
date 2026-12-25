@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
 const dist = resolve(import.meta.dirname, '..');
 
+export const launcher = join(dist, 'index.js');
 export const engineDirectory = join(dist, 'engine');
 export const templateDirectory = join(dist, 'templates');
 
@@ -49,14 +51,23 @@ export function readManifest(): EngineManifest {
 
 export function runtimePaths(home: string, manifest: EngineManifest) {
   const id = [manifest.version, process.platform, process.arch, manifest.revision].join('-');
-  const environment = join(home, id);
-
+  // Two npm prefixes using the same home must never prune each other's engines.
+  const owner = createHash('sha256').update(launcher).digest('hex').slice(0, 24);
+  const root = join(home, 'managed-' + owner);
   return {
     home,
+    root,
+    id,
+    wheel: join(engineDirectory, manifest.wheel),
+    ...enginePaths(join(root, id)),
+  };
+}
+
+export function enginePaths(environment: string) {
+  return {
     environment,
     python: join(environment, 'bin', 'python'),
     executable: join(environment, 'bin', 'browser-to-mcp'),
-    wheel: join(engineDirectory, manifest.wheel),
   };
 }
 

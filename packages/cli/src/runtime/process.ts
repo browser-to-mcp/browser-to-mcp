@@ -1,8 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { launcher, readManifest } from '../config/paths.js';
+import { lease } from './history.js';
 
 export function engineEnvironment(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONSAFEPATH: '1' };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PYTHONSAFEPATH: '1',
+    PYTHONDONTWRITEBYTECODE: '1',
+  };
   delete env.PYTHONPATH;
   delete env.PYTHONHOME;
   delete env.VIRTUAL_ENV;
@@ -18,11 +24,12 @@ export function engineEnvironment(): NodeJS.ProcessEnv {
 interface SetupOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  stdio?: 'ignore';
 }
 
 export function runSetup(command: string, args: string[], options: SetupOptions = {}): void {
   // Preserve stdin and stdout for MCP, even on the first launch.
-  const result = spawnSync(command, args, { ...options, stdio: ['ignore', 2, 2] });
+  const result = spawnSync(command, args, { stdio: ['ignore', 2, 2], ...options });
 
   if (result.error) {
     throw result.error;
@@ -33,7 +40,13 @@ export function runSetup(command: string, args: string[], options: SetupOptions 
 }
 
 export function runEngine(executable: string, args: string[]): void {
-  const child = spawn(executable, args, { stdio: 'inherit', env: engineEnvironment() });
+  const env = engineEnvironment();
+  // Absolute argv works in clients with a minimal PATH. The npm package path
+  // stays the same across upgrades in the same prefix.
+  env.BROWSER_TO_MCP_LAUNCHER = JSON.stringify([process.execPath, launcher]);
+  env.BROWSER_TO_MCP_CLI_VERSION = readManifest().version;
+  const child = spawn(executable, args, { stdio: 'inherit', env });
+  const release = child.pid ? lease(dirname(dirname(executable)), child.pid) : undefined;
   const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const forward = (signal: NodeJS.Signals) => child.kill(signal);
 
@@ -47,6 +60,7 @@ export function runEngine(executable: string, args: string[]): void {
   });
 
   child.once('close', (code, signal) => {
+    release?.();
     for (const name of signals) {
       process.off(name, forward);
     }

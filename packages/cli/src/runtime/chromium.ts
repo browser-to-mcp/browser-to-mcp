@@ -9,7 +9,7 @@ import { engineEnvironment } from './process.js';
 export type BrowserMode = 'browser' | 'full-browser' | 'repair';
 
 function checkBrowser(python: string, env: NodeJS.ProcessEnv, full: boolean): boolean {
-  const args = ['-I', join(engineDirectory, 'check_chromium_sandbox.py')];
+  const args = ['-IB', join(engineDirectory, 'check_chromium_sandbox.py')];
   if (full) args.push('--full');
 
   const result = spawnSync(python, args, { env, encoding: 'utf8' });
@@ -24,7 +24,7 @@ function checkBrowser(python: string, env: NodeJS.ProcessEnv, full: boolean): bo
 
 function downloadBrowser(python: string, env: NodeJS.ProcessEnv, full: boolean): void {
   console.error(full ? 'Installing desktop Chromium…' : 'Installing Chromium headless shell…');
-  const args = ['-I', '-m', 'browser_to_mcp.chromium_install'];
+  const args = ['-IB', '-m', 'browser_to_mcp.chromium_install'];
   if (full) args.push('--full');
   const result = spawnSync(python, args, { env, encoding: 'utf8' });
   if (result.error) throw result.error;

@@ -30,10 +30,14 @@ including the initial empty segment) of the starting URL. Bind every declared in
 Use record.duplicates=deduplicate and record.unique_by when the task declares unique_by;
 otherwise use duplicates=reject and no unique_by. Read links only with the task's exact
 link_path_prefix. Provide an empty_selector only when allow_empty is true. Provide paging
-only when max_pages > 1, using numbered Next links and an explicit end marker. Do not
+only when max_pages > 1. Use numbered Next links and an explicit end_selector unless
+the task specifies paging_mode. For scroll use an empty paging object. For load_more,
+provide next_selector for one visible Load more button outside forms. In either mode add
+end_selector only when a reliable end marker is known, and omit page_parameter and
+page_path. The task controls the mode. Never bind the runtime count to a URL. Do not
 invent selectors for hidden or absent data. Return status=unsupported with a reason for
 login, challenge, unsupported interaction, ambiguity, or missing data. No form submissions,
-shopping actions, downloads, infinite scrolling, or arbitrary navigation are supported.
+shopping actions, downloads, unrequested scrolling, or arbitrary navigation are supported.
 """
 
 
@@ -85,7 +89,10 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         if task.inventory:
             observation = await inventory.observe_inventory(browser, task, safe_observation)
         else:
-            await browser.goto(task.start_url)
+            if task.paging_mode:
+                await browser.goto(task.start_url, pinned=True)
+            else:
+                await browser.goto(task.start_url)
             observation = safe_observation(await browser.inspect(), task.start_url)
             if observation.get("has_password"):
                 raise JobError("task_login")
@@ -157,7 +164,7 @@ async def _check_draft(context, task, loaded, data, *, browser=None):
     if browser is None or task.inventory:
         try:
             browser = await context.browser()
-            if task.inventory:
+            if task.inventory or task.paging_mode:
                 await browser.goto(task.start_url, pinned=True)
             else:
                 await browser.goto(task.start_url)

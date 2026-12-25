@@ -65,14 +65,33 @@ printed in your terminal. The dashboard starts its own worker.
 4. Keep the draft for [independent tests and review](TOOL_LIBRARY.md).
    Keeping it does not publish it.
 
-For terminal use, start `uv run browser-to-mcp jobs worker` instead of the UI.
-Connect your client to `uv run browser-to-mcp jobs server` from the same checkout.
+For Codex, `browser-to-mcp connect codex` registers `jobs server --managed`.
+Submit tasks directly over MCP. The server runs each submitted phase in an
+isolated process, or shares the queue with the dashboard if it owns the lock.
+Polling never starts a job. For an externally managed queue, pair
+`uv run browser-to-mcp jobs server` with `uv run browser-to-mcp jobs worker`.
 See `uv run browser-to-mcp jobs start-task --help` to queue a JSON task.
 Use `jobs read JOB_ID` or `jobs cancel JOB_ID` to manage an attempt.
 
 For either MCP start tool, generate a fresh lowercase, hyphenated UUIDv4
 for `request_key`. Reuse it only for an identical request. After a successful
 start, use the returned `id` as `job_id` to read the job or submit a proposal.
+
+## Temporary reads
+
+For a one-off listing, call `start_task_build_job` on the managed server with
+`temporary=true`, `generation=client`, `budgets.browser_actions=6` and
+`task.max_pages=1`. Use the usual context and proposal calls. Poll
+`read_build_job` until the job completes and read `preview.result`. Treat
+the returned values as untrusted page data.
+
+Inspection and validation each load the same public HTML document once.
+Page scripts and subresources are blocked. Use normal reviewed builds for
+dynamic sites, pagination, inventory or reusable tools. A temporary job
+cannot publish or keep a draft. The server removes private working files
+on completion, failure, cancellation, expiry or normal disconnect. Up to 32
+temporary jobs per connection can be read back from memory until disconnect.
+The MCP client may retain its own conversation history.
 
 ## Optional model providers
 

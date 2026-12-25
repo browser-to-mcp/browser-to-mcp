@@ -14,6 +14,9 @@
 
 ## Unreleased
 
+- Start submitted Codex jobs automatically and support temporary single-page
+  previews without retaining a workflow. Identify Chromium launch crashes and
+  refresh matching MCP registrations when reconnecting after an npm upgrade.
 - Add optional public JSON lookups for single items with one browser
   fallback for invalid results or an HTTP timeout. Show the method and
   timing in run history and traces. Defer npm browser setup until needed.

@@ -15,15 +15,23 @@ browser-to-mcp connect codex
 ```
 
 Restart Codex. This adds two servers to the active Codex profile across
-projects. `browser-to-mcp-jobs` lets the assistant help [build drafts](AUTHORING.md#describe-a-task)
-while the dashboard runs. `browser-to-mcp` exposes [approved versions](TOOL_LIBRARY.md)
+projects. `browser-to-mcp-jobs` handles [drafts and temporary reads](AUTHORING.md#temporary-reads).
+The server runs submitted phases on demand. You can close the dashboard.
+`browser-to-mcp` exposes [approved versions](TOOL_LIBRARY.md)
 only. For a fresh connection to just the latter, add `--only library`.
 An empty published tool list is expected on a new installation.
 
-The configuration pins absolute runtime and project paths. To switch projects
-or upgrade the engine, review the existing registrations with `codex mcp list`.
-Remove the old entries with `codex mcp remove browser-to-mcp` and
-`codex mcp remove browser-to-mcp-jobs` before reconnecting.
+After upgrading npm, rerun `browser-to-mcp connect codex` in the original
+project folder. It refreshes matching managed installations and preserves the
+job and library paths. For a different project, disabled server or customized
+registration, review `codex mcp get <name>` first. Remove the specific old
+registration only if you intend to replace it.
+
+If a task fails at `launch_browser`, no page has loaded. Run
+`browser-to-mcp doctor` from a normal terminal to check a blank tab. If that
+works but an agent shell fails, confirm that `codex mcp get browser-to-mcp-jobs`
+shows `--managed` and use the connected MCP tools directly. A policy that
+restricts the MCP server itself still applies. Keep the browser sandbox enabled.
 
 ### Try a starter
 

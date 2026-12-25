@@ -1,15 +1,16 @@
-"""Finite numbered-link collection on the existing policy-bound browser page."""
+"""Bounded numbered links and append-only batches on a protected browser page."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 from collections import Counter
+from importlib.resources import files
 from time import monotonic
 from urllib.parse import parse_qsl, urlsplit
 
 from browser_to_mcp.browser_policy import request_violation
-from browser_to_mcp.models import MAX_RECORD_BYTES, MAX_RECORD_ROWS
+from browser_to_mcp.models import MAX_LISTING_SCAN_ROWS, MAX_RECORD_BYTES, MAX_RECORD_ROWS
 from browser_to_mcp.records import cancellable_page_operation, extract_record_snapshot
 from browser_to_mcp.structured_outputs import OutputValidationError, validate_record_output
 from browser_to_mcp.tracing import TracePage
@@ -41,11 +42,15 @@ def check_page_url(initial_url, target_url, page_number, step, allowed_domains):
     initial, target = urlsplit(initial_url), urlsplit(target_url)
     if (initial.scheme, initial.netloc) != (target.scheme, target.netloc) or target.fragment:
         _fail(step, "The next page changed its origin or added a fragment.")
+    paging = step.paging
+    if paging.mode:
+        if target_url != initial_url:
+            _fail(step, "In-place collection changed the listing address.")
+        return
     try:
         original_query, target_query = _query(initial), _query(target)
     except ValueError:
         _fail(step, "The page address has too many query fields.")
-    paging = step.paging
     if paging.page_parameter:
         key = paging.page_parameter
         original_numbers = [v for k, v in original_query if k == key]
@@ -79,22 +84,63 @@ def _raw_rows(rows):
     ]
 
 
-async def collect_pages(page, step, output, allowed_domains, check_boundary, evidence, limit=None):
+def _numbered_additions(step, converted, seen, seen_pages):
+    """Refuse loops even when the same records reappear in a different order."""
+    signature = tuple(sorted(_fingerprint(row) for row in converted))
+    if signature in seen_pages:
+        _fail(step, "A previously read result page appeared again.")
+    seen_pages.add(signature)
+    additions = []
+    for row in converted:
+        key = _fingerprint(row[step.record.unique_by])
+        fingerprint = _fingerprint(row)
+        if key in seen:
+            if seen[key] != fingerprint:
+                _fail(step, "The same record identity has conflicting values.")
+        else:
+            seen[key] = fingerprint
+            additions.append(row)
+    return additions
+
+
+async def _advance_listing(page, step, previous_count):
+    """Recheck the control and advance once without accepting workflow JavaScript."""
+    config = {
+        "area": step.selector,
+        "rows": step.record.rows,
+        "paging": step.paging.model_dump(),
+        "previousCount": previous_count,
+    }
+    script = files("browser_to_mcp").joinpath("listing_advance.js").read_text("utf-8")
+    error = await cancellable_page_operation(page, page.evaluate(script, config))
+    if error:
+        _fail(step, "The reviewed listing could not advance safely.")
+
+
+async def collect_pages(
+    page, step, output, allowed_domains, check_boundary, evidence, limit=None, *, count=None
+):
     """Return bounded raw outputs; failures/cancellation never return partial records."""
     initial_url = page.url
+    in_place = step.paging.mode is not None
+    previous = []
     rows = []
     seen = {}
     seen_pages = set()
     page_number = 1
     current_count = 0
     page_started = monotonic()
-    per_page = output.model_copy(update={"max_items": MAX_RECORD_ROWS})
+    batch_limit = step.paging.max_pages if limit is None else limit
+    target = output.max_items if count is None else count
+    per_page = output.model_copy(
+        update={"max_items": MAX_LISTING_SCAN_ROWS if in_place else MAX_RECORD_ROWS}
+    )
 
-    def record(outcome, count):
+    def record(outcome, rows_read):
         evidence.append(
             TracePage(
                 page_number=page_number,
-                rows_read=count,
+                rows_read=rows_read,
                 records_collected=len(rows),
                 outcome=outcome,
                 duration_seconds=max(0, monotonic() - page_started),
@@ -107,50 +153,52 @@ async def collect_pages(page, step, output, allowed_domains, check_boundary, evi
             while True:
                 check_boundary()
                 before = page.url
-                raw, navigation = await extract_record_snapshot(page, step, per_page)
-                current_count = len(raw)
+                raw, navigation = await extract_record_snapshot(
+                    page, step, per_page, previous_count=len(previous)
+                )
                 check_boundary()
                 check_page_url(initial_url, page.url, page_number, step, allowed_domains)
                 if page.url != before:
                     _fail(step, "The page changed during collection.")
+                if in_place and raw[: len(previous)] != previous:
+                    _fail(step, "Earlier rows changed or disappeared during in-place collection.")
+                current_count = len(raw) - len(previous)
+                if in_place:
+                    previous = raw
                 converted = validate_record_output(raw, per_page, step.record, f"outputs.{step.id}")
-                # A repeated set is a loop even when its order or address changes.
-                signature = tuple(sorted(_fingerprint(row) for row in converted))
-                if signature in seen_pages:
-                    _fail(step, "A previously read result page appeared again.")
-                seen_pages.add(signature)
                 if not converted and (page_number != 1 or not navigation["end"]):
                     _fail(step, "An empty page cannot prove this collection is complete.")
-                additions = []
-                for row in converted:
-                    key = _fingerprint(row[step.record.unique_by])
-                    fingerprint = _fingerprint(row)
-                    if key in seen:
-                        if seen[key] != fingerprint:
-                            _fail(step, "The same record identity has conflicting values.")
-                    else:
-                        seen[key] = fingerprint
-                        additions.append(row)
-                room = output.max_items - len(rows)
+                if in_place:
+                    # The unchanged prefix was already validated. The full snapshot has
+                    # been deduplicated in display order, including overlapping batches.
+                    additions = converted[len(rows) :]
+                    if not additions and not navigation["end"]:
+                        _fail(step, "The listing did not add any new records.")
+                else:
+                    additions = _numbered_additions(step, converted, seen, seen_pages)
+                room = target - len(rows)
                 rows.extend(additions[:room])
                 if len(_fingerprint(rows).encode()) > MAX_RECORD_BYTES:
                     _fail(step, "The combined result exceeded the JSON size limit.")
                 # Check the link even when a budget means it will not be followed.
-                if not navigation["end"]:
+                if not in_place and not navigation["end"]:
                     check_page_url(
                         initial_url, navigation["url"], page_number + 1, step, allowed_domains
                     )
-                if len(additions) > room:
-                    reason = "record_limit"
-                elif navigation["end"]:
+                truncated = len(additions) > room or navigation.get("truncated")
+                if navigation["end"] and not truncated:
                     reason = "end"
-                elif len(rows) == output.max_items:
+                elif count is not None and len(rows) == count:
+                    reason = "requested_count"
+                elif truncated or len(rows) == output.max_items:
                     reason = "record_limit"
-                elif page_number == (step.paging.max_pages if limit is None else limit):
+                elif in_place and count is None:
+                    reason = "first_page"
+                elif page_number == batch_limit:
                     reason = "page_limit"
                 else:
                     reason = "next"
-                record(reason, len(raw))
+                record(reason, current_count)
                 if reason != "next":
                     return _raw_rows(rows), {
                         "pages_read": str(page_number),
@@ -163,6 +211,10 @@ async def collect_pages(page, step, output, allowed_domains, check_boundary, evi
                 page_number += 1
                 current_count = 0
                 page_started = monotonic()
+                if in_place:
+                    check_boundary()
+                    await _advance_listing(page, step, len(previous))
+                    continue
                 response = await cancellable_page_operation(
                     page,
                     page.goto(

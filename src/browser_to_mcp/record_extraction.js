@@ -1,5 +1,6 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
-({area, rows, fields, empty, limit, cellLimit, byteLimit, readyOnly, paging}) => {
+({area, rows, fields, empty, limit, cellLimit, byteLimit,
+  readyOnly, paging, previousCount}) => {
   const visible = el => !!el.getClientRects().length &&
     getComputedStyle(el).visibility !== 'hidden';
   const failure = (error, row, field) => ({error, row, field});
@@ -16,14 +17,25 @@
     }
     let navigation;
     if (paging) {
-      const next = document.querySelectorAll(paging.next_selector);
+      const next = paging.next_selector ? document.querySelectorAll(paging.next_selector) : [];
       const end = [];
-      for (const marker of document.querySelectorAll(paging.end_selector)) {
-        if (visible(marker)) end.push(marker);
+      const endMarkers = paging.end_selector ? document.querySelectorAll(paging.end_selector) : [];
+      for (const marker of endMarkers) {
+        if (visible(marker) && (!paging.mode || marker.checkVisibility({opacityProperty: true})))
+          end.push(marker);
         if (end.length > 1) break;
       }
-      if (readyOnly && !next.length && !end.length) return false;
-      if (!readyOnly) {
+      if (paging.mode) {
+        // A stalled list cannot prove completion. Readiness never triggers a click.
+        if (readyOnly && root.getAttribute('aria-busy') === 'true') return false;
+        if (readyOnly && previousCount && foundRows.length === previousCount && !end.length)
+          return false;
+        if (end.length > 1 || (end.length && [...next].some(el => visible(el) && !el.disabled)))
+          return readyOnly ? true : failure('ambiguous_paging');
+        navigation = {end: end.length === 1, truncated: foundRows.length > limit};
+      } else if (readyOnly) {
+        if (!next.length && !end.length) return false;
+      } else {
         if (next.length > 1 || end.length > 1 || (next.length && end.length))
           return failure('ambiguous_paging');
         if (end.length === 1) navigation = {end: true};
@@ -43,8 +55,12 @@
     if (!foundRows.length)
       return markers.length === 1 ? {records: [], navigation} : failure('unconfirmed_empty');
     if (markers.length) return failure('mixed_empty_state');
-    if (foundRows.length > limit) return failure('row_limit');
-    const matches = [...foundRows];
+    if (foundRows.length > limit && !paging?.mode) return failure('row_limit');
+    const matches = [];
+    for (const row of foundRows) {
+      if (matches.length === limit) break;
+      matches.push(row);
+    }
     const selected = new Set(matches);
     for (const row of matches) {
       for (let parent = row.parentElement; parent && parent !== root; parent = parent.parentElement)

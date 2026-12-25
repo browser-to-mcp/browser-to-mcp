@@ -122,7 +122,7 @@ class BrowserBoundary:
         self._pending = False
 
     def expect_document(self, url: str) -> None:
-        """Inventory traversal grants exactly one navigation per checked destination."""
+        """Grant exactly one navigation to a reviewed listing or inventory destination."""
         self._pinned_url = url
         self._pending = True
 

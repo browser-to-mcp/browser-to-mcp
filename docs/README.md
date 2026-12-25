@@ -35,18 +35,29 @@ package. Existing sessions keep running their original version. You don't
 need to run `init`, republish tools or reconnect on each upgrade.
 
 **One-time migration for older connections.** After installing the new CLI,
-run `browser-to-mcp connect codex --check` in the original project folder.
-Use the same directory flags and browser cache settings as before. This
-shows the proposed commands without changing Codex.
+preview the change from the original project folder. Use the same directory
+flags and browser cache settings as before. For custom locations, pass
+`--jobs-directory`, `--library-directory` or `--trace-dir` on both commands.
+
+```bash
+browser-to-mcp connect codex --migrate --dry-run
+# After reviewing the changes
+browser-to-mcp connect codex --migrate
+```
+
+The preview compares the installed CLI with each registered runtime and
+shows the `before` and `desired` commands for eligible changes. Restart
+Codex after migration. Use `browser-to-mcp connect codex --check` to see
+what the next session will launch.
 
 - `current` means the server already uses the requested launcher.
-- For `migrate` or `add`, review the paths, run `browser-to-mcp connect codex`
-  once with the same flags, then restart Codex. Use `--only jobs` or
-  `--only library` to keep a single-server setup.
+- `migrate` switches a recognized older entry. Migration leaves `absent`
+  servers alone. Regular setup can `add` them.
 - A `conflict` stops both changes. Inspect `codex mcp get <name>` and the
   server's section in your Codex `config.toml` locally.
-  Check for a different project, a moved installation, a disabled server or
-  custom settings. Keep custom settings and use `--dry-run` to see the
+  Check for a different project, a missing installation, a disabled server or
+  custom settings. An old path alone cannot prove ownership. Keep custom
+  settings and use `--dry-run` without `--migrate` to see the
   launcher paths if you maintain the entries yourself.
 
 If runtime setup fails during an upgrade, the servers warn on stderr and

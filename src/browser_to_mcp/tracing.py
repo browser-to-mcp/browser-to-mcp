@@ -112,12 +112,35 @@ class TraceMetadata(BaseModel):
     evaluation_fixture_sha256: str | None = None
 
 
+class TraceAttempt(BaseModel):
+    """Bounded method provenance without URLs, response values or browser logs."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    method: Literal["http", "playwright"]
+    duration_seconds: float = Field(ge=0)
+    outcome: str
+    path: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def attempt_summary(attempts: tuple[TraceAttempt, ...]) -> dict:
+    if not attempts:
+        return {}
+    summary = {"attempts": [attempt.model_dump(mode="json") for attempt in attempts]}
+    if attempts[-1].outcome == "completed":
+        summary["final_method"] = attempts[-1].method
+    return summary
+
+
 class WorkflowTrace(BaseModel):
     """Stable JSON document written for one workflow run."""
 
     model_config = ConfigDict(extra="forbid")
 
     schema_version: int = 1
+    attempts: list[TraceAttempt] = Field(default_factory=list, exclude_if=lambda value: not value)
+    final_method: Literal["http", "playwright"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     status: TraceStatus
     metadata: TraceMetadata
     inputs: dict[str, Any]

@@ -27,7 +27,7 @@ from browser_to_mcp.replay import (
     render_input_pairs,
     replay_workflow,
 )
-from browser_to_mcp.tracing import redact_text
+from browser_to_mcp.tracing import attempt_summary, redact_text
 from browser_to_mcp.validation import WorkflowValidationError, validate_workflow_policy
 
 
@@ -179,6 +179,8 @@ def _workflow_tool(
             response = _error_result(error, workflow, kwargs)
             if loaded.publication:
                 response.meta = {"publication": asdict(loaded.publication)}
+            if error.attempts:
+                response.meta = {**(response.meta or {}), **attempt_summary(error.attempts)}
             return response
 
         payload = {
@@ -193,6 +195,8 @@ def _workflow_tool(
         response = _result(payload)
         if loaded.publication:
             response.meta = {"publication": asdict(loaded.publication)}
+        if result.attempts:
+            response.meta = {**(response.meta or {}), **attempt_summary(result.attempts)}
         return response
 
     invoke.__name__ = workflow.name

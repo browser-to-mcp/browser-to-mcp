@@ -6,6 +6,8 @@ from playwright.async_api import Browser, Playwright, async_playwright
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from browser_to_mcp.chromium_install import install_chromium, managed_runtime
+
 LAUNCH_MESSAGES = {
     "chromium_missing": (
         "The required Chromium build is missing from this Playwright cache. "
@@ -96,6 +98,7 @@ async def launch_chromium(
     *,
     headless: bool,
     channel: str | None = None,
+    install_missing: bool = False,
     args: Sequence[str] = (),
 ) -> Browser:
     switches = {arg.strip().lstrip("-/").partition("=")[0].lower() for arg in args}
@@ -108,7 +111,17 @@ async def launch_chromium(
     except PlaywrightTimeoutError:
         raise
     except PlaywrightError as error:
-        raise ChromiumLaunchError(_launch_failure(str(error))) from None
+        code = _launch_failure(str(error))
+        if not (
+            install_missing
+            and headless
+            and not channel
+            and code == "chromium_missing"
+            and managed_runtime()
+        ):
+            raise ChromiumLaunchError(code) from None
+    await install_chromium()
+    return await launch_chromium(playwright, headless=True, args=args)
 
 
 async def check_chromium(*, channel: str | None = None) -> str:

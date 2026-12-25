@@ -239,7 +239,7 @@ class PlaywrightReplayEngine:
         failure_screenshot_path: Path | None,
     ) -> EngineResult:
         async with self._playwright_factory() as playwright:
-            browser = await launch_chromium(playwright, headless=True)
+            browser = await launch_chromium(playwright, headless=True, install_missing=True)
             browser_version = getattr(browser, "version", "unknown")
             try:
                 evaluation_page = None

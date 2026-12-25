@@ -107,3 +107,50 @@ def test_doctor_reports_missing_browser_without_leaking_paths(monkeypatch, capsy
     assert "browser-to-mcp init" in result["message"]
     assert "PLAYWRIGHT_BROWSERS_PATH" in result["message"]
     assert "403" not in result["message"]
+
+
+@pytest.mark.parametrize(
+    "details, expected",
+    [
+        ("Download failed: server returned code 502", "HTTP 502"),
+        ("Download failed: ECONNRESET", "HTTPS_PROXY"),
+        ("EACCES: denied", "cannot write"),
+        ("ENOSPC", "disk space"),
+        ("unknown error", "chromium_install"),
+        (
+            "(playwright chromium v123) (playwright ffmpeg v456) server returned code 403",
+            "ffmpeg v456. Download failed (HTTP 403 access denied)",
+        ),
+    ],
+)
+def test_managed_installer_diagnostics_do_not_expose_network_data(details, expected):
+    from browser_to_mcp.chromium_install import install_diagnostic
+
+    message = install_diagnostic(details + " https://user:secret@example.org/private")
+    assert expected in message
+    assert all(token not in message for token in ["secret", "private", "example.org", "v123"])
+
+
+@pytest.mark.parametrize(
+    "managed,reason,downloads",
+    [
+        (True, "Executable doesn't exist", 1),
+        (False, "Executable doesn't exist", 0),
+        (True, "No usable sandbox", 0),
+    ],
+)
+def test_automatic_install_only_for_missing_managed_browser(
+    monkeypatch, managed, reason, downloads
+):
+    from browser_to_mcp import chromium
+
+    install = AsyncMock()
+    monkeypatch.setattr(chromium, "managed_runtime", lambda: managed)
+    monkeypatch.setattr(chromium, "install_chromium", install)
+    launch = AsyncMock(side_effect=PlaywrightError(reason))
+    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+    with pytest.raises(ChromiumLaunchError):
+        asyncio.run(launch_chromium(playwright, headless=True, install_missing=True))
+    assert install.await_count == downloads
+    assert launch.await_count == 1 + downloads
+    assert all(call.kwargs["chromium_sandbox"] for call in launch.await_args_list)

@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   engineDirectory,
   ensurePrivateDirectory,
@@ -51,6 +52,7 @@ async function installEngine(paths: RuntimePaths): Promise<void> {
     ],
     options,
   );
+  writeFileSync(join(paths.environment, '.browser-to-mcp-managed'), '', { mode: 0o600 });
 }
 
 export async function ensureRuntime(mode: SetupMode): Promise<string> {

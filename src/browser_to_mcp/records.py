@@ -19,7 +19,9 @@ async def extract_records(page, step: WorkflowStep, output: StructuredOutput):
     return rows
 
 
-async def extract_record_snapshot(page, step: WorkflowStep, output: StructuredOutput):
+async def extract_record_snapshot(
+    page, step: WorkflowStep, output: StructuredOutput, *, previous_count: int = 0
+):
     async def observe(operation):
         if step.paging:
             return await cancellable_page_operation(page, operation)
@@ -34,6 +36,7 @@ async def extract_record_snapshot(page, step: WorkflowStep, output: StructuredOu
         "cellLimit": MAX_CELL_CHARS,
         "byteLimit": MAX_RECORD_BYTES,
         "paging": step.paging.model_dump() if step.paging else None,
+        "previousCount": previous_count,
     }
     script = files("browser_to_mcp").joinpath("record_extraction.js").read_text("utf-8")
     await observe(

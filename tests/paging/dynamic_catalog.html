@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Practice catalog with in-place updates</title>
+<style>
+  .product { min-height: 110vh; }
+</style>
+<section id="results"></section>
+<footer></footer>
+<script>
+  const query = new URLSearchParams(location.search);
+  const scenario = query.get('case');
+  const scroll = query.get('style') === 'scroll';
+  const results = document.querySelector('#results');
+  const footer = document.querySelector('footer');
+  const products = [
+    ['blue', 'Blue Notebook', '£12.50'],
+    ['green', 'Green Notebook', '£0.00'],
+    ['red', 'Red Notebook', '£9.75'],
+  ];
+  const batchSize = scenario === 'bulk' ? 100 : scenario === 'jobs' ? 20 : 1;
+  const lastBatch = batchSize > 1 ? 5 : 2;
+  let batch = 0;
+  let pending = false;
+
+  function append(index) {
+    const [slug, title, price] = batchSize > 1
+      ? ['item-' + index, 'Notebook ' + index, '£1.50']
+      : products[index];
+    const card = document.createElement('article');
+    card.className = 'product';
+    card.innerHTML = '<a class="title"></a><span class="price"></span>';
+    const link = card.querySelector('a');
+    link.href = '/products/' + slug;
+    link.title = link.textContent = title;
+    card.querySelector('.price').textContent = price;
+    results.append(card);
+    return card;
+  }
+
+  function appendBatch() {
+    if (batchSize === 1) return append(scenario === 'repeat' ? 0 : batch);
+    for (let i = 1; i <= batchSize; i++) append(batch * batchSize + i);
+  }
+
+  function load() {
+    if (pending || batch === lastBatch) return;
+    pending = true;
+    if (scenario === 'stalled') return;
+    if (scenario === 'end_only') {
+      footer.innerHTML = '<p class="end">End of results</p>';
+      return;
+    }
+    if (scenario === 'navigate') {
+      location.assign('/forbidden');
+      return;
+    }
+    if (scenario === 'write') {
+      fetch('/forbidden', {method: 'POST'});
+      return;
+    }
+    if (scenario === 'missing') {
+      footer.replaceChildren();
+      return;
+    }
+    setTimeout(() => {
+      batch++;
+      if (scenario === 'replaced') results.replaceChildren();
+      if (batch === 1 && scenario === 'overlap') append(0);
+      if (batchSize === 100) append(batch * batchSize); // Repeat the previous boundary row.
+      const card = appendBatch();
+      if (scenario === 'duplicate_change') append(0).querySelector('.price').textContent = '£1.00';
+      if (scenario === 'broken') card.querySelector('.price').remove();
+      if (scenario === 'conflict') results.querySelector('.price').textContent = '£15.00';
+      if (batch === lastBatch) footer.innerHTML = '<p class="end">End of results</p>';
+      pending = false;
+    }, 120);
+  }
+
+  if (scenario === 'empty') {
+    results.innerHTML = '<p class="empty">No products found</p>';
+    footer.innerHTML = '<p class="end">End of results</p>';
+  } else {
+    appendBatch();
+    if (scroll) {
+      addEventListener('scroll', () => {
+        if (scrollY + innerHeight >= document.documentElement.scrollHeight - 1) load();
+      });
+    } else {
+      footer.innerHTML = '<button type="button" class="more">Load more</button>';
+      const button = footer.querySelector('button');
+      button.addEventListener('click', load);
+      if (scenario === 'buy') button.textContent = 'Buy now';
+      if (scenario === 'submit') button.type = 'submit';
+      if (scenario === 'ambiguous') footer.append(button.cloneNode(true));
+      if (scenario === 'mixed_end') footer.insertAdjacentHTML('beforeend', '<p class="end">End</p>');
+      if (scenario === 'form') {
+        const form = document.createElement('form');
+        form.action = '/forbidden';
+        footer.append(form);
+        form.append(button);
+      }
+    }
+  }
+</script>

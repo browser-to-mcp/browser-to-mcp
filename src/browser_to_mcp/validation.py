@@ -8,6 +8,7 @@ from enum import StrEnum
 from browser_to_mcp.browser_policy import request_violation
 from browser_to_mcp.http_lookup.policy import validate_endpoint
 from browser_to_mcp.models import (
+    MAX_RECORD_ROWS,
     Confirmation,
     Idempotency,
     Retry,
@@ -149,6 +150,14 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                     FailureCategory.SCHEMA,
                     f"outputs.{name}",
                     "Structured outputs require an extract_records step with the same ID.",
+                )
+            if (definition.max_items or 0) > MAX_RECORD_ROWS and not (
+                producer.paging and producer.paging.mode
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    f"outputs.{name}",
+                    "Only in-place listings allow over 100 rows.",
                 )
             if set(producer.record.fields) != set(definition.record_fields):
                 raise WorkflowValidationError(
@@ -312,6 +321,15 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
         if step.paging is None:
             continue
         path = f"steps.{step.id}.paging"
+        if step.paging.mode and (
+            [s.action for s in workflow.steps] != [StepAction.GOTO, StepAction.EXTRACT_RECORDS]
+            or workflow.permissions.downloads
+        ):
+            raise WorkflowValidationError(
+                FailureCategory.POLICY,
+                path,
+                "In-place paging requires one goto and one extract_records without downloads.",
+            )
         limit_input = step.paging.max_pages_input
         if limit_input is not None:
             definition = workflow.inputs.get(limit_input)
@@ -357,6 +375,21 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
                 path,
                 "Paging requires an array and deduplicate with an explicit stable unique_by key.",
             )
+        if step.paging.mode:
+            count = workflow.inputs.get("count")
+            if (
+                count is None
+                or count.type != "integer"
+                or count.required
+                or count.sensitive
+                or limit_input == "count"
+                or "count" in TEMPLATE_PATTERN.findall(workflow.steps[0].url or "")
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    path,
+                    "Declare count as an optional public integer used only for the result limit.",
+                )
         name = step.paging.status_output
         status = workflow.outputs.get(name)
         if name in producers or name in statuses:

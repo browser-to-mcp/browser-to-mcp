@@ -24,6 +24,10 @@ from browser_to_mcp.inventory.schema import outputs as inventory_outputs
 from browser_to_mcp.jobs.candidate import ASSIGNMENT, MAX_SOURCE_BYTES, check_candidate
 from browser_to_mcp.jobs.models import ClosedModel, JobError
 from browser_to_mcp.models import (
+    MAX_LISTING_BATCHES,
+    MAX_LISTING_ROWS,
+    MAX_RECORD_ROWS,
+    DynamicPagingMode,
     Paging,
     Permissions,
     RecordExtraction,
@@ -33,7 +37,7 @@ from browser_to_mcp.models import (
     schema_field_name_error,
 )
 
-Limit = Annotated[int, Field(strict=True, ge=1, le=100)]
+Limit = Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_ROWS)]
 
 
 class TaskInput(ClosedModel):
@@ -66,7 +70,10 @@ class TaskRequest(ClosedModel):
     inventory: InventoryScope | None = None
     shape: Literal["object", "array"] | None = None
     max_items: Limit = 50
-    max_pages: Annotated[int, Field(strict=True, ge=1, le=20)] = 1
+    paging_mode: DynamicPagingMode | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    max_pages: Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_BATCHES)] = 1
     max_pages_input: str | None = Field(default=None, min_length=1, max_length=64)
     timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=300)] = 30
     allow_empty: StrictBool = False
@@ -74,6 +81,13 @@ class TaskRequest(ClosedModel):
 
     @model_validator(mode="after")
     def boundaries(self):
+        if self.paging_mode:
+            if self.inventory or self.max_pages < 2 or not self.unique_by:
+                raise ValueError("In-place listings require a unique key and at least two batches.")
+            if "count" in self.inputs or self.max_pages_input == "count":
+                raise ValueError("The listing reserves count for the number of rows requested.")
+        elif self.max_items > MAX_RECORD_ROWS or self.max_pages > 20:
+            raise ValueError("Ordinary listings are limited to 100 items and 20 pages.")
         if self.inventory:
             if (
                 self.inputs
@@ -155,6 +169,11 @@ def check_task(value) -> tuple[TaskRequest, bytes]:
                 )
                 | value
             )
+        if isinstance(value, dict) and value.get("paging_mode") is not None:
+            value = (
+                dict(max_items=MAX_LISTING_ROWS, max_pages=MAX_LISTING_BATCHES, timeout_seconds=120)
+                | value
+            )
         task = TaskRequest.model_validate(value)
         data = json.dumps(
             task.model_dump(mode="json", exclude={"inventory"} if not task.inventory else set()),
@@ -176,8 +195,8 @@ class Binding(ClosedModel):
 
 
 class PageLinks(ClosedModel):
-    next_selector: str = Field(min_length=1, max_length=512)
-    end_selector: str = Field(min_length=1, max_length=512)
+    next_selector: str | None = Field(default=None, min_length=1, max_length=512)
+    end_selector: str | None = Field(default=None, min_length=1, max_length=512)
     page_parameter: str | None = None
     page_path: str | None = None
 
@@ -348,6 +367,7 @@ def make_candidate(task: TaskRequest, response: str):
         if plan.paging:
             paging = Paging(
                 **plan.paging.model_dump(exclude_none=True),
+                mode=task.paging_mode,
                 max_pages=task.max_pages,
                 max_pages_input=task.max_pages_input,
                 timeout_seconds=task.timeout_seconds,
@@ -374,11 +394,21 @@ def make_candidate(task: TaskRequest, response: str):
             )
             for name, field in task.inputs.items()
         }
+        if task.paging_mode:
+            inputs["count"] = dict(
+                type="integer",
+                required=False,
+                description=(
+                    f"Number of unique results requested, from 1 to {task.max_items}. "
+                    "Omit to read only the first batch."
+                ),
+            )
         if task.max_pages_input:
+            unit = "Batches" if task.paging_mode else "Pages"
             inputs[task.max_pages_input] = dict(
                 type="integer",
                 required=False,
-                description=f"Pages to read, from 1 to {task.max_pages}; defaults to the limit.",
+                description=f"{unit} to read, from 1 to {task.max_pages}; defaults to the limit.",
             )
         loaded = build_workflow(
             task.name,

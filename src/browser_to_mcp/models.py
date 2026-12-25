@@ -26,6 +26,10 @@ OutputValue = ScalarValue | RecordValue | list[RecordValue]
 ScalarType = Literal["string", "integer", "number", "boolean"]
 MAX_RECORD_FIELDS = 16
 MAX_RECORD_ROWS = 100
+MAX_LISTING_ROWS = 500
+# Allow overlapping batches without counting duplicates toward the requested result size.
+MAX_LISTING_SCAN_ROWS = 2 * MAX_LISTING_ROWS
+MAX_LISTING_BATCHES = 50
 MAX_CELL_CHARS = 4096
 MAX_RECORD_BYTES = 262144
 
@@ -176,7 +180,7 @@ class StructuredOutput(StrictModel):
     description: str | None = None
     properties: dict[str, RecordField] | None = None
     items: RecordShape | None = None
-    max_items: Annotated[int, Field(strict=True, ge=1, le=MAX_RECORD_ROWS)] | None = None
+    max_items: Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_ROWS)] | None = None
     allow_empty: StrictBool = False
     sensitive: StrictBool = False
 
@@ -263,23 +267,39 @@ class RecordExtraction(StrictModel):
         return self
 
 
-class Paging(StrictModel):
-    """Follow reviewed numbered Next links, with explicit end and finite budgets."""
+DynamicPagingMode = Literal["scroll", "load_more"]
 
-    next_selector: str = Field(min_length=1, max_length=512)
-    end_selector: str = Field(min_length=1, max_length=512)
+
+class Paging(StrictModel):
+    """Read bounded numbered pages or batches appended to one document."""
+
+    # Omit the default to preserve existing reviewed manifest digests.
+    mode: DynamicPagingMode | None = Field(default=None, exclude_if=lambda value: value is None)
+    next_selector: str | None = Field(default=None, min_length=1, max_length=512)
+    end_selector: str | None = Field(default=None, min_length=1, max_length=512)
     page_parameter: str | None = Field(
         default=None, max_length=64, pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$"
     )
     page_path: str | None = Field(default=None, max_length=512)
-    max_pages: Annotated[int, Field(strict=True, ge=1, le=20)]
+    max_pages: Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_BATCHES)]
     max_pages_input: str | None = Field(default=None, min_length=1, max_length=64)
     timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=300)]
     status_output: str = Field(min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def validate_paging(self):
-        if (self.page_parameter is None) == (self.page_path is None):
+        if not self.mode and not self.end_selector:
+            raise ValueError("Numbered paging requires an explicit end marker.")
+        if not self.mode and self.max_pages > 20:
+            raise ValueError("Numbered paging is limited to 20 pages.")
+        if self.mode == "scroll" and self.next_selector is not None:
+            raise ValueError("Scrolling cannot select a link or button.")
+        if self.mode != "scroll" and not self.next_selector:
+            raise ValueError("Choose a fixed Next link or Load more button selector.")
+        if self.mode:
+            if self.page_parameter is not None or self.page_path is not None:
+                raise ValueError("In-place paging cannot change the page URL.")
+        elif (self.page_parameter is None) == (self.page_path is None):
             raise ValueError("Paging requires exactly one of page_parameter or page_path.")
         if self.page_path is not None and (
             not self.page_path.startswith("/")
@@ -289,7 +309,7 @@ class Paging(StrictModel):
             or any(part in {".", ".."} for part in self.page_path.split("/"))
         ):
             raise ValueError("page_path must be an absolute path with one {page} placeholder.")
-        if any("{{" in s or "}}" in s for s in (self.next_selector, self.end_selector)):
+        if any("{{" in s or "}}" in s for s in (self.next_selector or "", self.end_selector or "")):
             raise ValueError("Paging selectors must be fixed CSS, without templates.")
         if schema_field_name_error(self.status_output):
             raise ValueError("Paging status_output requires a public output name.")
@@ -401,6 +421,13 @@ class Workflow(StrictModel):
     steps: list[WorkflowStep] = Field(min_length=1)
     outputs: dict[str, OutputDefinition] = Field(min_length=1)
     success: list[SuccessAssertion] = Field(min_length=1)
+
+    @property
+    def listing_limit(self) -> int | None:
+        """Upper bound on the optional count argument of an in-place listing."""
+        if self.steps and (paging := self.steps[-1].paging) and paging.mode:
+            return self.outputs[self.steps[-1].id].max_items
+        return None
 
     @property
     def inventory(self) -> ForEach | None:

@@ -115,6 +115,10 @@ def create_job_server(directory, *, managed=False):
         A link field also needs link_path_prefix, such as /products/. Input definitions
         need a description and optional type/example; each must bind to a URL value.
         Ask the user about missing task details or permissions rather than inventing them.
+        For a reviewed listing that appends rows, set paging_mode to scroll or load_more,
+        and unique_by to a stable field. Only a proven end means complete. At execution, pass
+        count only if the user requested a number (1–500). Otherwise read the first batch.
+        The default limits for these modes are 500 rows, 50 batches and 120 seconds.
         For category/listing/detail inventory replace inputs and fields with inventory containing
         categories (1–10 names), category_path_prefix and product_path_prefix (fixed directories
         ending in /). Grant browser_actions=14 and output_bytes=524288. The reviewed tool takes

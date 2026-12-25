@@ -172,3 +172,42 @@ def test_page_view_omits_malformed_or_unsafe_links_without_losing_safe_relative_
     ]
     assert value["nodes"][-1]["text"] == "[omitted]"
     assert "PRIVATE" not in json.dumps(value)
+
+
+@pytest.mark.parametrize("mode", ["scroll", "load_more"])
+def test_only_user_can_enable_count_driven_listing(mode):
+    request = task("https://example.org", paging_mode=mode)
+    request["allowed_domains"] = ["example.org"]
+    del request["max_pages"], request["max_items"]
+    paging = {"end_selector": ".end"}
+    if mode == "load_more":
+        paging["next_selector"] = "button.more"
+    plan = proposal() | {"paging": paging}
+    loaded, _ = candidate(request, plan)
+    workflow = loaded.workflow
+    assert workflow.steps[-1].paging.mode == mode
+    assert workflow.steps[-1].paging.max_pages == 50
+    assert workflow.listing_limit == 500
+    assert workflow.inputs["count"].type == "integer" and not workflow.inputs["count"].required
+    assert "count" not in workflow.steps[0].url
+    with pytest.raises(JobError):
+        candidate(plan=plan | {"paging": paging | {"mode": mode}})
+    with pytest.raises(JobError):
+        candidate(request, proposal())
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"max_pages": 1},
+        {"max_pages": 51},
+        {"max_items": 501},
+        {"max_pages_input": "count"},
+        {"inputs": {"count": {"description": "Search"}}},
+        {"unique_by": None},
+    ],
+)
+def test_dynamic_task_refuses_unsafe_budgets_and_input_collisions(change):
+    with pytest.raises(JobError) as exc:
+        check_task(task("http://127.0.0.1:1234", paging_mode="scroll") | change)
+    assert exc.value.code == "invalid_task"

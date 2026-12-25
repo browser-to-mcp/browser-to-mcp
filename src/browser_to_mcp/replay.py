@@ -483,6 +483,14 @@ def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, o
         except ValidationError as error:
             path, message = input_error(error)
             raise WorkflowExecutionError(ExecutionFailureCategory.INPUT, path, message) from None
+    if workflow.listing_limit and "count" in parsed_inputs:
+        count = parsed_inputs["count"]
+        if type(count) is not int or not 1 <= count <= workflow.listing_limit:
+            raise WorkflowExecutionError(
+                ExecutionFailureCategory.INPUT,
+                "inputs.count",
+                f"Choose a whole result count from 1 to {workflow.listing_limit}.",
+            )
     for step in workflow.steps:
         if step.paging and step.paging.max_pages_input:
             name = step.paging.max_pages_input
@@ -856,10 +864,10 @@ async def execute_steps(
                         f"steps.{step.id}.url",
                         violation.message,
                     )
-                if plan:
+                if plan or workflow.listing_limit:
                     if boundary is None:
                         raise PagingPermissionError(
-                            "steps.open", "Inventory needs a protected browser."
+                            f"steps.{step.id}", "Collection needs a protected browser."
                         )
                     boundary.expect_document(url)
                 response = await page.goto(
@@ -923,6 +931,7 @@ async def execute_steps(
                         lambda: _check_boundary(boundary, step.id),
                         page_evidence,
                         inputs.get(step.paging.max_pages_input, step.paging.max_pages),
+                        count=inputs.get("count") if step.paging.mode else None,
                     )
                 else:
                     outputs[step.id] = await extract_records(page, step, workflow.outputs[step.id])

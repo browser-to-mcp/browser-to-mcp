@@ -171,7 +171,11 @@ class JobBrowser:
         if workflow.inventory:
             await self._preview_inventory(workflow)
             return
-        step = workflow.steps[-1].model_copy(update={"paging": None})
+        step = workflow.steps[-1]
+        # In-place snapshots cap the initial rows at max_items. Only replay advances
+        # the listing. Numbered previews still skip all navigation checks.
+        if step.paging and not step.paging.mode:
+            step = step.model_copy(update={"paging": None})
         definition = workflow.outputs[step.id]
         raw = await self._call(lambda: extract_records(self._page, step, definition))
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")

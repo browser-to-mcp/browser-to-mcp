@@ -67,6 +67,8 @@ async def execute_phase(store, job_id, handler=prepare_phase):
             store.ask(job_id, "draft_proposal", "check_proposal")
         elif outcome == "complete":
             store.complete(job_id)
+        elif isinstance(outcome, tuple) and outcome[0] == "preview":
+            store.complete_preview(job_id, outcome[1])
         elif isinstance(outcome, tuple) and len(outcome) == 2:
             store.ask(job_id, outcome[0], outcome[1])
         else:

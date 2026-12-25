@@ -47,10 +47,11 @@ def _identifier(value, *, error="invalid_request"):
 
 
 class JobStore:
-    def __init__(self, directory: Path, *, clock=time.time):
+    def __init__(self, directory: Path, *, clock=time.time, temporary=False):
         self.directory = Path(directory).expanduser().absolute()
         self.database = self.directory / "jobs.sqlite3"
         self.clock = clock
+        self.temporary = temporary
         self._initialized = False
 
     def initialize(self):
@@ -210,7 +211,11 @@ class JobStore:
     def start_task(self, request_key: str, task, budgets: Budgets, *, generation="client"):
         from browser_to_mcp.builder.contracts import check_task
 
-        _, data = check_task(task)
+        checked, data = check_task(task)
+        if self.temporary and (
+            generation != "client" or checked.inventory or checked.max_pages != 1
+        ):
+            raise JobError("temporary_task")
         if not isinstance(generation, str) or generation not in {"client", "provider"}:
             raise JobError("invalid_request")
         return self._start(
@@ -270,6 +275,8 @@ class JobStore:
             )
             if generation is not None:
                 job["generation"] = generation
+            if self.temporary:
+                job["temporary"] = True
             self._write_artifact(self.artifact_path(job["id"], "input"), data)
             db.execute(
                 "INSERT INTO jobs VALUES (?,?,?,?)", (job["id"], job["state"], now, json.dumps(job))
@@ -487,6 +494,21 @@ class JobStore:
             job["artifact"] = dict(
                 filename=path.name, sha256=_digest(data), manifest_digest=manifest_digest
             )
+            self._save(db, job)
+
+    def complete_preview(self, job_id, result):
+        """Only the temporary client phase can return its already checked first page."""
+        with self._db(write=True) as db:
+            job = self._running(db, job_id)
+            if (
+                not job.get("temporary")
+                or job.get("generation") != "client"
+                or job["phase"] != "check_proposal"
+                or not isinstance(result, (dict, list))
+            ):
+                raise JobError("invalid_transition")
+            job["preview"] = {"result": result}
+            self._transition(job, State.COMPLETED)
             self._save(db, job)
 
     def complete(self, job_id):

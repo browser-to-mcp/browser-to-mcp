@@ -41,11 +41,15 @@ class JobContext:
         # Startup consumes an action too; the immutable request owns the host list.
         self.store.reserve(self.job_id, browser_actions=1)
         source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
-        if self.store.internal(self.job_id)["kind"] == "generate_workflow":
+        job = self.store.internal(self.job_id)
+        document = None
+        if job["kind"] == "generate_workflow":
             from browser_to_mcp.builder.contracts import check_task
 
             task, _ = check_task(json.loads(source))
             domains = task.allowed_domains
+            if job.get("temporary"):
+                document = task.start_url
         else:
             loaded, _ = check_candidate(source)
             domains = loaded.workflow.permissions.allowed_domains
@@ -57,7 +61,9 @@ class JobContext:
         except ChromiumLaunchError as error:
             raise JobError(error.code) from None
         self.resources.push_async_callback(browser.close)
-        boundary = BrowserBoundary(domains)
+        boundary = BrowserBoundary(domains, document_only=document is not None)
+        if document:
+            boundary.expect_document(document)
         context = await boundary.create_context(browser)
 
         async def close():
@@ -170,6 +176,7 @@ class JobBrowser:
         raw = await self._call(lambda: extract_records(self._page, step, definition))
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
         self._check_sample(checked)
+        return checked
 
     def _check_sample(self, checked):
         check_record_preview(checked)

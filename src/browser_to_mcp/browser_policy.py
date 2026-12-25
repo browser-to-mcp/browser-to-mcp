@@ -109,9 +109,11 @@ class BrowserBoundary:
         notify: Callable[[str], None] | None = None,
         *,
         evaluation_page: tuple[str, str] | None = None,
+        document_only: bool = False,
     ):
         self.domains = list(domains)
         self._evaluation_page = evaluation_page
+        self._document_only = document_only
         self.failure: BrowserViolation | None = None
         self.page: Page | None = None
         self.download_active = False
@@ -139,15 +141,16 @@ class BrowserBoundary:
         # This is not an SSRF boundary for hosted workers. There is no hosted mode.
         if environment != "local":
             raise ValueError("Only local execution is supported; hosted execution is unavailable.")
+        options = {}
+        if self._evaluation_page is not None:
+            options = {"java_script_enabled": False, "offline": True}
+        elif self._document_only:
+            options = {"java_script_enabled": False}
         context = await browser.new_context(
             accept_downloads=False,
             service_workers="block",
             permissions=[],
-            **(
-                {"java_script_enabled": False, "offline": True}
-                if self._evaluation_page is not None
-                else {}
-            ),
+            **options,
         )
         try:
             await context.route("**/*", self._route)
@@ -239,6 +242,14 @@ class BrowserBoundary:
                         status=200, content_type="text/html; charset=utf-8", body=markup
                     )
                 return
+            if self._document_only and (
+                not self._pinned_url
+                or not request.is_navigation_request()
+                or request.method != "GET"
+            ):
+                self.deny("blocked_request")
+                await route.abort()
+                return
             # Inventory reads text and links. Avoid downloading every catalog image.
             # Check methods, origins, frames and fixture restrictions before skipping assets.
             if self._pinned_url and request.resource_type in {"image", "media"}:
@@ -258,6 +269,15 @@ class BrowserBoundary:
                 await route.abort()
             elif self.failure or self.closing:
                 await route.abort()
+            elif self._document_only:
+                # Prevent the browser from initiating subresource requests, including
+                # preloads. Keep any existing policy as an additional restriction.
+                headers = dict(response.headers)
+                headers.pop("link", None)
+                policy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'"
+                existing = headers.get("content-security-policy")
+                headers["content-security-policy"] = f"{existing}, {policy}" if existing else policy
+                await route.fulfill(response=response, headers=headers)
             else:
                 await route.fulfill(response=response)
         except PlaywrightError:

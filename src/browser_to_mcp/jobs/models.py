@@ -77,6 +77,10 @@ class Question(ClosedModel):
 
 MESSAGES = {
     **LAUNCH_MESSAGES,
+    "temporary_task": (
+        "Use temporary=true only for a single public page with generation=client "
+        "on a managed jobs server. Inventory and multi-page builds require normal review."
+    ),
     "invalid_task": (
         "Supply a name, concrete starting URL, allowed domains, task description, "
         "input definitions, and output fields. Use public data only. "

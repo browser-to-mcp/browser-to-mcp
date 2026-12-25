@@ -8,6 +8,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import yaml
@@ -118,6 +119,8 @@ def markup(query, number, port):
     case = query.get("case", ["full"])[0]
     layout = query.get("layout", ["cards"])[0]
     style = query.get("style", ["query"])[0]
+    if style in {"scroll", "load_more"}:
+        return Path(__file__).with_name("dynamic_catalog.html").read_text(encoding="utf-8")
     order = [0, 1] if number == 1 else [1, 2]
     if case == "single":
         order = [0, 1, 2]
@@ -213,6 +216,10 @@ def serve(port=0):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
+
+        def do_POST(self):
+            hits["write"] += 1
+            self.send_error(405)
 
         def do_GET(self):
             parsed = urlsplit(self.path)

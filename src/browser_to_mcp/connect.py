@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+from browser_to_mcp.codex_runtime import diagnose, same_install
 
 
 def add_connect_parser(subparsers):
@@ -18,13 +19,21 @@ def add_connect_parser(subparsers):
     parser.add_argument("client", choices=["codex"])
     parser.add_argument("--jobs-directory", type=Path, default=Path(".browser-to-mcp-jobs"))
     parser.add_argument("--library-directory", type=Path, default=Path(".browser-to-mcp-library"))
+    parser.add_argument("--trace-dir", type=Path, help="Trace directory for the library server.")
     parser.add_argument("--only", choices=["jobs", "library"], help="Register just this server.")
+    parser.add_argument(
+        "--migrate",
+        action="store_true",
+        help="Update existing managed registrations only. Preview with --migrate --dry-run.",
+    )
     preview = parser.add_mutually_exclusive_group()
     preview.add_argument(
         "--check", action="store_true", help="Check existing registrations without changing Codex."
     )
     preview.add_argument(
-        "--dry-run", action="store_true", help="Print the configuration without running Codex."
+        "--dry-run",
+        action="store_true",
+        help="Print configuration offline, or with --migrate inspect Codex without making changes.",
     )
 
 
@@ -44,7 +53,7 @@ def _launcher() -> list[str]:
     return [str(Path(sys.executable).with_name("browser-to-mcp"))]
 
 
-def mcp_servers(jobs: Path, library: Path) -> dict:
+def mcp_servers(jobs: Path, library: Path, trace_dir: Path | None = None) -> dict:
     """Use the same absolute paths in the dashboard and in installed clients."""
     executable, *prefix = _launcher()
     jobs, library = jobs.absolute(), library.absolute()
@@ -62,7 +71,7 @@ def mcp_servers(jobs: Path, library: Path) -> dict:
                 str(library),
                 "server",
                 "--trace-dir",
-                str(library / "traces"),
+                str(trace_dir.absolute() if trace_dir is not None else library / "traces"),
             ],
         },
     }
@@ -99,28 +108,6 @@ def _codex(*args: str) -> str:
     return result.stdout
 
 
-def _same_install(previous: str) -> bool:
-    """Recognize a previous version installed by our npm CLI under the same runtime root."""
-    new = Path(sys.executable)
-    if previous == str(new.with_name("browser-to-mcp")):
-        return True
-    if not isinstance(previous, str):
-        return False
-    old = Path(previous)
-    if not old.is_absolute() or old.parts[-2:] != ("bin", "browser-to-mcp"):
-        return False
-    owner = new.parent.parent.parent
-    root = owner.parent if re.fullmatch(r"managed-[0-9a-f]{24}", owner.name) else owner
-    return (
-        old.parent.parent.parent in {owner, root}
-        and not old.parent.parent.is_symlink()
-        and not old.parent.is_symlink()
-        and not (old.parent.parent / ".browser-to-mcp-managed").is_symlink()
-        and (old.parent.parent / ".browser-to-mcp-managed").is_file()
-        and (new.parent.parent / ".browser-to-mcp-managed").is_file()
-    )
-
-
 def _matches_saved_entry(name: str, transport: dict) -> bool:
     """Codex get omits settings such as required that add would erase."""
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -151,7 +138,7 @@ def _can_upgrade(name: str, existing: dict, desired: dict) -> bool:
         name == "browser-to-mcp-jobs" and current.get("args") == args[:-1]
     ):
         return False
-    if not _same_install(current.get("command")):
+    if not same_install(current.get("command")):
         return False
     # 'list' omits tool restrictions. Check the complete entry before replacing it.
     try:
@@ -208,39 +195,22 @@ def _action(name: str, current: dict | None, desired: dict) -> str:
     return "conflict"
 
 
-def _directory(args: list) -> str | None:
-    if isinstance(args, list) and "--directory" in args:
-        index = args.index("--directory") + 1
-        if index < len(args):
-            return args[index]
-    return None
-
-
 def _report(actions: dict, existing: dict, servers: dict) -> None:
     version = os.environ.get("BROWSER_TO_MCP_CLI_VERSION")
     report = {}
     for name, action in actions.items():
         entry = existing.get(name, {}).get("transport")
-        command = entry.get("command") if isinstance(entry, dict) else None
-        configured = version if action == "current" else None
-        missing = None
-        project = _directory(entry.get("args")) if isinstance(entry, dict) else None
-        if isinstance(entry, dict) and _same_install(command):
-            missing = not os.access(command, os.X_OK)
-            directory = Path(command).parent.parent.name
-            match = re.match(r"(\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?)-(?:darwin|linux)-", directory)
-            configured = match[1] if match else None
-        elif action == "current":
-            missing = not os.access(command, os.X_OK)
+        transport = entry if isinstance(entry, dict) else {}
         report[name] = {
             "action": action,
-            "expected_version": version,
-            "configured_version": configured,
-            "missing_executable": missing,
-            "project_mismatch": project is not None
-            and project != _directory(servers[name]["args"]),
+            **diagnose(transport, servers[name], version),
             "desired": servers[name],
         }
+        # Only an exact, reviewed match may expose the old arguments and environment.
+        if action == "migrate":
+            report[name]["before"] = {
+                key: transport[key] for key in ("command", "args", "env") if transport.get(key)
+            }
     print(json.dumps({"cli_version": version, "servers": report}, indent=2))
 
 
@@ -279,20 +249,23 @@ def _apply(pending: dict, existing: dict) -> None:
 
 
 def run_connect(args) -> int:
-    config = mcp_servers(args.jobs_directory, args.library_directory)
+    config = mcp_servers(args.jobs_directory, args.library_directory, args.trace_dir)
     servers = {}
     if args.only != "jobs":
         servers["browser-to-mcp"] = config["published_tools"]
     if args.only != "library":
         servers["browser-to-mcp-jobs"] = config["build_jobs"]
-    if args.dry_run:
+    if args.dry_run and not args.migrate:
         print(json.dumps({"mcpServers": servers}, indent=2))
         return 0
 
     try:
         existing = _existing()
         actions = {name: _action(name, existing.get(name), item) for name, item in servers.items()}
-        if args.check:
+        if args.migrate:
+            for name in servers.keys() - existing.keys():
+                actions[name] = "absent"
+        if args.check or args.dry_run:
             _report(actions, existing, servers)
             return 2 if "conflict" in actions.values() else 0
         for name, action in actions.items():
@@ -301,7 +274,7 @@ def run_connect(args) -> int:
                     f"Codex already has a different or disabled '{name}' entry. "
                     f"Review 'codex mcp get {name}' and any custom settings in config.toml."
                 )
-        pending = {name: servers[name] for name in servers if actions[name] != "current"}
+        pending = {name: servers[name] for name in servers if actions[name] in {"add", "migrate"}}
         _apply(pending, existing)
         for name in pending:
             print(f"Configured {name} in Codex.")
@@ -310,6 +283,8 @@ def run_connect(args) -> int:
         return 2
     if pending:
         print("Restart Codex to load the new servers.")
+    elif args.migrate:
+        print("No existing registrations need migration.")
     else:
         print("Already connected to Codex.")
     return 0

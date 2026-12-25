@@ -94,6 +94,18 @@ def test_upgrade_in_place(tmp_path):
     original = config_file.read_bytes() if config_file.exists() else None
     (managed,) = home.glob("managed-*")
 
+    # Even with Chromium cached, run the nested Playwright installer after the
+    # initial snapshot. Its imports must leave this runtime eligible for cleanup.
+    (first_runtime,) = managed.glob("0.0.1-alpha.10-*")
+    command(
+        first_runtime / "bin/python",
+        "-IB",
+        "-m",
+        "browser_to_mcp.chromium_install",
+        cwd=project,
+        env={**env, "PLAYWRIGHT_SKIP_BROWSER_GC": "1"},
+    )
+
     def versions():
         return [
             r["name"].split("-" + sys.platform)[0]

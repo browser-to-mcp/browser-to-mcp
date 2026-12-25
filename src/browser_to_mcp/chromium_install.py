@@ -55,7 +55,7 @@ async def install_chromium(*, full: bool = False) -> None:
         raise ChromiumInstallError("chromium_install — Requires an npm-managed environment.")
     process = await asyncio.create_subprocess_exec(
         sys.executable,
-        "-I",
+        "-IB",  # Isolated Python ignores PYTHONDONTWRITEBYTECODE from the launcher.
         "-m",
         "playwright",
         "install",

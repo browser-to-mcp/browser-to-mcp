@@ -1,7 +1,8 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   engineDirectory,
+  enginePaths,
   ensurePrivateDirectory,
   readManifest,
   runtimeHome,
@@ -9,6 +10,8 @@ import {
   type RuntimePaths,
 } from '../config/paths.js';
 import { type BrowserMode, ensureChromium } from './chromium.js';
+import { activate, lease, readHistory, ready, snapshot } from './history.js';
+import { withSetupLock } from './lock.js';
 import { engineEnvironment, runSetup } from './process.js';
 import { resolveUv } from './uv.js';
 
@@ -55,16 +58,59 @@ async function installEngine(paths: RuntimePaths): Promise<void> {
   writeFileSync(join(paths.environment, '.browser-to-mcp-managed'), '', { mode: 0o600 });
 }
 
-export async function ensureRuntime(mode: SetupMode): Promise<string> {
-  const paths = runtimePaths(runtimeHome(), readManifest());
-  ensurePrivateDirectory(paths.home);
+function probe(executable: string): void {
+  runSetup(executable, ['--help'], { env: engineEnvironment(), stdio: 'ignore' });
+}
 
-  if (mode === 'repair' || !existsSync(paths.executable) || !existsSync(paths.python)) {
-    await installEngine(paths);
-  }
+export async function ensureRuntime(mode: SetupMode, allowFallback = false): Promise<string> {
+  const target = runtimePaths(runtimeHome(), readManifest());
+  ensurePrivateDirectory(target.home);
+  ensurePrivateDirectory(target.root);
 
-  if (mode !== 'engine') {
-    ensureChromium(paths, mode);
-  }
-  return paths.executable;
+  return withSetupLock(target.root, async () => {
+    const installed = readHistory(target.root).filter((item) =>
+      ready(join(target.root, item.name)),
+    );
+    const existing = installed.find((item) => {
+      if (!item.name.startsWith(target.id + '-')) return false;
+      if (mode !== 'repair') return true;
+      try {
+        probe(enginePaths(join(target.root, item.name)).executable);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const candidate = existing
+      ? join(target.root, existing.name)
+      : mkdtempSync(target.environment + '-');
+    const paths = { ...target, ...enginePaths(candidate) };
+    let revision = existing;
+    try {
+      if (!revision) {
+        await installEngine(paths);
+        // Never switch a working installation to a half-installed environment.
+        probe(paths.executable);
+        revision = snapshot(candidate);
+      }
+      if (mode !== 'engine') ensureChromium(paths, mode);
+    } catch (error) {
+      // Only discard a fresh, failed Python install. Never remove browser
+      // downloads, a previous install, or a directory supplied by the user.
+      if (!existing && (!revision || snapshot(candidate).snapshot === revision.snapshot)) {
+        rmSync(candidate, { recursive: true, force: true });
+      }
+      const last = installed[0];
+      if (!allowFallback || !last) throw error;
+      const previous = join(target.root, last.name);
+      console.error(
+        'Upgrade setup failed. Using the previous Browser to MCP runtime for this session.',
+      );
+      process.once('exit', lease(previous, process.pid));
+      return enginePaths(previous).executable;
+    }
+    activate(target.root, revision, installed);
+    process.once('exit', lease(candidate, process.pid));
+    return paths.executable;
+  });
 }

@@ -21,17 +21,55 @@ The server runs submitted phases on demand. You can close the dashboard.
 only. For a fresh connection to just the latter, add `--only library`.
 An empty published tool list is expected on a new installation.
 
-After upgrading npm, rerun `browser-to-mcp connect codex` in the original
-project folder. It refreshes matching managed installations and preserves the
-job and library paths. For a different project, disabled server or customized
-registration, review `codex mcp get <name>` first. Remove the specific old
-registration only if you intend to replace it.
-
 If a task fails at `launch_browser`, no page has loaded. Run
 `browser-to-mcp doctor` from a normal terminal to check a blank tab. If that
 works but an agent shell fails, confirm that `codex mcp get browser-to-mcp-jobs`
 shows `--managed` and use the connected MCP tools directly. A policy that
 restricts the MCP server itself still applies. Keep the browser sandbox enabled.
+
+### Upgrading the CLI
+
+Run `npm install -g browser-to-mcp@latest` and restart Codex. With the same
+Node executable and npm installation path, both servers pick up the new
+package. Existing sessions keep running their original version. You don't
+need to run `init`, republish tools or reconnect on each upgrade.
+
+**One-time migration for older connections.** After installing the new CLI,
+preview the change from the original project folder. Use the same directory
+flags and browser cache settings as before. For custom locations, pass
+`--jobs-directory`, `--library-directory` or `--trace-dir` on both commands.
+
+```bash
+browser-to-mcp connect codex --migrate --dry-run
+# After reviewing the changes
+browser-to-mcp connect codex --migrate
+```
+
+The preview compares the installed CLI with each registered runtime and
+shows the `before` and `desired` commands for eligible changes. Restart
+Codex after migration. Use `browser-to-mcp connect codex --check` to see
+what the next session will launch.
+
+- `current` means the server already uses the requested launcher.
+- `migrate` switches a recognized older entry. Migration leaves `absent`
+  servers alone. Regular setup can `add` them.
+- A `conflict` stops both changes. Inspect `codex mcp get <name>` and the
+  server's section in your Codex `config.toml` locally.
+  Check for a different project, a missing installation, a disabled server or
+  custom settings. An old path alone cannot prove ownership. Keep custom
+  settings and use `--dry-run` without `--migrate` to see the
+  launcher paths if you maintain the entries yourself.
+
+If runtime setup fails during an upgrade, the servers warn on stderr and
+use the last working managed runtime when available. Restart to retry.
+The CLI keeps a rollback copy and removes older, unchanged copies from
+its own installation only after their sessions exit. It leaves legacy
+directories, browser caches and project data alone.
+
+For an optional update notice, run
+`BROWSER_TO_MCP_UPDATE_CHECK=1 browser-to-mcp --help` in a terminal.
+This checks the public npm registry only for top-level interactive help.
+It stays silent offline and never installs an update.
 
 ### Try a starter
 

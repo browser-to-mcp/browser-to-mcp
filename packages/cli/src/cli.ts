@@ -1,6 +1,7 @@
 import { enableTemplate } from './commands/enable.js';
 import { init } from './commands/init.js';
 import { listTemplates } from './commands/templates.js';
+import { updateNotice } from './commands/updates.js';
 import { readManifest } from './config/paths.js';
 import { ensureRuntime, type SetupMode } from './runtime/install.js';
 import { runEngine } from './runtime/process.js';
@@ -52,7 +53,8 @@ export async function run(argv: string[]): Promise<void> {
     case undefined:
     case '--help':
     case '-h':
-      return showHelp();
+      showHelp();
+      return updateNotice(readManifest().version);
     case '--version':
     case '-v':
       return console.log(readManifest().version);
@@ -67,7 +69,8 @@ export async function run(argv: string[]): Promise<void> {
     case 'init':
       return init(args);
     default: {
-      const executable = await ensureRuntime(setupMode(command, args));
+      const server = (command === 'library' || command === 'jobs') && args.includes('server');
+      const executable = await ensureRuntime(setupMode(command, args), server);
       return runEngine(executable, argv);
     }
   }

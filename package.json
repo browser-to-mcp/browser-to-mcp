@@ -7,7 +7,7 @@
     "typecheck": "npm run typecheck --workspaces",
     "format:check": "prettier --check packages/cli/src packages/cli/test packages/cli/scripts",
     "test": "npm test --workspaces",
-    "test:pack": "npm run test:pack --workspace browser-to-mcp",
+    "test:pack": "npm run test:pack --workspace browser-to-mcp && uv run --locked pytest -q packages/cli/test/test_upgrade.py",
     "pack:cli": "npm pack --workspace browser-to-mcp",
     "version:cli": "npm version --workspace browser-to-mcp --no-git-tag-version",
     "verify:cli": "node packages/cli/scripts/verify-release.mjs"

@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -14,10 +15,23 @@ from browser_to_mcp.connect import mcp_servers
 @pytest.fixture
 def codex(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
     command = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="[]"))
     monkeypatch.setattr("browser_to_mcp.connect.subprocess.run", command)
     return command
+
+
+def save_profile(tmp_path, entries):
+    lines = []
+    for name, entry in entries.items():
+        transport = entry["transport"]
+        lines.append(f"[mcp_servers.{name}]")
+        for key in ("command", "args"):
+            lines.append(f"{key} = {json.dumps(transport[key])}")
+        for key, value in transport.get("env", {}).items():
+            lines.append(f"env.{key} = {json.dumps(value)}")
+    (tmp_path / "config.toml").write_text("\n".join(lines) + "\n")
 
 
 def test_preview_uses_absolute_server_paths_without_invoking_codex(codex, tmp_path, capsys):
@@ -143,6 +157,7 @@ def test_managed_upgrade_keeps_project_and_rejects_custom_tool_rules(
         transport=dict(type="stdio", command=str(previous), args=args),
     )
     detail = dict(entry, disabled_tools=["start_task_build_job"] if customized else None)
+    save_profile(tmp_path, {entry["name"]: entry})
     codex.side_effect = [
         subprocess.CompletedProcess([], 0, stdout=json.dumps(value))
         for value in [[entry], detail, ""]
@@ -171,3 +186,262 @@ def test_jobs_server_receives_only_the_explicit_browser_cache(tmp_path, monkeypa
     jobs = mcp_servers(tmp_path / "jobs", tmp_path / "library")["build_jobs"]
     assert jobs["args"][-2:] == ["server", "--managed"]
     assert jobs["env"] == {"PLAYWRIGHT_BROWSERS_PATH": str(tmp_path / "browser cache")}
+
+
+@pytest.fixture
+def legacy_entries(tmp_path, monkeypatch, codex):
+    home = tmp_path / "runtime home"
+    old = home / "0.0.1-alpha.7-linux-x64-0123456789abcdef"
+    new = home / ("managed-" + "a" * 24) / "current"
+    for runtime in (old, new):
+        (runtime / "bin").mkdir(parents=True)
+        (runtime / ".browser-to-mcp-managed").touch()
+    # The old binary is gone but the owning installation is still identifiable.
+    monkeypatch.setattr("sys.executable", str(old / "bin/python"))
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "browser cache")
+    previous = mcp_servers(tmp_path / ".browser-to-mcp-jobs", tmp_path / ".browser-to-mcp-library")
+    previous["build_jobs"]["args"].pop()  # Older versions predate --managed.
+    monkeypatch.setattr("sys.executable", str(new / "bin/python"))
+    monkeypatch.setenv("BROWSER_TO_MCP_CLI_VERSION", "0.0.1-alpha.8")
+    monkeypatch.setenv("BROWSER_TO_MCP_HOME", str(home))
+    monkeypatch.setenv(
+        "BROWSER_TO_MCP_LAUNCHER", json.dumps(["/bin/node", str(tmp_path / "npm/dist/index.js")])
+    )
+    entries = {
+        "browser-to-mcp": previous["published_tools"],
+        "browser-to-mcp-jobs": previous["build_jobs"],
+    }
+    entries = {
+        name: dict(name=name, enabled=True, transport=dict(type="stdio", **item))
+        for name, item in entries.items()
+    }
+    save_profile(tmp_path, entries)
+    return entries
+
+
+def fake_profile(codex, entries, fail_jobs=False):
+    def execute(argv, **kwargs):
+        op = argv[2]
+        result = ""
+        if op == "list":
+            result = [*entries.values(), {"name": "unrelated", "secret": "unrelated-secret"}]
+        elif op == "get":
+            result = entries[argv[3]]
+        elif op == "add" and fail_jobs and argv[3] == "browser-to-mcp-jobs":
+            raise subprocess.CalledProcessError(1, argv)
+        return subprocess.CompletedProcess(argv, 0, json.dumps(result))
+
+    codex.side_effect = execute
+
+
+def test_check_and_migrate_both_npm_servers(tmp_path, legacy_entries, codex, capsys):
+    fake_profile(codex, legacy_entries)
+    assert run(["connect", "codex", "--check"]) == 0
+    output = capsys.readouterr().out
+    assert "unrelated-secret" not in output and "unrelated" not in output
+    review = json.loads(output)
+    assert review["cli_version"] == "0.0.1-alpha.8"
+    assert all(call.args[0][2] in {"list", "get"} for call in codex.call_args_list)
+    assert run(["connect", "codex"]) == 0
+    changes = [call.args[0] for call in codex.call_args_list if call.args[0][2] == "add"]
+    assert len(changes) == 2
+    for argv in changes:
+        server = review["servers"][argv[3]]
+        assert server["action"] == "migrate"
+        assert server["configured_version"] == "0.0.1-alpha.7"
+        assert server["missing_executable"]
+        assert not server["project_mismatch"]
+        desired = server["desired"]
+        assert desired["args"][0] == str(tmp_path / "npm/dist/index.js")
+        assert argv[argv.index("--") + 1 :] == ["/bin/node", *desired["args"]]
+        assert f"BROWSER_TO_MCP_HOME={tmp_path / 'runtime home'}" in argv
+        assert f"PLAYWRIGHT_BROWSERS_PATH={tmp_path / 'browser cache'}" in argv
+        legacy_entries[argv[3]]["transport"] = {"type": "stdio", **desired}
+    codex.reset_mock()
+    assert run(["connect", "codex"]) == 0
+    codex.assert_called_once()
+
+
+@pytest.mark.parametrize("custom", ["project", "env", "timeout", "disabled", "tools", "command"])
+def test_legacy_conflicts_block_both_writes(legacy_entries, codex, capsys, custom):
+    jobs = legacy_entries["browser-to-mcp-jobs"]
+    transport = jobs["transport"]
+    if custom == "project":
+        transport["args"][2] = "/different/project"
+    elif custom == "env":
+        transport["env"]["API_KEY"] = "never-print"
+    elif custom == "timeout":
+        jobs["startup_timeout_sec"] = 99
+    elif custom == "disabled":
+        jobs["enabled"] = False
+    elif custom == "tools":
+        jobs["enabled_tools"] = []
+    elif custom == "command":
+        transport["command"] = "/bin/node"
+    fake_profile(codex, legacy_entries)
+    assert run(["connect", "codex", "--check"]) == 2
+    output = capsys.readouterr().out
+    assert "never-print" not in output
+    report = json.loads(output)["servers"][jobs["name"]]
+    assert report["action"] == "conflict"
+    assert report["project_mismatch"] == (custom == "project")
+    assert run(["connect", "codex"]) == 2
+    assert all(call.args[0][2] in {"list", "get"} for call in codex.call_args_list)
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_rollback_first_registration_if_second_fails(legacy_entries, codex, fresh):
+    fake_profile(codex, {} if fresh else legacy_entries, fail_jobs=True)
+    assert run(["connect", "codex"]) == 2
+    writes = [c.args[0] for c in codex.call_args_list if c.args[0][2] in {"add", "remove"}]
+    first, failed, restore = writes
+    assert first[3] == restore[3] == "browser-to-mcp"
+    assert failed[3] == "browser-to-mcp-jobs"
+    if fresh:
+        assert restore[2] == "remove"
+    else:
+        old = legacy_entries["browser-to-mcp"]["transport"]
+        assert restore[2] == "add"
+        assert restore[restore.index("--") + 1 :] == [old["command"], *old["args"]]
+        assert f"PLAYWRIGHT_BROWSERS_PATH={old['env']['PLAYWRIGHT_BROWSERS_PATH']}" in restore
+
+
+def test_hidden_custom_setting_prevents_migration(legacy_entries, codex, tmp_path):
+    fake_profile(codex, legacy_entries)
+    with (tmp_path / "config.toml").open("a") as profile:
+        profile.write("required = true\n")
+    assert run(["connect", "codex"]) == 2
+    assert all(call.args[0][2] in {"list", "get"} for call in codex.call_args_list)
+
+
+def test_failed_registration_that_already_wrote_is_rolled_back(codex, tmp_path):
+    def timeout_after_write(argv, **kwargs):
+        if argv[2] == "add":
+            command, *args = argv[argv.index("--") + 1 :]
+            save_profile(tmp_path, {argv[3]: {"transport": {"command": command, "args": args}}})
+            raise subprocess.TimeoutExpired(argv, 30)
+        return subprocess.CompletedProcess(argv, 0, "[]")
+
+    codex.side_effect = timeout_after_write
+    assert run(["connect", "codex", "--only", "jobs"]) == 2
+    assert codex.call_args.args[0][2:] == ["remove", "browser-to-mcp-jobs"]
+
+
+@pytest.mark.parametrize("server", ["browser-to-mcp", "browser-to-mcp-jobs"])
+def test_migrate_only_existing_server_with_custom_paths(
+    legacy_entries, server, tmp_path, codex, capsys
+):
+    entry = legacy_entries[server]
+    transport = entry["transport"]
+    paths = [
+        "--jobs-directory",
+        "my jobs",
+        "--library-directory",
+        "my tools",
+        "--trace-dir",
+        "custom traces",
+    ]
+    args = transport["args"]
+    args[2] = str(tmp_path / ("my jobs" if server.endswith("-jobs") else "my tools"))
+    if "--trace-dir" in args:
+        args[-1] = str(tmp_path / "custom traces")
+    save_profile(tmp_path, {server: entry})
+    fake_profile(codex, {server: entry})
+    migrate = ["connect", "codex", "--migrate", *paths]
+    assert run([*migrate, "--dry-run"]) == 0
+    report = json.loads(capsys.readouterr().out)["servers"]
+    assert {data["action"] for data in report.values()} == {"absent", "migrate"}
+    change = report[server]
+    assert change["before"] == {k: v for k, v in transport.items() if k != "type"}
+    assert change["configured_executable"] == transport["command"]
+    assert change["expected_version"] == "0.0.1-alpha.8"
+    assert change["expected_executable"].endswith("/current/bin/browser-to-mcp")
+    assert not change["project_mismatch"]
+    assert all(c.args[0][2] in {"list", "get"} for c in codex.call_args_list)
+    assert run(migrate) == 0
+    (write,) = [c.args[0] for c in codex.call_args_list if c.args[0][2] == "add"]
+    assert write[3] == server
+    desired = change["desired"]
+    assert write[write.index("--") + 1 :] == [desired["command"], *desired["args"]]
+    assert args[2] in desired["args"]
+    if "--trace-dir" in args:
+        assert args[-1] == desired["args"][-1]
+
+
+def test_migration_does_not_register_anything_in_a_fresh_profile(codex, capsys):
+    assert run(["connect", "codex", "--migrate"]) == 0
+    assert "No existing registrations" in capsys.readouterr().out
+    codex.assert_called_once()
+
+
+def test_missing_runtime_without_owner_marker_is_reported_but_never_replaced(
+    legacy_entries, codex, capsys
+):
+    old = Path(legacy_entries["browser-to-mcp"]["transport"]["command"])
+    old.parent.rmdir()
+    (old.parent.parent / ".browser-to-mcp-managed").unlink()
+    old.parent.parent.rmdir()
+    fake_profile(codex, legacy_entries)
+    migrate = ["connect", "codex", "--migrate"]
+    assert run([*migrate, "--dry-run"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    for info in report["servers"].values():
+        assert info["action"] == "conflict"
+        assert info["missing_executable"] is True
+        assert info["configured_version"] == "0.0.1-alpha.7"
+        assert "before" not in info
+    assert run(migrate) == 2
+    assert all(c.args[0][2] == "list" for c in codex.call_args_list)
+
+
+def test_different_trace_location_is_a_project_conflict(legacy_entries, codex, capsys):
+    fake_profile(codex, legacy_entries)
+    assert run(["connect", "codex", "--migrate", "--dry-run", "--trace-dir", "elsewhere"]) == 2
+    report = json.loads(capsys.readouterr().out)["servers"]["browser-to-mcp"]
+    assert report["action"] == "conflict" and report["project_mismatch"]
+    assert "before" not in report
+
+
+def test_isolated_runtime_version_is_visible_without_exposing_or_replacing_it(
+    tmp_path, legacy_entries, codex, capsys
+):
+    entry = legacy_entries["browser-to-mcp"]
+    isolated = tmp_path / "separate-home/0.0.1-alpha.1-darwin-arm64-1234567890abcdef"
+    (isolated / "bin").mkdir(parents=True)
+    (isolated / ".browser-to-mcp-managed").touch()
+    entry["transport"]["command"] = str(isolated / "bin/browser-to-mcp")
+    save_profile(tmp_path, legacy_entries)
+    fake_profile(codex, legacy_entries)
+    assert run(["connect", "codex", "--migrate", "--dry-run"]) == 2
+    output = capsys.readouterr().out
+    assert "separate-home" not in output
+    status = json.loads(output)["servers"]["browser-to-mcp"]
+    assert status["action"] == "conflict"
+    assert status["configured_version"] == "0.0.1-alpha.1"
+    assert status["missing_executable"] and status["configured_executable"] is None
+    assert run(["connect", "codex", "--migrate"]) == 2
+    assert all(c.args[0][2] in {"list", "get"} for c in codex.call_args_list)
+
+
+def test_current_launcher_reports_target_and_detects_missing_script(
+    tmp_path, legacy_entries, codex, monkeypatch, capsys
+):
+    node = tmp_path / "bin/node"
+    launcher = tmp_path / "dist/index.js"
+    monkeypatch.setenv("BROWSER_TO_MCP_LAUNCHER", json.dumps([str(node), str(launcher)]))
+    desired = mcp_servers(tmp_path / ".browser-to-mcp-jobs", tmp_path / "library")
+    entry = legacy_entries["browser-to-mcp-jobs"]
+    entry["transport"] = {"type": "stdio", **desired["build_jobs"]}
+    fake_profile(codex, {entry["name"]: entry})
+    engine = Path(sys.executable).with_name("browser-to-mcp")
+    for path in (engine, node, launcher):
+        path.parent.mkdir(exist_ok=True)
+        path.touch(mode=0o700)
+    for missing in (False, True):
+        if missing:
+            launcher.unlink()
+        assert run(["connect", "codex", "--check", "--only", "jobs"]) == 0
+        report = json.loads(capsys.readouterr().out)["servers"][entry["name"]]
+        assert report["configured_version"] == report["expected_version"] == "0.0.1-alpha.8"
+        assert report["configured_executable"] == report["expected_executable"] == str(engine)
+        assert report["missing_executable"] is missing

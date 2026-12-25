@@ -19,7 +19,9 @@
 
 Record a public lookup or write a YAML workflow. Your assistant can call it
 through the [Model Context Protocol](https://modelcontextprotocol.io/) and get
-structured results. Each call uses a fresh Chromium session. Replay needs no
+structured results. Browser runs use a fresh Chromium session. For a single
+item, you can [try a public JSON endpoint first](docs/WORKFLOWS.md#try-http-first)
+and skip Chromium when the answer passes validation. Replay needs no
 language model or API key.
 
 ## Demos

@@ -24,7 +24,14 @@ or an unreviewed draft becoming callable through the published library.
 Use only public, non-sensitive pages you have permission to automate. Review
 the YAML and each action first. Even a GET request can change server state.
 
-- Recording, preview and replay use fresh, sandboxed Chromium sessions.
+- An optional [HTTP lookup](docs/WORKFLOWS.md#try-http-first) sends one GET
+  to a reviewed public endpoint. It checks all resolved addresses, connects
+  to a checked IP and retains the original hostname for HTTPS verification.
+  It uses no cookies, credentials, environment proxies or redirects. Only
+  enable it where direct access is permitted. The runner stops on recognized
+  login, challenge and rate-limit responses. Detection can miss unfamiliar
+  responses. Review the API and its access rules before use.
+- Browser steps use fresh, sandboxed Chromium sessions.
   They allow HTTP(S) GET, HEAD and OPTIONS on declared hosts, including
   subdomains and **all ports**. Allow loopback only for trusted local demos.
 - Redirects, credential-bearing URLs, extra tabs, frames, workers, sockets,
@@ -39,6 +46,8 @@ the YAML and each action first. Even a GET request can change server state.
 
 Keep the [dashboard](docs/AUTHORING.md#describe-a-task) on loopback. Its
 private URL grants access. Keep recordings, traces and library data private.
+HTTP traces retain declared inputs and mapped outputs with workflow redaction,
+timings and outcomes. Raw HTTP responses and headers are omitted.
 Redaction can miss secrets, particularly in screenshots.
 
 [Optional providers](docs/AUTHORING.md#optional-model-providers) can receive

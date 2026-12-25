@@ -14,6 +14,9 @@
 
 ## Unreleased
 
+- Add optional public JSON lookups for single items with one browser
+  fallback for invalid results or an HTTP timeout. Show the method and
+  timing in run history and traces. Defer npm browser setup until needed.
 - Add a [local MCP demo](examples/local_demo.py), four [guides](docs/),
   contribution templates and the full Apache 2.0 license. Support custom
   Chromium installations via `PLAYWRIGHT_BROWSERS_PATH` in the demo client.

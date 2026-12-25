@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -324,3 +325,123 @@ def test_failed_registration_that_already_wrote_is_rolled_back(codex, tmp_path):
     codex.side_effect = timeout_after_write
     assert run(["connect", "codex", "--only", "jobs"]) == 2
     assert codex.call_args.args[0][2:] == ["remove", "browser-to-mcp-jobs"]
+
+
+@pytest.mark.parametrize("server", ["browser-to-mcp", "browser-to-mcp-jobs"])
+def test_migrate_only_existing_server_with_custom_paths(
+    legacy_entries, server, tmp_path, codex, capsys
+):
+    entry = legacy_entries[server]
+    transport = entry["transport"]
+    paths = [
+        "--jobs-directory",
+        "my jobs",
+        "--library-directory",
+        "my tools",
+        "--trace-dir",
+        "custom traces",
+    ]
+    args = transport["args"]
+    args[2] = str(tmp_path / ("my jobs" if server.endswith("-jobs") else "my tools"))
+    if "--trace-dir" in args:
+        args[-1] = str(tmp_path / "custom traces")
+    save_profile(tmp_path, {server: entry})
+    fake_profile(codex, {server: entry})
+    migrate = ["connect", "codex", "--migrate", *paths]
+    assert run([*migrate, "--dry-run"]) == 0
+    report = json.loads(capsys.readouterr().out)["servers"]
+    assert {data["action"] for data in report.values()} == {"absent", "migrate"}
+    change = report[server]
+    assert change["before"] == {k: v for k, v in transport.items() if k != "type"}
+    assert change["configured_executable"] == transport["command"]
+    assert change["expected_version"] == "0.0.1-alpha.8"
+    assert change["expected_executable"].endswith("/current/bin/browser-to-mcp")
+    assert not change["project_mismatch"]
+    assert all(c.args[0][2] in {"list", "get"} for c in codex.call_args_list)
+    assert run(migrate) == 0
+    (write,) = [c.args[0] for c in codex.call_args_list if c.args[0][2] == "add"]
+    assert write[3] == server
+    desired = change["desired"]
+    assert write[write.index("--") + 1 :] == [desired["command"], *desired["args"]]
+    assert args[2] in desired["args"]
+    if "--trace-dir" in args:
+        assert args[-1] == desired["args"][-1]
+
+
+def test_migration_does_not_register_anything_in_a_fresh_profile(codex, capsys):
+    assert run(["connect", "codex", "--migrate"]) == 0
+    assert "No existing registrations" in capsys.readouterr().out
+    codex.assert_called_once()
+
+
+def test_missing_runtime_without_owner_marker_is_reported_but_never_replaced(
+    legacy_entries, codex, capsys
+):
+    old = Path(legacy_entries["browser-to-mcp"]["transport"]["command"])
+    old.parent.rmdir()
+    (old.parent.parent / ".browser-to-mcp-managed").unlink()
+    old.parent.parent.rmdir()
+    fake_profile(codex, legacy_entries)
+    migrate = ["connect", "codex", "--migrate"]
+    assert run([*migrate, "--dry-run"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    for info in report["servers"].values():
+        assert info["action"] == "conflict"
+        assert info["missing_executable"] is True
+        assert info["configured_version"] == "0.0.1-alpha.7"
+        assert "before" not in info
+    assert run(migrate) == 2
+    assert all(c.args[0][2] == "list" for c in codex.call_args_list)
+
+
+def test_different_trace_location_is_a_project_conflict(legacy_entries, codex, capsys):
+    fake_profile(codex, legacy_entries)
+    assert run(["connect", "codex", "--migrate", "--dry-run", "--trace-dir", "elsewhere"]) == 2
+    report = json.loads(capsys.readouterr().out)["servers"]["browser-to-mcp"]
+    assert report["action"] == "conflict" and report["project_mismatch"]
+    assert "before" not in report
+
+
+def test_isolated_runtime_version_is_visible_without_exposing_or_replacing_it(
+    tmp_path, legacy_entries, codex, capsys
+):
+    entry = legacy_entries["browser-to-mcp"]
+    isolated = tmp_path / "separate-home/0.0.1-alpha.1-darwin-arm64-1234567890abcdef"
+    (isolated / "bin").mkdir(parents=True)
+    (isolated / ".browser-to-mcp-managed").touch()
+    entry["transport"]["command"] = str(isolated / "bin/browser-to-mcp")
+    save_profile(tmp_path, legacy_entries)
+    fake_profile(codex, legacy_entries)
+    assert run(["connect", "codex", "--migrate", "--dry-run"]) == 2
+    output = capsys.readouterr().out
+    assert "separate-home" not in output
+    status = json.loads(output)["servers"]["browser-to-mcp"]
+    assert status["action"] == "conflict"
+    assert status["configured_version"] == "0.0.1-alpha.1"
+    assert status["missing_executable"] and status["configured_executable"] is None
+    assert run(["connect", "codex", "--migrate"]) == 2
+    assert all(c.args[0][2] in {"list", "get"} for c in codex.call_args_list)
+
+
+def test_current_launcher_reports_target_and_detects_missing_script(
+    tmp_path, legacy_entries, codex, monkeypatch, capsys
+):
+    node = tmp_path / "bin/node"
+    launcher = tmp_path / "dist/index.js"
+    monkeypatch.setenv("BROWSER_TO_MCP_LAUNCHER", json.dumps([str(node), str(launcher)]))
+    desired = mcp_servers(tmp_path / ".browser-to-mcp-jobs", tmp_path / "library")
+    entry = legacy_entries["browser-to-mcp-jobs"]
+    entry["transport"] = {"type": "stdio", **desired["build_jobs"]}
+    fake_profile(codex, {entry["name"]: entry})
+    engine = Path(sys.executable).with_name("browser-to-mcp")
+    for path in (engine, node, launcher):
+        path.parent.mkdir(exist_ok=True)
+        path.touch(mode=0o700)
+    for missing in (False, True):
+        if missing:
+            launcher.unlink()
+        assert run(["connect", "codex", "--check", "--only", "jobs"]) == 0
+        report = json.loads(capsys.readouterr().out)["servers"][entry["name"]]
+        assert report["configured_version"] == report["expected_version"] == "0.0.1-alpha.8"
+        assert report["configured_executable"] == report["expected_executable"] == str(engine)
+        assert report["missing_executable"] is missing

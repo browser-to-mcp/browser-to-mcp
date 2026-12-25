@@ -210,7 +210,10 @@ def test_mcp_omitted_count_and_explicit_count(paging_site, tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["scroll", "load_more"])
-def test_task_build_uses_first_page_only_before_review(tmp_path, paging_site, mode):
+@pytest.mark.parametrize("limit,count,batches", [(None, 50, 3), (10, 10, 1)])
+def test_task_build_uses_first_page_only_before_review(
+    tmp_path, paging_site, mode, limit, count, batches
+):
     from uuid import uuid4
 
     from browser_to_mcp.jobs.candidate import check_candidate
@@ -229,6 +232,9 @@ def test_task_build_uses_first_page_only_before_review(tmp_path, paging_site, mo
         unique_by="title",
         paging_mode=mode,
     )
+    if limit is not None:
+        # The first batch has 20 rows. A smaller reviewed limit still permits a preview.
+        task["max_items"] = limit
     job = store.start_task(str(uuid4()), task, Budgets(browser_actions=6))
     job_id = job["id"]
     store.claim()
@@ -255,9 +261,9 @@ def test_task_build_uses_first_page_only_before_review(tmp_path, paging_site, mo
     assert ready["usage"]["browser_actions"] == 6
     assert ready["usage"]["model_requests"] == 0
     loaded, _ = check_candidate(store.read_artifact(job_id, "draft").decode())
-    assert loaded.workflow.listing_limit == 500
-    result = asyncio.run(replay_workflow(loaded, ["count=50"]))
-    assert result.outputs["result"] == [{"title": f"Notebook {i}"} for i in range(1, 51)]
+    assert loaded.workflow.listing_limit == (limit or 500)
+    result = asyncio.run(replay_workflow(loaded, [f"count={count}"]))
+    assert result.outputs["result"] == [{"title": f"Notebook {i}"} for i in range(1, count + 1)]
     assert result.outputs["collection"] == dict(
-        pages_read=3, complete=False, stop_reason="requested_count"
+        pages_read=batches, complete=False, stop_reason="requested_count"
     )

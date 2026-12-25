@@ -70,6 +70,10 @@ Connect your client to `uv run browser-to-mcp jobs server` from the same checkou
 See `uv run browser-to-mcp jobs start-task --help` to queue a JSON task.
 Use `jobs read JOB_ID` or `jobs cancel JOB_ID` to manage an attempt.
 
+For either MCP start tool, generate a fresh lowercase, hyphenated UUIDv4
+for `request_key`. Reuse it only for an identical request. After a successful
+start, use the returned `id` as `job_id` to read the job or submit a proposal.
+
 ## Optional model providers
 
 Choose provider mode only if you want the worker to call a model. Set these

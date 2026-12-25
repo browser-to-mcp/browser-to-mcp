@@ -36,13 +36,13 @@ def _digest(value: bytes):
     return hashlib.sha256(value).hexdigest()
 
 
-def _identifier(value):
+def _identifier(value, *, error="invalid_request"):
     try:
         parsed = UUID(value)
         if str(parsed) != value or parsed.version != 4:
             raise ValueError
     except (ValueError, TypeError, AttributeError):
-        raise JobError("invalid_request") from None
+        raise JobError(error) from None
     return value
 
 
@@ -221,7 +221,7 @@ class JobStore:
         )
 
     def _start(self, request_key, data, budgets, *, kind, phase, generation=None):
-        _identifier(request_key)
+        _identifier(request_key, error="invalid_request_key")
         if not isinstance(budgets, Budgets):
             raise JobError("invalid_request")
         # Preserve existing prepare-job receipts, and separate new task requests by kind.

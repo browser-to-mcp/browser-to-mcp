@@ -137,6 +137,10 @@ MESSAGES = {
         "Check the public URL and access; no automatic retry was made."
     ),
     "invalid_request": "Use valid job arguments and declared limits.",
+    "invalid_request_key": (
+        "Use a fresh lowercase, hyphenated UUIDv4 for request_key. "
+        "Reuse it only to retry the identical request."
+    ),
     "invalid_candidate": (
         "The candidate must be a supported public read-only workflow without secrets."
     ),

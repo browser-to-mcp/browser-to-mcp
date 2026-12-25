@@ -1,14 +1,28 @@
 """Job management over local STDIO; reconnecting never owns or restarts a worker."""
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import Field
 
 from .api import dispatch
 from .models import JobError
 from .store import JobStore
+
+# Publish the store's exact contract. The store returns a fixed, redacted error
+# for malformed keys, including clients that ignore JSON Schema constraints.
+RequestKey = Annotated[
+    str,
+    Field(
+        description="New lowercase, hyphenated UUIDv4. Reuse only for the same request.",
+        json_schema_extra={
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        },
+    ),
+]
 
 
 def _annotations(*, read_only=False, idempotent=False):
@@ -48,20 +62,22 @@ def create_job_server(directory):
 
     @server.tool(annotations=_annotations(idempotent=True))
     def start_build_job(
-        request_key: str, candidate: str, budgets: dict[str, object] | None = None
+        request_key: RequestKey, candidate: str, budgets: dict[str, object] | None = None
     ) -> CallToolResult:
-        """Queue a public YAML candidate. Reuse the UUID request key only for the same attempt."""
+        """Queue a public YAML candidate. Use a new lowercase UUIDv4 as request_key."""
         return invoke("start", dict(request_key=request_key, candidate=candidate, budgets=budgets))
 
     @server.tool(annotations=_annotations(idempotent=True))
     def start_task_build_job(
-        request_key: str,
+        request_key: RequestKey,
         task: dict[str, object],
         budgets: dict[str, object] | None = None,
         generation: Literal["client", "provider"] = "client",
     ) -> CallToolResult:
         """Queue a public URL/task description for a draft. Explicitly grant resource budgets.
 
+        Supply a fresh lowercase, hyphenated UUIDv4 as request_key. Reuse it only
+        to retry the identical request. The returned id is the job_id for later calls.
         The task declares name, start_url, description, allowed_domains, inputs, and fields.
         Minimal task: {"name":"catalog","start_url":"https://example.org/products/",
         "description":"Read product names","allowed_domains":["example.org"],"inputs":{},

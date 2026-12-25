@@ -225,3 +225,54 @@ Setting `max_pages_input: max_pages` in a task lets callers lower the reviewed
 limit. A broken page fails the call without returning a partial list.
 
 Leave the site running to [test and publish](TOOL_LIBRARY.md), or stop it with Ctrl+C.
+
+## Read a requested number of results
+
+For a public listing that appends rows, the caller chooses how many unique
+results to return. For example, with 20 jobs per batch the same reviewed
+tool can handle these requests.
+
+| User request | Tool arguments | Behaviour |
+| --- | --- | --- |
+| Show remote jobs | `{}` | Read the first batch only. |
+| Find 10 remote jobs | `{"count":10}` | Return the first 10 without advancing. |
+| Find 50 remote jobs | `{"count":50}` | Read three batches and return 50 distinct jobs if available. |
+| Find 500 remote jobs | `{"count":500}` | Continue until 500, a verified end, or a safety limit. |
+
+For `start_task_build_job`, set `task.paging_mode` to `scroll` or `load_more`
+and `unique_by` to a stable field such as the job URL. The builder adds the
+optional integer input `count`. Leave it out of the task's URL bindings.
+The first-page preview never scrolls or clicks.
+
+In a hand-written workflow, declare `count: {type: integer, required: false}`
+under `inputs`. Use one `goto` followed by one `extract_records` with
+`duplicates: deduplicate`, a unique key and the usual collection status output.
+For example, use this block on the extraction step.
+
+```yaml
+paging:
+  mode: load_more
+  next_selector: button.more
+  end_selector: .end
+  max_pages: 50
+  timeout_seconds: 120
+  status_output: collection
+```
+
+For document scrolling, use `mode: scroll` and omit `next_selector`. Button
+mode requires one visible, enabled `<button type="button">` outside forms
+labelled “Load more”, “Show more” or “View more”, optionally followed by
+“jobs”, “products”, “items” or “results”. The browser stays on the original
+URL. The read-only request policy still applies.
+
+The builder defaults to 500 results, 50 batches including the initial one,
+and 120 seconds. A reviewed workflow can set smaller limits. Requests over
+the declared row limit fail before navigation. The 256 KiB record budget
+still applies. A list that recycles or rewrites earlier rows is unsupported.
+
+Check `collection.stop_reason`. `first_page` means no count was requested.
+`requested_count` means the requested size was reached. Only a visible
+`end_selector` with no omitted results proves `complete: true`. Omit the
+selector if unknown. Publication still requires a verified multi-page end.
+Page and record limits return incomplete results. Stalls, unsafe controls
+and conflicting records fail the call.

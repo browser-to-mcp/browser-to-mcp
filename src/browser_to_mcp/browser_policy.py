@@ -124,6 +124,7 @@ class BrowserBoundary:
         self.reads = reads if not document_only and evaluation_page is None else None
         self._listing = listing and not document_only and evaluation_page is None
         self._resource_hosts = frozenset(resource_hosts)
+        self.observed_resource_types: set[str] = set()
         self.blocked_resources: list[BlockedResource] = []
         self._blocked_frames: set[Frame] = set()
         self.failure: BrowserViolation | None = None
@@ -352,6 +353,8 @@ class BrowserBoundary:
             # continue_ follows redirect chains without rerouting their later hops.
             # Fetch one response only; never release a redirect to the browser.
             response = await route.fetch(max_redirects=0, max_retries=0, timeout=30000)
+            if request.resource_type in {"document", "script", "fetch", "xhr", "stylesheet"}:
+                self.observed_resource_types.add(request.resource_type)
             if 300 <= response.status < 400 and response.headers.get("location"):
                 self.deny("redirect")
                 await route.abort()

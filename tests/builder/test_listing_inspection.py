@@ -247,3 +247,21 @@ def test_scan_budget_never_silently_truncates_a_listing(store, catalog_site):
     result = start(store, base)
     assert result["state"] == "failed" and result["error"]["code"] == "page_too_large"
     assert result["artifact"] is None
+
+
+def test_observation_budget_reserves_room_for_signals_before_sampling(
+    store, catalog_site, tmp_path
+):
+    site, base = catalog_site
+    # Enough multibyte text to leave less than one report's worth of space
+    # in a full snapshot. Each sampled card must retain its link and price.
+    site.markup = listing(50, detail="<p>" + "£" * 449 + "</p>")
+    job = start(store, base)
+    view = snapshot(store, job)
+    assert len(json.dumps(view, ensure_ascii=False).encode()) <= 65536
+    assert view["sampled_groups"] == [{"parent": 1, "tag": "article", "count": 50, "shown": 3}]
+    assert view["observation"]["signals"]["state"] == "populated"
+    assert view["observation"]["signals"]["links"] == 3
+    assert view["observation"]["retries"] == 0
+    rows = replay(store, finish(store, job), tmp_path)
+    assert [r["title"] for r in rows] == [f"Shirt {i}" for i in range(50)]

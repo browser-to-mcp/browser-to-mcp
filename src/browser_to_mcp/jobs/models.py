@@ -152,10 +152,6 @@ MESSAGES = {
         "The starting page did not load within the navigation time limit. "
         "No automatic retry was made."
     ),
-    "page_http_error": (
-        "The starting page did not return a successful HTTP response. "
-        "Check the public URL and access; no automatic retry was made."
-    ),
     "invalid_request": "Use valid job arguments and declared limits.",
     "invalid_request_key": (
         "Use a fresh lowercase, hyphenated UUIDv4 for request_key. "

@@ -295,7 +295,7 @@ def test_cancellation_preserves_trace_and_closes_context(paging_site, tmp_path, 
 
     asyncio.run(cancel())
     assert len(closed) == 1
-    assert {"frameattached", "framedetached", "framenavigated"} <= set(removed)
+    assert {"response", "frameattached", "framedetached", "framenavigated"} <= set(removed)
     files = list((tmp_path / "traces").glob("*.json"))
     assert len(files) == 1
     trace = json.loads(files[0].read_text())

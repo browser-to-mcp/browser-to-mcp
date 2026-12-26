@@ -109,6 +109,8 @@ def serve():
             mode = self.server.mode
             if self.server.markup is not None:
                 body, code = self.server.markup, 200
+            elif mode == "denied_with_frame":
+                body, code = '<h1>Denied</h1><iframe src="about:blank"></iframe>', 403
             elif mode == "blocked":
                 body, code = "<h1>Denied</h1>", 403
             elif mode == "login":

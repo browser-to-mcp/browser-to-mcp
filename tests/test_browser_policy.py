@@ -546,3 +546,25 @@ def test_nested_frames_and_child_requests_cannot_inherit_reviewed_listing_reads(
     route.fetch.assert_not_awaited()
     reads.handle.assert_not_awaited()
     assert boundary.failure.code == "frame"
+
+
+def test_only_main_document_denials_take_precedence_over_frames():
+    from types import SimpleNamespace
+
+    main = object()
+    for status in (401, 403, 429):
+        boundary = BrowserBoundary(["example.org"], frame_stage="inspection")
+        boundary.page = SimpleNamespace(main_frame=main)
+        request = SimpleNamespace(is_navigation_request=lambda: False)
+        response = SimpleNamespace(status=status, frame=main, request=request)
+        boundary._listing_response(response)
+        assert boundary.failure is None
+        request.is_navigation_request = lambda: True
+        response.frame = object()
+        boundary._listing_response(response)
+        assert boundary.failure is None
+        response.frame = main
+        boundary._listing_response(response)
+        boundary.frames.record("unsupported")
+        assert boundary.failure.code == "http_error"
+        assert boundary.frames.notices[-1].action == "blocked"

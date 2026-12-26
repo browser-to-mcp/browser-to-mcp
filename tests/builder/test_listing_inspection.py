@@ -328,6 +328,29 @@ def test_frame_refusals_do_not_disclose_embedded_data(store, catalog_site, marku
     assert site.hits == ["/books/?q=notebook"]
 
 
+def test_denied_main_document_is_not_hidden_by_a_blank_frame(store, catalog_site, tmp_path):
+    from browser_to_mcp.replay import WorkflowExecutionError
+
+    site, base = catalog_site
+    site.markup = listing(2) + '<aside><iframe src="/widget"></iframe></aside>'
+    ready = finish(store, start(store, base))
+    assert ready["state"] == "ready_for_review"
+    waiting = start(store, base)
+    site.markup = None
+    site.mode = "denied_with_frame"
+    for denied in (start(store, base), finish(store, waiting)):
+        assert denied["state"] == "failed"
+        assert denied["error"]["code"] == "page_http_error"
+        assert not denied.get("artifact")
+
+    with pytest.raises(WorkflowExecutionError) as caught:
+        replay(store, ready, tmp_path)
+    assert "HTTP response" in caught.value.message
+    report = caught.value.verification["result"]
+    assert report.request_satisfied is None and report.returned == 0
+    assert site.hits == ["/books/?q=notebook"] * 6
+
+
 def test_changed_embed_stops_preview_and_replay(store, catalog_site, tmp_path):
     from browser_to_mcp.replay import WorkflowExecutionError
 

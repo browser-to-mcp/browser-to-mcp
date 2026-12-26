@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from urllib.parse import parse_qsl, urlsplit
 
-from playwright.async_api import Browser, BrowserContext, Frame, Page
+from playwright.async_api import Browser, BrowserContext, Frame, Page, Response
 from playwright.async_api import Error as PlaywrightError
 
 from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
@@ -22,6 +22,10 @@ SECRET_NAME = re.compile(
 SECRET_VALUE = re.compile(r"(?:eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|\bBearer\s+\S+)", re.IGNORECASE)
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 MESSAGES = {
+    "http_error": (
+        "The page did not return a successful HTTP response. Results are unverified. "
+        "Check the public URL and access. No automatic retry was made."
+    ),
     "listing_operation": "An unreviewed listing operation was blocked. Results are unverified.",
     "listing_response": "The script or data changed. Listing completeness is unverified.",
     "blocked_navigation": "Navigation outside the declared HTTP(S) hosts was blocked.",
@@ -204,6 +208,7 @@ class BrowserBoundary:
             page.on("frameattached", self._frame_attached)
             page.on("framenavigated", self._navigation)
             if self.frames:
+                page.on("response", self._listing_response)
                 page.on("framedetached", self.frames.detach)
             page.on("download", self._download)
             page.on("filechooser", lambda _: self.deny("file_transfer"))
@@ -217,10 +222,21 @@ class BrowserBoundary:
     def close(self) -> None:
         self.closing = True
         if self.page and self.frames:
+            self.page.remove_listener("response", self._listing_response)
             self.page.remove_listener("frameattached", self._frame_attached)
             self.page.remove_listener("framenavigated", self._navigation)
             self.page.remove_listener("framedetached", self.frames.detach)
             self.frames.active.clear()
+
+    def _listing_response(self, response: Response) -> None:
+        # The main response precedes any child frames on a denial page. Record it
+        # first so a later blank frame cannot mask why the listing was unavailable.
+        if (
+            response.status in {401, 403, 429}
+            and response.request.is_navigation_request()
+            and response.frame == self.page.main_frame
+        ):
+            self.deny("http_error")
 
     def _frame_attached(self, frame: Frame) -> None:
         if self.frames:

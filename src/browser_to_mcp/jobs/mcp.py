@@ -105,7 +105,10 @@ def create_job_server(directory, *, managed=False):
         Temporary mode reads static HTML only, with site scripts and assets disabled.
         Submit the proposal and poll read_build_job for completed and preview.result.
         Temporary job files are removed after completion, failure, cancellation or disconnect.
-        Choose max_items up to 100 for listings (default 50). No shell commands are needed.
+        Single-page lists allow up to 500 rows by default. For numbered pages choose
+        max_items up to 100 (default 50). No shell commands are needed.
+        If untrusted_page includes sampled_groups, use the examples to select the entire
+        list. Preview checks the selection against the full group.
         Supply a fresh lowercase, hyphenated UUIDv4 as request_key. Reuse it only
         to retry the identical request. The returned id is the job_id for later calls.
         The task declares name, start_url, description, allowed_domains, inputs, and fields.

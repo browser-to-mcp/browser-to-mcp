@@ -449,6 +449,16 @@ $('#all-runs').addEventListener('click', () => show('runs'));
 $('#add-input').addEventListener('click', () => row('input'));
 $('#add-field').addEventListener('click', () => row('field'));
 row('field');
+const maxItems = $('#task-form [name=max_items]');
+const maxPages = $('#task-form [name=max_pages]');
+let userSetMaxItems = false;
+maxItems.addEventListener('input', () => { userSetMaxItems = true; });
+maxPages.addEventListener('input', () => {
+  const singlePage = maxPages.valueAsNumber === 1;
+  maxItems.max = singlePage ? '500' : '100';
+  // Keep explicit choices. The form flags a value outside the new range.
+  if (!userSetMaxItems) maxItems.value = singlePage ? '500' : '50';
+});
 $('#task-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {

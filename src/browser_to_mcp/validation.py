@@ -151,13 +151,15 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                     f"outputs.{name}",
                     "Structured outputs require an extract_records step with the same ID.",
                 )
-            if (definition.max_items or 0) > MAX_RECORD_ROWS and not (
-                producer.paging and producer.paging.mode
+            if (
+                (definition.max_items or 0) > MAX_RECORD_ROWS
+                and producer.paging
+                and not producer.paging.mode
             ):
                 raise WorkflowValidationError(
                     FailureCategory.SCHEMA,
                     f"outputs.{name}",
-                    "Only in-place listings allow over 100 rows.",
+                    "Numbered listings allow up to 100 rows.",
                 )
             if set(producer.record.fields) != set(definition.record_fields):
                 raise WorkflowValidationError(

@@ -98,7 +98,7 @@ def test_bad_record_contract_never_starts_browser(tmp_path, monkeypatch, mutatio
     if mutation == "too_many_fields":
         props.update({f"f{i}": {"type": "string"} for i in range(17)})
     if mutation == "max_items":
-        output["max_items"] = 101
+        output["max_items"] = 501
     if mutation == "no_empty_marker":
         del extraction["empty_selector"]
     if mutation == "no_empty_assertion":
@@ -374,7 +374,6 @@ def test_unmarked_null_and_primitive_types_survive_trace_serialization(records_s
         assert type(row["count"]) is int
         assert type(row["amount"]) is float
         assert type(row["available"]) is bool
-
 
 
 def test_product_link_keeps_empty_query_delimiter(records_site, tmp_path):

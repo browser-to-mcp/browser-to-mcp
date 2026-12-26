@@ -86,8 +86,10 @@ class TaskRequest(ClosedModel):
                 raise ValueError("In-place listings require a unique key and at least two batches.")
             if "count" in self.inputs or self.max_pages_input == "count":
                 raise ValueError("The listing reserves count for the number of rows requested.")
-        elif self.max_items > MAX_RECORD_ROWS or self.max_pages > 20:
-            raise ValueError("Ordinary listings are limited to 100 items and 20 pages.")
+        elif self.max_pages > 20 or (
+            (self.max_pages > 1 or self.inventory) and self.max_items > MAX_RECORD_ROWS
+        ):
+            raise ValueError("Numbered listings and inventories allow 100 items and 20 pages.")
         if self.inventory:
             if (
                 self.inputs
@@ -174,6 +176,13 @@ def check_task(value) -> tuple[TaskRequest, bytes]:
                 dict(max_items=MAX_LISTING_ROWS, max_pages=MAX_LISTING_BATCHES, timeout_seconds=120)
                 | value
             )
+        elif (
+            isinstance(value, dict)
+            and value.get("max_pages", 1) == 1
+            and value.get("inventory") is None
+            and value.get("shape") != "object"
+        ):
+            value = {"max_items": MAX_LISTING_ROWS} | value
         task = TaskRequest.model_validate(value)
         data = json.dumps(
             task.model_dump(mode="json", exclude={"inventory"} if not task.inventory else set()),

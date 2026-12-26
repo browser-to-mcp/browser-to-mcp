@@ -55,10 +55,10 @@ browser-to-mcp connect codex
 ```
 
 Restart Codex. The jobs server runs its worker automatically. For a one-off
-read, ask “Use Browser to MCP to list the titles on this public page.
-Use a temporary job and save nothing.” Include the URL. The
-[temporary preview](docs/AUTHORING.md#temporary-reads) checks one static page
-without keeping a workflow.
+read, include the URL and ask “Find the first 20 distinct job titles in
+display order. Save nothing.” [Temporary reads](docs/AUTHORING.md#temporary-reads)
+can load dynamic listings and collect additional batches within the existing
+read permissions. Omit the number to read just the first batch.
 
 To upgrade, run `npm install -g browser-to-mcp@latest`, then **fully quit and
 reopen Codex**. The global install script migrates recognized older Codex

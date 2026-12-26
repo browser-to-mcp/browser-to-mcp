@@ -122,6 +122,28 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
             "state": "completed",
             "result": {"status": "failed", "category": "permission", "message": "Blocked"},
         },
+        {
+            "id": "preview-error",
+            "kind": "preview",
+            "state": "completed",
+            "result": {
+                "status": "failed",
+                "category": "permission",
+                "message": "Blocked",
+                "verification": {
+                    "products": {
+                        "stage": "preview",
+                        "evidence": "unknown",
+                        "request_satisfied": None,
+                        "stop_reason": "blocked",
+                        "requested_count": 20,
+                        "returned": 0,
+                        "method": "playwright",
+                        "duration_seconds": 0.25,
+                    }
+                },
+            },
+        },
     ]
 
     async def exercise(server):
@@ -168,9 +190,13 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
             await expect(result.locator("td strong")).to_have_count(0)
             await expect(result.locator(".badge")).to_have_text("partial")
             await expect(result.locator(".warning")).to_contain_text("page limit")
-            await expect(page.locator("#run-list article").last.locator(".badge")).to_have_text(
+            await expect(page.locator("#run-list article").nth(2).locator(".badge")).to_have_text(
                 "failed"
             )
+            failed = page.locator("#run-list article").last
+            await expect(failed.locator(".badge")).to_have_text("failed")
+            await expect(failed).to_contain_text("Preview only · Coverage unverified · blocked")
+            await expect(failed).not_to_contain_text("0 of 20 checked")
             await expect(result.locator("pre")).to_be_hidden()
             await result.get_by_role("button", name="Copy JSON").click()
             assert json.loads(await page.evaluate("window.copied")) == outputs
@@ -271,6 +297,7 @@ def test_browser_creates_previews_tests_publishes_and_runs_with_real_mcp(tmp_pat
                     assert not answer.isError
             await until(lambda: service.jobs.read(job["id"])["state"] == "ready_for_review")
             await page.get_by_role("button", name="Build jobs", exact=True).click()
+            await expect(page.locator("#job-list")).to_contain_text("Preview only")
             await page.get_by_role("button", name="Inspect draft & schemas").click()
             draft = service.dispatch("draft", {"job_id": job["id"]})
             assert draft["output_schema"]["properties"]["outputs"]
@@ -282,6 +309,8 @@ def test_browser_creates_previews_tests_publishes_and_runs_with_real_mcp(tmp_pat
                     for o in service.status()["operations"]
                 )
             )
+            preview = service.status()["operations"][0]["result"]["verification"]["result"]
+            assert preview["stage"] == "preview" and preview["request_satisfied"] is None
             assert service.status()["operations"][0]["result"]["outputs"] == {
                 "result": {"title": "A Light in the Attic", "price": "£51.77"}
             }
@@ -329,9 +358,11 @@ def test_browser_creates_previews_tests_publishes_and_runs_with_real_mcp(tmp_pat
             assert op["result"]["outputs"] == {
                 "result": {"title": "Shakespeare's Sonnets", "price": "£20.66"}
             }
+            assert op["result"]["verification"]["result"]["request_satisfied"] is True
             assert op["result"]["publication"]["version"] == 1
             await page.reload()
             await page.get_by_role("button", name="Run history", exact=True).click()
+            await expect(page.locator("#run-list")).to_contain_text("Requested scope verified")
             await expect(page.locator("#run-list")).to_contain_text("Shakespeare's Sonnets")
             await page.get_by_role("button", name="MCP setup", exact=True).click()
             await expect(page.locator("#mcp-config")).to_contain_text("published_tools")

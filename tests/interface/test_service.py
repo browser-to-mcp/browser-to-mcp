@@ -248,7 +248,8 @@ def local_run(tmp_path, monkeypatch):
     first = replace(loaded, publication=Publication(tool_id, 1, "sha256:" + "1" * 64))
     runs = []
 
-    async def replay(workflow, inputs, traces, timeout):
+    async def replay(workflow, inputs, traces, timeout, *, draft_preview=False):
+        assert draft_preview is False
         runs.append(workflow.publication)
         return ReplayResult(
             workflow=workflow.workflow.name,

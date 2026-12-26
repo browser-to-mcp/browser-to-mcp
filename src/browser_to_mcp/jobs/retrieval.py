@@ -1,0 +1,126 @@
+"""Managed listing requests. Retention is independent of the allowed page operations."""
+
+from time import monotonic
+
+from browser_to_mcp import listing_reads
+from browser_to_mcp.builder.contracts import check_task
+from browser_to_mcp.paging import collect_pages
+from browser_to_mcp.records import extract_records
+from browser_to_mcp.structured_outputs import validate_record_output
+from browser_to_mcp.verification.completeness import listing_report
+
+from .models import JobError, Retrieval
+
+
+def prepare_listing(task, generation: str, request: Retrieval):
+    if generation != "client" or not isinstance(task, dict):
+        raise JobError("invalid_retrieval")
+    task = {"shape": "array", **task}
+    if request.count and not task.get("unique_by"):
+        fields = task.get("fields")
+        if isinstance(fields, dict) and len(fields) == 1:
+            task["unique_by"] = next(iter(fields))
+    # A reviewed batch feed has a known continuation mechanism. Never infer
+    # an arbitrary button, change an explicit page bound or grant another host.
+    if (
+        request.count
+        and task.get("unique_by")
+        and not request.static_only
+        and "paging_mode" not in task
+        and "max_pages" not in task
+        and not task.get("resource_hosts")
+        and listing_reads.lookup(task.get("start_url"))
+    ):
+        task["paging_mode"] = "scroll"
+    checked, data = check_task(task, automatic=not request.static_only)
+    if (
+        checked.shape != "array"
+        or checked.inventory
+        or checked.inputs
+        or (request.count and request.count > checked.max_items)
+        or (
+            request.static_only
+            and (checked.read_profile or checked.resource_hosts or checked.max_pages != 1)
+        )
+    ):
+        raise JobError("invalid_retrieval")
+    return checked, data
+
+
+def static_read(job):
+    if request := job.get("retrieval"):
+        return request["static_only"]
+    return job.get("temporary", False)
+
+
+async def execute_listing(
+    page, workflow, *, count, boundary, check_boundary, groups, context
+):
+    """Run the compiled listing on the protected document that just passed preview."""
+    started = monotonic()
+    step = workflow.steps[-1]
+    output = workflow.outputs[step.id]
+    evidence = []
+    if step.paging:
+        job = context.store.internal(context.job_id)
+        remaining = job["budgets"]["browser_actions"] - job["usage"]["browser_actions"]
+        limit = min(step.paging.max_pages, remaining + 1) if count else 1
+        if boundary.reads:
+            limit = min(limit, boundary.reads.limit)
+        rows, status = await collect_pages(
+            page,
+            step,
+            output,
+            workflow.permissions.allowed_domains,
+            check_boundary,
+            evidence,
+            limit=limit,
+            count=count,
+            reads=boundary.reads,
+            frames=boundary.frames,
+            before_advance=lambda: context.store.reserve(context.job_id, browser_actions=1),
+            sampled_groups=groups,
+        )
+        reason = status["stop_reason"]
+        if not count and reason == "page_limit":
+            reason = "first_page"
+        inspected = sum(batch.rows_read for batch in evidence)
+        unique = evidence[-1].unique_seen
+    else:
+        rows = await extract_records(
+            page, step, output, sampled_groups=groups, frames=boundary.frames
+        )
+        if boundary.reads and not boundary.reads.covers(rows, step.record.fields):
+            raise JobError("listing_incomplete")
+        inspected = len(rows)
+        unique = None
+        reason = "first_page"
+
+    result = validate_record_output(rows, output, step.record, f"outputs.{step.id}")
+    if not step.paging:
+        unique = len(result)
+        if count and len(result) >= count:
+            result = result[:count]
+            reason = "requested_count"
+
+    report = listing_report(
+        step=step,
+        inputs={},
+        requested_count=count,
+        first_batch=count is None,
+        inspected=inspected,
+        returned=len(result),
+        reason=reason,
+        seconds=monotonic() - started,
+        unique=unique,
+    )
+    if step.paging:
+        report = report.model_copy(update={"page_limit": limit})
+    return {
+        "status": "completed" if report.request_satisfied else "partial",
+        "result": result,
+        "verified_count": len(result),
+        "stop_reason": reason,
+        "batches_read": len(evidence) or 1,
+        "verification": report.model_dump(),
+    }

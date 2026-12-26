@@ -45,6 +45,13 @@ class Budgets(ClosedModel):
     output_bytes: Annotated[int, Field(strict=True, ge=1, le=1048576)] = 262144
 
 
+class Retrieval(ClosedModel):
+    """A bounded read requested by the caller, never by a page or proposal."""
+
+    count: Annotated[int, Field(strict=True, ge=1, le=500)] | None = None
+    static_only: Annotated[bool, Field(strict=True)] = False
+
+
 class Usage(ClosedModel):
     browser_actions: int = 0
     model_requests: int = 0
@@ -80,6 +87,15 @@ class Question(ClosedModel):
 
 MESSAGES = {
     **LAUNCH_MESSAGES,
+    "invalid_retrieval": (
+        "Retrieve a public array with client generation on a managed server. Use a concrete "
+        "URL and no inputs. Count must fit the row limit. Static-only reads cannot page "
+        "or grant scripts or reviewed requests."
+    ),
+    "execution_failed": (
+        "Listing execution could not be verified. Any preview is partial. "
+        "No additional access was granted."
+    ),
     "temporary_task": (
         "Use temporary=true only for a single public page with generation=client "
         "on a managed jobs server. Inventory and multi-page builds require normal review."

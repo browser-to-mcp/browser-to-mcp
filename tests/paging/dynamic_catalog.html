@@ -17,7 +17,8 @@
     ['green', 'Green Notebook', '£0.00'],
     ['red', 'Red Notebook', '£9.75'],
   ];
-  const batchSize = scenario === 'bulk' ? 100 : scenario === 'jobs' ? 20 : 1;
+  const distinct = ['distinct', 'short'].includes(scenario);
+  const batchSize = distinct ? 18 : scenario === 'bulk' ? 100 : scenario === 'jobs' ? 20 : 1;
   const lastBatch = batchSize > 1 ? 5 : 2;
   let batch = 0;
   let pending = false;
@@ -38,6 +39,15 @@
   }
 
   function appendBatch() {
+    if (distinct) {
+      if (batch === 0) {
+        for (let i = 1; i <= 17; i++) append(i);
+        append(4);
+      } else {
+        for (let i = 17; i <= 20; i++) append(i);
+      }
+      return;
+    }
     if (batchSize === 1) return append(scenario === 'repeat' ? 0 : batch);
     for (let i = 1; i <= batchSize; i++) append(batch * batchSize + i);
   }
@@ -46,7 +56,7 @@
     if (pending || batch === lastBatch) return;
     pending = true;
     if (scenario === 'stalled') return;
-    if (scenario === 'end_only') {
+    if (scenario === 'end_only' || scenario === 'short') {
       footer.innerHTML = '<p class="end">End of results</p>';
       return;
     }
@@ -81,6 +91,14 @@
     footer.innerHTML = '<p class="end">End of results</p>';
   } else {
     appendBatch();
+    if (['two_visible', 'frame_before', 'frame_between'].includes(scenario)) append(1);
+    if (scenario === 'frame_before' || scenario === 'frame_between') {
+      // The main document alone has enough rows to satisfy count=2. An
+      // unreadable earlier result still makes the first two ranks uncertain.
+      const frame = document.createElement('iframe');
+      frame.src = '/forbidden';
+      results.insertBefore(frame, results.children[scenario === 'frame_before' ? 0 : 1]);
+    }
     if (scroll) {
       addEventListener('scroll', () => {
         if (scrollY + innerHeight >= document.documentElement.scrollHeight - 1) load();

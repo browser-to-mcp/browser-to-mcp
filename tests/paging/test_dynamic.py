@@ -57,7 +57,13 @@ def test_requested_unique_count(paging_site, tmp_path, mode, case, count, indice
         "products": expected(paging_site.base, indices),
         "collection": dict(pages_read=batches, complete=reason == "end", stop_reason=reason),
     }
-    pages = json.loads(Path(result.trace_path).read_text())["actions"][-1]["pages"]
+    trace = json.loads(Path(result.trace_path).read_text())
+    verification = trace["verification"]["products"]
+    assert verification["request_satisfied"] == (count is None or len(indices) == count)
+    assert verification["source_exhausted"] == (reason == "end")
+    assert verification["returned"] == len(indices)
+    assert verification["requested_count"] == count
+    pages = trace["actions"][-1]["pages"]
     assert len(pages) == batches
     assert pages[-1]["outcome"] == reason
     if case == "overlap":
@@ -200,11 +206,40 @@ def test_mcp_omitted_count_and_explicit_count(paging_site, tmp_path):
                     result = await client.call_tool(tool.name, {"case": case, **inputs})
                     assert not result.isError, result.content[:1]
                     outputs = result.structuredContent["outputs"]
+                    report = result.meta["verification"]["products"]
+                    assert report["request_satisfied"] and not report["source_exhausted"]
+                    assert report["requested_count"] == inputs.get("count")
+                    assert report["returned"] == size
+                    assert "verification" not in result.structuredContent
                     assert len(outputs["products"]) == size
                     assert outputs["collection"]["pages_read"] == batches
                     assert outputs["collection"]["stop_reason"] == (
                         "requested_count" if inputs else "first_page"
                     )
+                failed = await client.call_tool(tool.name, {"case": "conflict", "count": 2})
+                assert failed.isError
+                assert "outputs" not in failed.structuredContent
+                report = failed.meta["verification"]["products"]
+                assert report["conflicts"] == 1 and report["request_satisfied"] is None
+                assert report["stop_reason"] == "conflict" and report["evidence"] == "unknown"
+                control = await client.call_tool(tool.name, {"case": "two_visible", "count": 2})
+                assert not control.isError
+                assert control.structuredContent["outputs"]["products"] == expected(
+                    paging_site.base, (0, 1)
+                )
+                assert control.meta["verification"]["products"]["request_satisfied"] is True
+                for case in ("frame_before", "frame_between"):
+                    refused = await client.call_tool(tool.name, {"case": case, "count": 2})
+                    assert refused.isError
+                    assert refused.structuredContent["category"] == "permission"
+                    assert "outputs" not in refused.structuredContent
+                    report = refused.meta["verification"]["products"]
+                    assert report["requested_count"] == 2 and report["returned"] == 0
+                    assert report["request_satisfied"] is report["source_exhausted"] is None
+                    assert report["stop_reason"] == "blocked" and report["evidence"] == "unknown"
+                    trace = json.loads(Path(refused.structuredContent["trace_path"]).read_text())
+                    assert not trace["outputs"] and trace["verification"]["products"] == report
+                assert not paging_site.hits["forbidden"]
 
     asyncio.run(exercise())
 
@@ -267,3 +302,29 @@ def test_task_build_uses_first_page_only_before_review(
     assert result.outputs["collection"] == dict(
         pages_read=batches, complete=False, stop_reason="requested_count"
     )
+
+
+def test_distinct_titles_after_overlapping_batches(paging_site, tmp_path):
+    data = listing(paging_site.base, "load_more")
+    data["steps"][-1]["record"]["unique_by"] = "title"
+    loaded = write_contract(tmp_path / "roles.yaml", data)
+    first = asyncio.run(replay_workflow(loaded, ["case=distinct"]))
+    report = first.verification["products"]
+    assert report.inspected == 18 and report.unique_records == report.returned == 17
+    assert report.scope == "first_page" and not report.source_exhausted
+    full = asyncio.run(replay_workflow(loaded, ["case=distinct", "count=20"]))
+    report = full.verification["products"]
+    assert report.request_satisfied and not report.source_exhausted
+    assert report.returned == report.unique_records == report.requested_count == 20
+    assert report.inspected == 22 and report.conflicts == 0
+    assert [r["title"] for r in full.outputs["products"]] == [f"Notebook {n}" for n in range(1, 21)]
+
+
+@pytest.mark.parametrize("case,limit,reason", [("short", 2, "end"), ("distinct", 1, "page_limit")])
+def test_seventeen_of_twenty_needs_proof_of_end(paging_site, tmp_path, case, limit, reason):
+    result = run_listing(paging_site, tmp_path, "load_more", case, 20, max_pages=limit)
+    report = result.verification["products"]
+    assert report.requested_count == 20 and report.request_satisfied is False
+    assert report.inspected == 18 and report.unique_records == report.returned == 17
+    assert report.stop_reason == reason
+    assert report.source_exhausted == (case == "short")

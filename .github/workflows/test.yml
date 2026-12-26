@@ -45,12 +45,22 @@ jobs:
       - run: uv sync --locked --all-groups
       - name: Install Chromium headless shell
         if: matrix.name != 'docs'
-        run: uv run playwright install --with-deps --only-shell chromium
+        run: uv run playwright install --only-shell chromium
       - name: Verify sandboxed Chromium starts
         if: matrix.name != 'docs'
         env:
           DEBUG: pw:browser
-        run: uv run python scripts/check_chromium_sandbox.py
+        shell: bash
+        run: |
+          # Hosted images often already have the libraries needed by headless Chromium.
+          log="$RUNNER_TEMP/chromium-check.log"
+          if uv run python scripts/check_chromium_sandbox.py 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          # Only repair missing libraries. Sandbox and other failures stay fatal.
+          grep -q '^chromium_dependencies ' "$log" || exit 1
+          uv run playwright install-deps chromium
+          uv run python scripts/check_chromium_sandbox.py
       - name: Run ${{ matrix.name }} tests
         env:
           PYTEST_ADDOPTS: ${{ matrix.args }}

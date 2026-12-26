@@ -105,3 +105,47 @@ def test_pytest_gate_requires_planned_results(scope, plan, tests, npm, debian, p
         env={"SCOPE": scope, "PLAN": plan, "TESTS": tests, "NPM": npm, "DEBIAN": debian},
     )
     assert (result.returncode == 0) is passes
+
+
+@pytest.mark.parametrize(
+    ("diagnostic", "retry_status", "checks", "passes"),
+    [
+        ("", 0, 1, True),
+        ("chromium_dependencies", 0, 2, True),
+        ("chromium_dependencies", 1, 2, False),
+        ("chromium_sandbox", 0, 1, False),
+        ("chromium_startup", 0, 1, False),
+    ],
+)
+def test_only_missing_libraries_trigger_a_recheck(
+    tmp_path, diagnostic, retry_status, checks, passes
+):
+    workflow = Path(__file__).parents[1] / ".github/workflows/test.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["tests"]["steps"]
+    check = next(step for step in steps if step.get("name") == "Verify sandboxed Chromium starts")
+    assert check["shell"] == "bash"  # Actions enables pipefail for explicit bash.
+    stub = """
+    uv() {
+        echo "$*" >> "$RUNNER_TEMP/calls"
+        if [[ "$2" = playwright ]]; then
+            touch "$RUNNER_TEMP/installed"
+        elif [[ -f "$RUNNER_TEMP/installed" ]]; then
+            return "$RETRY_STATUS"
+        elif [[ -n "$DIAGNOSTIC" ]]; then
+            echo "$DIAGNOSTIC — failed" >&2
+            return 1
+        fi
+    }
+    """
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", stub + check["run"]],
+        env={
+            "RUNNER_TEMP": str(tmp_path),
+            "DIAGNOSTIC": diagnostic,
+            "RETRY_STATUS": str(retry_status),
+        },
+    )
+    assert (result.returncode == 0) is passes
+    probe = "run python scripts/check_chromium_sandbox.py"
+    expected = [probe] if checks == 1 else [probe, "run playwright install-deps chromium", probe]
+    assert (tmp_path / "calls").read_text().splitlines() == expected

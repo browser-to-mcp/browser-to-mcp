@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from urllib.parse import parse_qsl, urlsplit
 
-from playwright.async_api import Browser, BrowserContext, Page
+from playwright.async_api import Browser, BrowserContext, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
 SECRET_NAME = re.compile(
@@ -114,6 +114,7 @@ class BrowserBoundary:
         self.domains = list(domains)
         self._evaluation_page = evaluation_page
         self._document_only = document_only
+        self._blocked_frames: set[Frame] = set()
         self.failure: BrowserViolation | None = None
         self.page: Page | None = None
         self.download_active = False
@@ -172,7 +173,7 @@ class BrowserBoundary:
     async def _new_page(self, page: Page) -> None:
         if self.page is None:
             self.page = page
-            page.on("frameattached", lambda _: self.deny("frame"))
+            page.on("frameattached", self._frame_attached)
             page.on("framenavigated", self._navigation)
             page.on("download", self._download)
             page.on("filechooser", lambda _: self.deny("file_transfer"))
@@ -182,6 +183,50 @@ class BrowserBoundary:
             # Context request routing also refuses the initial popup request.
             with suppress(PlaywrightError):
                 await page.close()
+
+    def _frame_attached(self, frame: Frame) -> None:
+        # Only document-only reads have both scripts disabled and a response
+        # policy that prevents child documents from loading. Routing still
+        # rejects every actual frame request, including on an allowed host.
+        if (
+            self._document_only
+            and self._evaluation_page is None
+            and self._pinned_url
+            and self.page is not None
+            and frame.parent_frame == self.page.main_frame
+            and len(self._blocked_frames) < 16
+        ):
+            self._blocked_frames.add(frame)
+        else:
+            self.deny("frame")
+
+    async def check_blocked_frames(self) -> None:
+        """Inspect only the embedding element, never the child document."""
+        if not self._blocked_frames or self.failure or self.page is None:
+            return
+        # The CSP error document commits after DOMContentLoaded.
+        await self.page.wait_for_load_state("load")
+        for frame in tuple(self._blocked_frames):
+            if frame.is_detached() or frame.url != "chrome-error://chromewebdata/":
+                self.deny("frame")
+                return
+            try:
+                element = await frame.frame_element()
+                try:
+                    hidden = await element.evaluate("""el => {
+                        if (el.tagName !== 'IFRAME' || el.hasAttribute('srcdoc') ||
+                            !el.getAttribute('src') || !/^https?:/i.test(el.src)) return false;
+                        const style = getComputedStyle(el);
+                        return style.display === 'none' || style.visibility === 'hidden' ||
+                            style.opacity === '0' || (!el.clientWidth && !el.clientHeight);
+                    }""")
+                finally:
+                    await element.dispose()
+            except PlaywrightError:
+                hidden = False
+            if not hidden:
+                self.deny("frame")
+                return
 
     def _navigation(self, frame) -> None:
         if self.page is not None and frame == self.page.main_frame:

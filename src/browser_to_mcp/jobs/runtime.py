@@ -126,6 +126,7 @@ class JobBrowser:
         self._check_boundary()
         try:
             result = await cancellable_page_operation(self._page, operation())
+            await self._boundary.check_blocked_frames()
         except PlaywrightError:
             self._check_boundary()
             raise

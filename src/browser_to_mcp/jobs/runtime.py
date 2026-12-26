@@ -16,6 +16,7 @@ from browser_to_mcp.browser_policy import BrowserBoundary
 from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
+from browser_to_mcp.observation.frames import FrameBlocked
 from browser_to_mcp.records import cancellable_page_operation, extract_records
 from browser_to_mcp.structured_outputs import validate_record_output
 from browser_to_mcp.verification.completeness import Verification, listing_report
@@ -74,10 +75,12 @@ class JobContext:
                 task.read_profile, task.start_url, playwright.request, 1
             )
             listing = True
+        stage = "preview" if job["phase"] == "check_proposal" else "inspection"
         boundary = BrowserBoundary(
             domains,
             document_only=document is not None,
             listing=listing,
+            frame_stage=stage if observe_listing else None,
             resource_hosts=resources,
             reads=reads,
         )
@@ -86,7 +89,7 @@ class JobContext:
         context = await boundary.create_context(browser)
 
         async def close():
-            boundary.closing = True
+            boundary.close()
             await context.close()
 
         self.resources.push_async_callback(close)
@@ -151,10 +154,13 @@ class JobBrowser:
         try:
             result = await cancellable_page_operation(self._page, operation())
             await self._boundary.check_blocked_frames()
-        except (PlaywrightError, JobError):
+        except (PlaywrightError, JobError, FrameBlocked):
             self._check_boundary()
             raise
         finally:
+            frames = self._boundary.frames
+            if frames and frames.notices:
+                self._context.store.note_frames(self._context.job_id, frames.notices)
             blocked = tuple(self._boundary.blocked_resources)
             if blocked != self._noted:
                 self._context.store.note_resources(self._context.job_id, blocked)
@@ -189,6 +195,7 @@ class JobBrowser:
                 inventory=inventory,
                 listing=self._listing,
                 static=self._static,
+                frames=self._boundary.frames,
             )
         )
         data = json.dumps(value, ensure_ascii=False)
@@ -222,8 +229,13 @@ class JobBrowser:
             step = step.model_copy(update={"paging": None})
         definition = workflow.outputs[step.id]
 
+        frames = self._boundary.frames
+        if frames:
+            frames.stage = "preview"
         raw = await self._call(
-            lambda: extract_records(self._page, step, definition, sampled_groups=sampled_groups)
+            lambda: extract_records(
+                self._page, step, definition, sampled_groups=sampled_groups, frames=frames
+            )
         )
         reads = self._boundary.reads
         if reads and not reads.covers(

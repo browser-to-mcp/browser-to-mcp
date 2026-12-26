@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
 from browser_to_mcp.chromium import LAUNCH_MESSAGES
+from browser_to_mcp.observation.frames import MAX_FRAMES, FrameNotice
 from browser_to_mcp.resources import MAX_BLOCKED_RESOURCES, BlockedResource
 from browser_to_mcp.verification.completeness import Verification
 
@@ -276,6 +277,9 @@ class JobSnapshot(ClosedModel):
     report: BuildReport | None = None
     read_profile: dict[str, str | list[str]] | None = Field(
         default=None, exclude_if=lambda v: v is None
+    )
+    frames: list[FrameNotice] = Field(
+        default_factory=list, max_length=MAX_FRAMES, exclude_if=lambda items: not items
     )
     blocked_resources: list[BlockedResource] = Field(
         default_factory=list, max_length=MAX_BLOCKED_RESOURCES, exclude_if=lambda items: not items

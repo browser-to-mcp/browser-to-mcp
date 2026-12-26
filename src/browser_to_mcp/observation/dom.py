@@ -80,16 +80,18 @@ class Document:
         return stable
 
 
-def observation_script():
+def observation_script(frames=None):
     package = files("browser_to_mcp.builder")
     capture = package.joinpath("snapshot.js").read_text("utf-8")
     changes = package.joinpath("listing_state.js").read_text("utf-8")
+    if frames:
+        capture = frames.guard_observation(capture)
     return f"epoch => ({changes})({capture}, epoch)"
 
 
-async def observe(page, boundary, check_boundary, *, inventory, listing, static):
+async def observe(page, boundary, check_boundary, *, inventory, listing, static, frames=None):
     started = monotonic()
-    script = observation_script()
+    script = observation_script(frames)
     # Keep one bounded read for static previews and inventory samples. A listing
     # receives a second sample within the original half-second startup window.
     dynamic = listing and not static
@@ -109,6 +111,8 @@ async def observe(page, boundary, check_boundary, *, inventory, listing, static)
                 check_boundary()
                 if delta.get("stale"):
                     raise StaleObservation
+                if frames:
+                    frames.check(delta["metadata"].pop("embeddings"))
                 if delta["metadata"].get("clipped"):
                     raise JobError("page_too_large")
                 stable = document.apply(delta)

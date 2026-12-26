@@ -5,12 +5,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from browser_to_mcp.models import Workflow
+from browser_to_mcp.observation.frames import MAX_FRAMES, FrameNotice
 
 
 class Verification(BaseModel):
     """Value-free metadata. Unknown counts and coverage are represented by null."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    frames: list[FrameNotice] = Field(
+        default_factory=list, max_length=MAX_FRAMES, exclude_if=lambda items: not items
+    )
     stage: Literal["preview", "execution"]
     scope: Literal["first_page", "count", "pages", "inventory", "item"]
     requested_count: int | None = Field(default=None, ge=1)
@@ -55,6 +59,7 @@ def as_preview(reports: dict[str, Verification]) -> dict[str, Verification]:
         key: value.model_copy(
             update={
                 "stage": "preview",
+                "frames": [n.model_copy(update={"stage": "preview"}) for n in value.frames],
                 "evidence": "preview_only",
                 "stop_reason": "preview",
                 "request_satisfied": None,
@@ -137,7 +142,7 @@ def listing_report(
     )
 
 
-def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method):
+def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method, frames=()):
     if workflow.inventory:
         status = outputs["collection"]
         return {
@@ -185,6 +190,8 @@ def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method
             method=method,
             item=item,
         )
+        if frames:
+            reports[step.id] = reports[step.id].model_copy(update={"frames": list(frames)})
     return reports
 
 
@@ -212,6 +219,9 @@ def failed_reports(workflow, inputs, error, seconds, *, preview=False, cancelled
             reason = "cancelled"
         reports["filtered" if workflow.inventory else step.id] = Verification(
             stage="preview" if preview else "execution",
+            frames=[
+                n.model_copy(update={"stage": "preview"}) if preview else n for n in error.frames
+            ],
             scope=scope,
             requested_count=count,
             inspected=inspected,

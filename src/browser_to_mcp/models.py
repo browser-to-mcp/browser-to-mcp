@@ -428,15 +428,18 @@ class Workflow(StrictModel):
     success: list[SuccessAssertion] = Field(min_length=1)
 
     @property
-    def single_page_listing(self) -> bool:
+    def listing(self) -> bool:
         return (
             len(self.steps) == 2
             and self.steps[0].action == StepAction.GOTO
             and self.steps[1].action == StepAction.EXTRACT_RECORDS
-            and not self.steps[1].paging
             and getattr(self.outputs.get(self.steps[1].id), "type", None) == "array"
             and not self.http
         )
+
+    @property
+    def single_page_listing(self) -> bool:
+        return self.listing and not self.steps[1].paging
 
     @property
     def listing_limit(self) -> int | None:

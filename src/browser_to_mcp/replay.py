@@ -44,6 +44,7 @@ from browser_to_mcp.models import (
     Workflow,
     WorkflowInput,
 )
+from browser_to_mcp.observation.frames import FrameNotice
 from browser_to_mcp.paging import PagingPermissionError, collect_pages
 from browser_to_mcp.records import extract_records
 from browser_to_mcp.structured_outputs import (
@@ -117,6 +118,7 @@ class WorkflowExecutionError(Exception):
     attempts: tuple[TraceAttempt, ...] = ()
     verification: dict[str, Verification] = field(default_factory=dict)
     conflict: bool = False
+    frames: tuple[FrameNotice, ...] = ()
 
     def __str__(self) -> str:
         return f"{self.category}: {self.path}: {self.message}"
@@ -176,6 +178,7 @@ class EngineResult:
     assertions: tuple[AssertionResult, ...]
     browser_version: str
     attempts: tuple[TraceAttempt, ...] = ()
+    frames: tuple[FrameNotice, ...] = ()
 
 
 class ReplayEngine(Protocol):
@@ -268,6 +271,7 @@ class PlaywrightReplayEngine:
                 ),
                 attempts=tuple(attempts),
                 actions=getattr(error.__cause__, "actions", ()),
+                frames=getattr(error.__cause__, "frames", ()),
                 browser_version=getattr(error.__cause__, "browser_version", "unknown"),
             ) from error
 
@@ -396,6 +400,7 @@ class PlaywrightReplayEngine:
                     evaluation_page=evaluation_page,
                     reads=reads,
                     listing=workflow.single_page_listing,
+                    frame_stage="execution" if workflow.listing else None,
                     resource_hosts=tuple(workflow.permissions.resource_hosts),
                 )
                 context = await boundary.create_context(browser)
@@ -423,9 +428,13 @@ class PlaywrightReplayEngine:
                             workflow.success, execution.outputs
                         )
                     except asyncio.CancelledError as error:
+                        if boundary.frames:
+                            error.frames = tuple(boundary.frames.notices)
                         error.browser_version = browser_version
                         raise
                     except WorkflowExecutionError as error:
+                        if boundary.frames:
+                            error.frames = tuple(boundary.frames.notices)
                         error.message = redact_text(error.message, workflow, inputs)
                         error.browser_version = browser_version
                         if not error.actions and "execution" in locals():
@@ -445,9 +454,14 @@ class PlaywrightReplayEngine:
                                 page, failure_screenshot_path
                             )
                         raise
-                    return EngineResult(execution, assertions, browser_version)
+                    return EngineResult(
+                        execution,
+                        assertions,
+                        browser_version,
+                        frames=tuple(boundary.frames.notices) if boundary.frames else (),
+                    )
                 finally:
-                    boundary.closing = True
+                    boundary.close()
                     await context.close()
             finally:
                 await browser.close()
@@ -662,6 +676,7 @@ async def replay_workflow(
             actions,
             monotonic() - started_at,
             attempts[-1].method if attempts else "playwright",
+            frames=engine_result.frames,
         )
         if draft_preview:
             verification = as_preview(verification)
@@ -671,6 +686,7 @@ async def replay_workflow(
             "replay",
             "Collection was cancelled and is incomplete; no results were returned.",
             attempts=getattr(error, "attempts", ()),
+            frames=getattr(error, "frames", ()),
             actions=getattr(error, "actions", ()),
             browser_version=getattr(error, "browser_version", browser_version),
         )
@@ -964,9 +980,15 @@ async def execute_steps(
                         inputs.get(step.paging.max_pages_input, step.paging.max_pages),
                         count=inputs.get("count") if step.paging.mode else None,
                         reads=boundary.reads if boundary else None,
+                        frames=boundary.frames if boundary else None,
                     )
                 else:
-                    outputs[step.id] = await extract_records(page, step, workflow.outputs[step.id])
+                    outputs[step.id] = await extract_records(
+                        page,
+                        step,
+                        workflow.outputs[step.id],
+                        frames=boundary.frames if boundary else None,
+                    )
                     if (
                         boundary
                         and boundary.reads

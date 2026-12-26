@@ -7,6 +7,7 @@ from argparse import Namespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.evaluation.service import digest, evaluate, prepare_evaluation
 
 from .store import Library, LibraryError
@@ -94,6 +95,8 @@ def enable(args: Namespace) -> dict:
         "checks": [case.id for case in suite.cases],
         "library": str(args.directory.absolute()),
     }
+    if workflow.permissions.read_profile:
+        preview["read_profile"] = listing_reads.describe(workflow.permissions.read_profile)
     if workflow.permissions.resource_hosts:
         preview["resource_hosts"] = [r.model_dump() for r in workflow.permissions.resource_hosts]
     if args.dry_run:

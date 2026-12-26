@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.evaluation.models import Report
 from browser_to_mcp.evaluation.service import digest, read_bytes, verify_evaluation
@@ -148,9 +149,7 @@ class Library:
         )
 
     def _job_import(self, db, job_id):
-        return db.execute(
-            "SELECT tool, version FROM job_imports WHERE job=?", (job_id,)
-        ).fetchone()
+        return db.execute("SELECT tool, version FROM job_imports WHERE job=?", (job_id,)).fetchone()
 
     def imported_job(self, job_id, *, legacy_sha=None):
         with self.connection(write=legacy_sha is not None) as db:
@@ -247,7 +246,9 @@ class Library:
                 "SELECT * FROM approvals WHERE tool=? AND version=?", (tool, version)
             ).fetchone()
         loaded, _ = check_candidate(record.pop("source"))
+        key = loaded.workflow.permissions.read_profile
         return {
+            **({"read_profile": listing_reads.describe(key)} if key else {}),
             "tool": meta,
             "version": record,
             "workflow": loaded.workflow.model_dump(mode="json"),

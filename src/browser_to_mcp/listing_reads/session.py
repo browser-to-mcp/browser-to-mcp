@@ -1,0 +1,120 @@
+"""Per-document state for Playwright subrequests on reviewed public listings."""
+
+from hashlib import sha256
+from urllib.parse import urlsplit
+
+from playwright.async_api import Error as PlaywrightError
+
+from browser_to_mcp.resources import listing_resource
+
+from .contracts import Profile
+
+
+class ListingSession:
+    def __init__(self, profile: Profile, request_factory, *, batches: int):
+        self.profile = profile
+        self.factory = request_factory
+        self.limit = min(batches, len(profile.requests))
+        self.scripts = dict(profile.scripts)
+        self.pages = 0
+        self.allowed = 1
+        self.pending = False
+        self.titles: list[str] = []
+
+    def advance(self):
+        # An early page prefetch cannot spend the caller's next scroll.
+        if self.pages == self.allowed and self.pages < self.limit:
+            self.allowed += 1
+
+    def covers(self, rows, *, prefix=False):
+        if not self.pages or self.pending:
+            return False
+        expected = self.titles[: len(rows)] if prefix else self.titles
+        if len(rows) != len(expected):
+            return False
+        return all(
+            "title" not in row or " ".join(str(row["title"]).split()) == title
+            for row, title in zip(rows, expected, strict=True)
+        )
+
+    async def handle(self, route, boundary):
+        request = route.request
+        try:
+            if request.frame.url != self.profile.page:
+                boundary.deny("blocked_navigation")
+            elif request.resource_type == "script" and request.method == "GET":
+                digest = self.scripts.get(request.url)
+                if digest is not None:
+                    return await self._send(route, boundary, request.url, script=digest)
+            elif request.resource_type in {"fetch", "xhr"}:
+                if not self.pending and not self.scripts and self.pages < self.allowed:
+                    expected = self.profile.requests[self.pages]
+                    if expected.matches(request):
+                        self.pending = True
+                        return await self._send(route, boundary, expected.url, read=expected)
+                if request.method != "GET" or any(
+                    request.url.partition("?")[0] == r.url.partition("?")[0]
+                    for r in self.profile.requests
+                ):
+                    boundary.deny("listing_operation")
+            elif request.method != "GET":
+                boundary.deny("write_request")
+        except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            boundary.deny("listing_response")
+        resource = listing_resource(request.url, request.resource_type, self.profile.page)
+        if resource:
+            boundary.note_block(resource, request.method)
+        await route.abort()
+
+    async def _send(self, route, boundary, url, *, script=None, read=None):
+        # Use an isolated, single-use Playwright request context. Never forward
+        # cookies, headers or body bytes supplied by the page.
+        page = urlsplit(self.profile.page)
+        origin = f"{page.scheme}://{page.netloc}"
+        headers = {"Origin": origin}
+        if read and read.body:
+            headers["Content-Type"] = "application/json"
+        client = await self.factory.new_context()
+        try:
+            response = await client.fetch(
+                url,
+                method=read.method if read else "GET",
+                data=read.body if read else None,
+                headers=headers,
+                timeout=10000,
+                max_redirects=0,
+                max_retries=0,
+            )
+            mime = response.headers.get("content-type", "").partition(";")[0].lower().strip()
+            if (
+                response.status != 200
+                or "attachment" in response.headers.get("content-disposition", "").lower()
+            ):
+                raise ValueError("Unexpected status or download")
+            body = await response.body()
+            if len(body) > 1048576:
+                raise ValueError("Response too large")
+            reply = {"content-type": mime}
+            if script:
+                if (
+                    mime not in {"text/javascript", "application/javascript"}
+                    or sha256(body).hexdigest() != script
+                ):
+                    raise ValueError("Unreviewed script")
+                del self.scripts[url]
+            else:
+                if mime not in {"application/json", "application/graphql-response+json"}:
+                    raise ValueError("Expected JSON")
+                if urlsplit(url).netloc != page.netloc or urlsplit(url).scheme != page.scheme:
+                    cors = response.headers.get("access-control-allow-origin")
+                    if cors not in {"*", origin}:
+                        raise ValueError("Cross-origin read denied")
+                    reply["access-control-allow-origin"] = cors
+                self.titles.extend(self.profile.titles(body, len(self.titles)))
+                self.pages += 1
+                self.pending = False
+            if boundary.failure or boundary.closing:
+                return await route.abort()
+            await route.fulfill(status=200, headers=reply, body=body)
+        finally:
+            await client.dispose()

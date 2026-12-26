@@ -7,11 +7,10 @@ from pathlib import PurePosixPath
 
 # Keep session-scoped measurements for each 90-call journey on a single runner.
 CATALOG = "tests/release/test_catalog_journey.py"
-GROUPS = {
-    "builder": ["tests/builder", "tests/interface", "tests/jobs"],
-    "evaluation": ["tests/evaluation", "tests/library"],
-    "journey": ["tests/authoring", "tests/paging", "tests/recorder"],
-}
+SHARED_CATALOG = "tests/builder/test_shared_catalog.py"
+# Balance whole files using CI JUnit times. Keep each report with its original group.
+# Anything outside these directories (including interface and jobs) runs in core.
+PARTITIONED = ("builder", "evaluation", "library", "authoring", "paging", "recorder", "release")
 
 
 def select_groups(changes: list[str]) -> dict[str, list[str]]:
@@ -19,13 +18,13 @@ def select_groups(changes: list[str]) -> dict[str, list[str]]:
     if paths and all(path.suffix == ".md" and str(path.parent) in {".", "docs"} for path in paths):
         return {"docs": ["tests/test_demo_docs.py", "tests/test_outputs.py"]}
 
-    # Discover unassigned tests by default, including new top-level directories.
-    assigned = [path for group in GROUPS.values() for path in group]
     return {
-        "core": ["tests", "--ignore=tests/release", *(f"--ignore={p}" for p in assigned)],
-        **GROUPS,
+        "core": ["tests", *(f"--ignore=tests/{directory}" for directory in PARTITIONED)],
+        "builder": ["tests/builder", f"--ignore={SHARED_CATALOG}"],
+        "evaluation": ["tests/evaluation", "tests/library"],
+        "journey": ["tests/authoring", "tests/paging"],
         "search": ["tests/release", f"--ignore={CATALOG}"],
-        "catalog": [CATALOG],
+        "catalog": [CATALOG, SHARED_CATALOG, "tests/recorder"],
     }
 
 

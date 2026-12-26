@@ -53,3 +53,10 @@ def test_every_test_file_has_exactly_one_group():
             ):
                 owners.append(name)
         assert len(owners) == 1, (path, owners)
+
+
+def test_session_reports_keep_their_artifact_groups():
+    groups = select_groups([])
+    assert "tests/authoring" in groups["journey"]
+    assert "tests/release" in groups["search"]
+    assert "tests/release/test_catalog_journey.py" in groups["catalog"]

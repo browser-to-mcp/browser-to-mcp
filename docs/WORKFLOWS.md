@@ -298,3 +298,32 @@ Check `collection.stop_reason`. `first_page` means no count was requested.
 selector if unknown. Publication still requires a verified multi-page end.
 Page and record limits return incomplete results. Stalls, unsafe controls
 and conflicting records fail the call.
+
+## Check what a run verified
+
+For record workflows, read `verification` in CLI results and traces,
+`_meta.verification` in MCP responses, or `report.verification` on a
+checked build job. Each entry describes one output. The dashboard shows
+the same evidence alongside the rows.
+
+- A `preview` checks the draft against a sample or first batch.
+  `request_satisfied` and `source_exhausted` remain unknown.
+  A failed preview keeps its stop reason and cannot count as evaluation evidence.
+- For an execution, compare `inspected`, `unique_records` and `returned`.
+  Uniqueness follows the workflow's key. Two URLs can share a title.
+  `max_items` sets a ceiling. Only a supplied `count` requests that many rows.
+- If 18 rows yield 17 distinct titles and the caller requested 20, check
+  `stop_reason`. At a safety limit, coverage remains incomplete. At a
+  verified end, all 17 were found. Returning 20 can satisfy the request
+  without exhausting the source.
+- A blocked page or missing markup cannot verify zero results. Check the
+  error and `evidence`. A null field means the run could not establish it.
+
+The builder samples visible content and checks for changes, busy indicators
+and missing data within a time limit. It reserves space for
+`untrusted_page.observation` within the 64 KiB limit. If complete samples
+and their evidence cannot fit, the builder reports `page_too_large`.
+After navigation it discards stale references and retries inspection once.
+Frame counts grant no access to frame contents. If a blocked frame could
+change the order of the first results, coverage stays unverified.
+Temporary reads still disable page scripts.

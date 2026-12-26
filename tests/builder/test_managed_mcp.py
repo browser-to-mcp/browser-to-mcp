@@ -144,3 +144,48 @@ def test_temporary_server_identifies_launch_failure_before_navigation(
 
     asyncio.run(check())
     assert not site.hits and not store.directory.exists()
+
+
+def test_managed_listing_frames_report_inspection_and_preview(store, catalog_site):
+    site, base = catalog_site
+    rows = (
+        '<main id="catalog"><article><a class="title" title="Book" href="/products/book">'
+        'Book</a><b class="price">£2</b></article></main>'
+    )
+    site.markup = rows + '<aside><iframe src="/widget?token=PRIVATE"></iframe></aside>'
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base) | {"temporary": False}
+            job_id = (await call(client, "start_task_build_job", **payload))["id"]
+            waiting = await poll(client, job_id)
+            assert waiting["state"] == "waiting_for_input", waiting
+            assert waiting["frames"] == [
+                dict(
+                    stage="inspection",
+                    relationship="peripheral",
+                    host="127.0.0.1",
+                    action="skipped",
+                )
+            ]
+            ctx = await call(client, "read_task_context", job_id=job_id)
+            assert "PRIVATE" not in str(ctx)
+            site.markup = rows.replace("<article>", '<iframe src="/PRIVATE"></iframe><article>')
+            await call(
+                client,
+                "submit_task_proposal",
+                job_id=job_id,
+                question_id=ctx["question_id"],
+                revision=ctx["revision"],
+                proposal=proposal(paged=False),
+            )
+            failed = await poll(client, job_id)
+            assert failed["error"]["code"] == "page_frame"
+            assert failed["frames"][-1] == dict(
+                stage="preview", relationship="listing", host="127.0.0.1", action="blocked"
+            )
+            assert "PRIVATE" not in str(failed)
+            assert not failed.get("artifact") and not failed.get("preview")
+
+    asyncio.run(check())
+    assert site.hits == ["/books/?q=notebook"] * 2

@@ -135,6 +135,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/attachment":
             body = b"PRIVATE-FILE"
             content_type = "application/octet-stream"
+        elif path == "/inline":
+            body = b"""<body><iframe srcdoc="<script>parent.document.body.dataset.changed='yes';
+                top.location='/destination'</script>"></iframe>"""
         elif path == "/worker.js":
             content_type = "application/javascript"
             body = b"fetch('/destination')"
@@ -185,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
                 + '">Try</button>'
                 + "<output id=result></output>"
                 + "<a id=download href=/attachment download>Download</a>"
-                + '<a id=popup-link href=/destination target=_blank>Open new tab</a>'
+                + "<a id=popup-link href=/destination target=_blank>Open new tab</a>"
             ).encode()
 
         else:
@@ -451,3 +454,93 @@ def test_network_failure_is_runtime_and_omits_private_details(site, tmp_path):
         assert site.hits[("GET", "/broken")] == 1  # no automatic network retry
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("case", ["http", "srcdoc", "inline", "script", "changed_script"])
+def test_listing_blocks_child_traffic_and_parent_effects(site, case):
+    from playwright.async_api import async_playwright
+
+    from browser_to_mcp.chromium import launch_chromium
+
+    async def exercise():
+        async with async_playwright() as pw:
+            browser = await launch_chromium(pw, headless=True)
+            boundary = BrowserBoundary(["127.0.0.1"], frame_stage="inspection")
+            context = await boundary.create_context(browser)
+            page = await context.new_page()
+            downloads, popups = [], []
+            page.on("download", lambda item: downloads.append(item))
+            page.on("popup", lambda item: popups.append(item))
+            path = "/inline" if case == "inline" else "/listing"
+            url = site.base + path
+            await page.goto(url)
+            if case == "http":
+                await page.evaluate("""() => {
+                    for (const src of ['/redirect/denied', '/case/post', '/attachment',
+                                       '/case/popup', '/case/frame', '/case/download']) {
+                        const frame = document.createElement('iframe');
+                        frame.hidden = true;
+                        frame.src = src;
+                        document.body.append(frame);
+                    }
+                }""")
+            elif case == "changed_script":
+                await page.evaluate("""() => {
+                    const frame = document.createElement('iframe');
+                    document.body.append(frame);
+                    frame.src = "javascript:parent.document.body.dataset.changed='yes'";
+                }""")
+            elif case == "script":
+                await page.evaluate("""() => {
+                    const frame = document.createElement('iframe');
+                    frame.src = "javascript:parent.document.body.dataset.changed='yes'";
+                    document.body.append(frame);
+                }""")
+            elif case == "srcdoc":
+                await page.evaluate("""() => {
+                    const frame = document.createElement('iframe');
+                    frame.srcdoc = `<iframe src="/destination"></iframe><script>
+                        parent.document.body.dataset.changed = 'yes';
+                        fetch('/destination', {method:'POST'});
+                        window.open('/destination');
+                        top.location = '/destination';
+                    </script>`;
+                    document.body.append(frame);
+                }""")
+            await page.wait_for_timeout(250)
+            assert not await page.locator("body").get_attribute("data-changed")
+            assert page.url == url and not downloads and not popups
+            assert site.hits == {("GET", path): 1}
+            assert boundary.frames.attached
+            if "script" in case:
+                assert boundary.failure and boundary.failure.code == "frame"
+            boundary.close()
+            assert not boundary.frames.active
+            await context.close()
+            await browser.close()
+
+    asyncio.run(exercise())
+
+
+def test_nested_frames_and_child_requests_cannot_inherit_reviewed_listing_reads():
+    from types import SimpleNamespace
+
+    boundary = BrowserBoundary(["example.com"], frame_stage="preview")
+    boundary.page = SimpleNamespace(main_frame=object())
+    nested = SimpleNamespace(parent_frame=object(), page=boundary.page)
+    boundary._frame_attached(nested)
+    assert boundary.failure.code == "frame"
+    assert boundary.frames.notices[-1].relationship == "nested"
+
+    reads = AsyncMock()
+    boundary = BrowserBoundary(["example.com"], frame_stage="execution", reads=reads)
+    boundary.page = SimpleNamespace(main_frame=object())
+    route = AsyncMock()
+    route.request = SimpleNamespace(
+        frame=SimpleNamespace(page=boundary.page), method="GET", url="https://example.com/"
+    )
+    asyncio.run(boundary._route(route))
+    route.abort.assert_awaited_once()
+    route.fetch.assert_not_awaited()
+    reads.handle.assert_not_awaited()
+    assert boundary.failure.code == "frame"

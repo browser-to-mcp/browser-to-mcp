@@ -93,8 +93,14 @@ def serve():
         def log_message(self, *_):
             pass
 
+        def do_POST(self):
+            self.server.hits.append(("POST", self.path))
+            self.send_error(405)
+
         def do_GET(self):
             self.server.hits.append(self.path)
+            if self.path.startswith("/stall"):
+                self.server.release.wait(10)
             url = urlsplit(self.path)
             query = parse_qs(url.query)
             page = query.get("page", ["1"])[0]
@@ -206,11 +212,13 @@ def serve():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.hits, server.mode, server.scenarios = [], "normal", []
     server.markup = server.script = None
+    server.release = threading.Event()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
         yield server, f"http://127.0.0.1:{server.server_port}"
     finally:
+        server.release.set()
         server.shutdown()
         server.server_close()
         thread.join(2)

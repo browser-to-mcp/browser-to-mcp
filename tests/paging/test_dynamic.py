@@ -228,13 +228,35 @@ def test_mcp_omitted_count_and_explicit_count(paging_site, tmp_path):
                     paging_site.base, (0, 1)
                 )
                 assert control.meta["verification"]["products"]["request_satisfied"] is True
-                for case in ("frame_before", "frame_between"):
+                baseline = await client.call_tool(tool.name, {"case": "overlap", "count": 3})
+                assert not baseline.isError
+                for _ in range(2):
+                    run = await client.call_tool(tool.name, {"case": "widget", "count": 3})
+                    assert not run.isError, run.content
+                    assert run.structuredContent["outputs"] == baseline.structuredContent["outputs"]
+                    report = run.meta["verification"]["products"]
+                    assert report["request_satisfied"] and report["unique_records"] == 3
+                    assert report["inspected"] == 4
+                    assert "PRIVATE" not in json.dumps(report)
+                    assert {n["relationship"] for n in report["frames"]} == {
+                        "peripheral",
+                        "detached",
+                    }
+                for case in ("frame_before", "frame_between", "late_frame"):
                     refused = await client.call_tool(tool.name, {"case": case, "count": 2})
                     assert refused.isError
                     assert refused.structuredContent["category"] == "permission"
                     assert "outputs" not in refused.structuredContent
                     report = refused.meta["verification"]["products"]
                     assert report["requested_count"] == 2 and report["returned"] == 0
+                    assert report["frames"] == [
+                        dict(
+                            stage="execution",
+                            host="127.0.0.1",
+                            relationship="listing",
+                            action="blocked",
+                        )
+                    ]
                     assert report["request_satisfied"] is report["source_exhausted"] is None
                     assert report["stop_reason"] == "blocked" and report["evidence"] == "unknown"
                     trace = json.loads(Path(refused.structuredContent["trace_path"]).read_text())
@@ -328,3 +350,16 @@ def test_seventeen_of_twenty_needs_proof_of_end(paging_site, tmp_path, case, lim
     assert report.inspected == 18 and report.unique_records == report.returned == 17
     assert report.stop_reason == reason
     assert report.source_exhausted == (case == "short")
+
+
+def test_scroll_rechecks_replaced_embeds_at_every_batch(paging_site, tmp_path):
+    control = run_listing(paging_site, tmp_path, "scroll", "overlap", 3)
+    isolated = run_listing(paging_site, tmp_path, "scroll", "widget", 3)
+    assert isolated.outputs == control.outputs
+    assert isolated.verification["products"].request_satisfied
+    with pytest.raises(WorkflowExecutionError) as failed:
+        run_listing(paging_site, tmp_path, "scroll", "late_frame", 2)
+    report = failed.value.verification["products"]
+    assert report.frames[-1].action == "blocked"
+    assert report.returned == 0 and report.request_satisfied is None
+    assert not paging_site.hits["forbidden"]

@@ -84,10 +84,14 @@ def test_paging_pause_respects_deadline_and_cancellation(paging_site, tmp_path, 
         ("single", (0, 1, 2), 1),
         ("empty", (), 1),
         ("within_duplicate", (0, 1, 2), 2),
+        ("embed", (0, 1, 2), 2),
     ],
 )
 def test_single_empty_and_duplicate_rows(paging_site, tmp_path, case, order, pages):
     result = invoke(tmp_path, paging_site, case)
+    if case == "embed":
+        assert not paging_site.hits["forbidden"]
+        assert result.verification["products"].frames[0].relationship == "peripheral"
     assert result.outputs["products"] == expected(paging_site.base, order)
     assert result.outputs["collection"] == {
         "pages_read": pages,
@@ -253,8 +257,16 @@ def test_deadlines_preserve_progress_and_return_no_data(paging_site, tmp_path, b
 
 
 def test_cancellation_preserves_trace_and_closes_context(paging_site, tmp_path, monkeypatch):
-    from playwright.async_api import BrowserContext
+    from playwright.async_api import BrowserContext, Page
 
+    removed = []
+    remove = Page.remove_listener
+
+    def remove_listener(page, event, callback):
+        removed.append(event)
+        return remove(page, event, callback)
+
+    monkeypatch.setattr(Page, "remove_listener", remove_listener)
     closed = []
     original = BrowserContext.close
 
@@ -283,11 +295,13 @@ def test_cancellation_preserves_trace_and_closes_context(paging_site, tmp_path, 
 
     asyncio.run(cancel())
     assert len(closed) == 1
+    assert {"frameattached", "framedetached", "framenavigated"} <= set(removed)
     files = list((tmp_path / "traces").glob("*.json"))
     assert len(files) == 1
     trace = json.loads(files[0].read_text())
     assert trace["outputs"] == {} and trace["status"] == "failed"
     assert trace["actions"][-1]["pages"][-1]["outcome"] == "cancelled"
+    assert trace["verification"]["products"]["frames"][0]["action"] == "skipped"
     assert paging_site.hits[("slow", 3)] == 0
 
 

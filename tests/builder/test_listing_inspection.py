@@ -215,7 +215,7 @@ def test_static_tracker_never_loads_or_enters_the_observation(catalog_site, tmp_
         (True, '<iframe src="/visible"></iframe>'),
         (True, '<iframe hidden srcdoc="PRIVATE"></iframe>'),
         (True, "<iframe hidden></iframe>"),
-        (False, '<iframe hidden src="/blocked"></iframe>'),
+        (False, '<iframe src="/blocked"></iframe>'),
     ],
 )
 def test_frames_stay_blocked_outside_inert_static_trackers(
@@ -278,3 +278,85 @@ def test_observation_budget_reserves_room_for_signals_before_sampling(
     assert view["observation"]["retries"] == 0
     rows = replay(store, finish(store, job), tmp_path)
     assert [r["title"] for r in rows] == [f"Shirt {i}" for i in range(50)]
+
+
+def test_isolated_frames_survive_build_preview_and_replay(store, catalog_site, tmp_path):
+    from builder_site import serve
+
+    site, base = catalog_site
+    with serve() as (other, second):
+        site.markup = (
+            '<iframe hidden src="/tracker?secret=PRIVATE"></iframe>'
+            + listing(2)
+            + f'<aside><iframe src="{second}/stall?secret=PRIVATE"></iframe></aside>'
+        )
+        job = start(store, base)
+        page = snapshot(store, job)
+        assert page["observation"]["signals"]["frames"] == 2
+        ready = finish(store, job)
+        assert ready["state"] == "ready_for_review", ready
+        assert {item["stage"] for item in ready["frames"]} == {"inspection", "preview"}
+        assert {item["relationship"] for item in ready["frames"]} == {"hidden", "peripheral"}
+        assert all(item["action"] == "skipped" for item in ready["frames"])
+        assert "PRIVATE" not in json.dumps(ready)
+        assert [row["title"] for row in replay(store, ready, tmp_path)] == ["Shirt 0", "Shirt 1"]
+        assert site.hits == ["/books/?q=notebook"] * 3
+        assert not other.hits
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        '<main id="results"><iframe src="/catalog"></iframe></main>',
+        '<iframe hidden src="about:blank"></iframe>',
+        '<iframe hidden srcdoc="<iframe src=/child></iframe>"></iframe>',
+        '<iframe hidden src="data:text/html,PRIVATE"></iframe>',
+        '<iframe hidden src="/tracker"></iframe>' * 33,
+        '<iframe src="https://name:PRIVATE@example.org/PRIVATE?token=PRIVATE"></iframe>',
+        '<iframe hidden src="https://example.org/captcha" title="Verify you are human"></iframe>',
+    ],
+)
+def test_frame_refusals_do_not_disclose_embedded_data(store, catalog_site, markup):
+    site, base = catalog_site
+    site.markup = markup if "<main" in markup else markup + listing(2)
+    job = start(store, base)
+    assert job["state"] == "failed" and job["error"]["code"] == "page_frame", job
+    assert any(n["action"] == "blocked" for n in job["frames"])
+    assert "unverified" in job["error"]["message"]
+    assert "PRIVATE" not in json.dumps(job)
+    assert not job.get("artifact")
+    assert site.hits == ["/books/?q=notebook"]
+
+
+def test_changed_embed_stops_preview_and_replay(store, catalog_site, tmp_path):
+    from browser_to_mcp.replay import WorkflowExecutionError
+
+    site, base = catalog_site
+    site.markup = listing(2) + '<aside><iframe src="/widget"></iframe></aside>'
+    ready = finish(store, start(store, base))
+    job = start(store, base)
+    site.markup = listing(2).replace("<article", '<iframe src="/missing"></iframe><article', 1)
+    changed = finish(store, job)
+    assert changed["error"]["code"] == "page_frame" and not changed.get("artifact")
+    assert changed["frames"][-1]["stage"] == "preview"
+    with pytest.raises(WorkflowExecutionError) as caught:
+        replay(store, ready, tmp_path)
+    report = caught.value.verification["result"]
+    assert report.request_satisfied is None and report.source_exhausted is None
+    assert report.frames[-1].relationship == "listing"
+    assert report.stop_reason == "blocked" and report.returned == 0
+    site.markup = '<main id="catalog"><p class="empty">No items</p></main>'
+    assert replay(store, ready, tmp_path) == []
+    site.markup = site.markup.replace("</main>", '<iframe src="/missing"></iframe></main>')
+    with pytest.raises(WorkflowExecutionError) as caught:
+        replay(store, ready, tmp_path)
+    assert caught.value.verification["result"].evidence == "unknown"
+    assert set(site.hits) == {"/books/?q=notebook"}
+
+
+def test_tracker_does_not_authorize_a_login_page(store, catalog_site):
+    site, base = catalog_site
+    site.markup = '<iframe hidden src="/tracker"></iframe><input type="password">' + listing(1)
+    job = start(store, base)
+    assert job["error"]["code"] == "task_login"
+    assert site.hits == ["/books/?q=notebook"]

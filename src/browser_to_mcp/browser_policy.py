@@ -21,6 +21,8 @@ SECRET_NAME = re.compile(
 SECRET_VALUE = re.compile(r"(?:eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|\bBearer\s+\S+)", re.IGNORECASE)
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 MESSAGES = {
+    "listing_operation": "An unreviewed listing operation was blocked. Results are unverified.",
+    "listing_response": "The script or data changed. Listing completeness is unverified.",
     "blocked_navigation": "Navigation outside the declared HTTP(S) hosts was blocked.",
     "blocked_request": "A request outside the declared HTTP(S) hosts was blocked.",
     "unsafe_url": "A URL with credentials or sensitive parameters was refused.",
@@ -113,11 +115,13 @@ class BrowserBoundary:
         evaluation_page: tuple[str, str] | None = None,
         document_only: bool = False,
         listing: bool = False,
+        reads=None,
         resource_hosts: tuple[ResourceHost, ...] = (),
     ):
         self.domains = list(domains)
         self._evaluation_page = evaluation_page
         self._document_only = document_only
+        self.reads = reads if not document_only and evaluation_page is None else None
         self._listing = listing and not document_only and evaluation_page is None
         self._resource_hosts = frozenset(resource_hosts)
         self.blocked_resources: list[BlockedResource] = []
@@ -247,7 +251,7 @@ class BrowserBoundary:
             if violation:
                 self.deny(violation.code)
 
-    def _note_block(self, resource: ResourceHost, method: str) -> None:
+    def note_block(self, resource: ResourceHost, method: str) -> None:
         known = {"GET", "POST", "PUT", "PATCH", "DELETE"}
         item = BlockedResource(
             **resource.model_dump(), method=method if method in known else "other"
@@ -267,6 +271,18 @@ class BrowserBoundary:
                 self.domains,
                 navigation=request.is_navigation_request(),
             )
+            if self.reads and not request.is_navigation_request():
+                if self.page is None or request.frame != self.page.main_frame:
+                    self.deny("frame")
+                    return await route.abort()
+                if not safe_url(request.url):
+                    self.deny("unsafe_url")
+                    return await route.abort()
+                await self.reads.handle(route, self)
+                if self.failure and not self.closing:
+                    # Stop any pending DOM wait. A rejected batch cannot add rows.
+                    await self.page.close()
+                return
             if (
                 self._listing
                 and violation
@@ -278,7 +294,7 @@ class BrowserBoundary:
                 resource = listing_resource(request.url, request.resource_type, self.page.url)
                 if resource is not None:
                     if request.method != "GET" or resource not in self._resource_hosts:
-                        self._note_block(resource, request.method)
+                        self.note_block(resource, request.method)
                         if request.method != "GET":
                             self.deny("write_request")
                         await route.abort()

@@ -1,5 +1,5 @@
 // One synchronous action, never a polling predicate. Workflows supply only fixed CSS.
-({area, rows, paging, previousCount}) => {
+({area, rows, paging, previousCount, listingEdge}) => {
   const visible = el => el.getClientRects().length &&
     el.checkVisibility({opacityProperty: true, visibilityProperty: true});
   try {
@@ -14,6 +14,11 @@
       }
     }
     if (paging.mode === 'scroll') {
+      if (listingEdge) {
+        // A long footer can put the listing sentinel far above the document end.
+        roots[0].scrollIntoView({block: 'end', behavior: 'instant'});
+        return null;
+      }
       window.scrollTo({top: document.scrollingElement.scrollHeight, behavior: 'instant'});
       return null;
     }

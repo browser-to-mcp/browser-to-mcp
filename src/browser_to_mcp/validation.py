@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.browser_policy import request_violation
 from browser_to_mcp.http_lookup.policy import validate_endpoint
 from browser_to_mcp.models import (
@@ -49,6 +50,25 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             "V0 accepts only read_only workflows.",
         )
 
+    key = workflow.permissions.read_profile
+    if key is not None and (
+        workflow.permissions.resource_hosts
+        or workflow.http
+        or workflow.permissions.downloads
+        or len(workflow.steps) != 2
+        or workflow.steps[0].action != StepAction.GOTO
+        or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
+        or not (
+            workflow.single_page_listing
+            or (workflow.steps[1].paging and workflow.steps[1].paging.mode == "scroll")
+        )
+        or not listing_reads.matches(key, workflow.steps[0].url)
+    ):
+        raise WorkflowValidationError(
+            FailureCategory.PERMISSION,
+            "permissions.read_profile",
+            "Unknown or changed listing profile. Rebuild and review this workflow.",
+        )
     if workflow.permissions.resource_hosts and not workflow.single_page_listing:
         raise WorkflowValidationError(
             FailureCategory.PERMISSION,

@@ -25,6 +25,7 @@ from playwright.async_api import Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.browser_policy import (
     BrowserBoundary,
     BrowserViolation,
@@ -361,9 +362,24 @@ class PlaywrightReplayEngine:
                         render_url_template(workflow.steps[0].url, inputs),
                         self._evaluation_html,
                     )
+                reads = None
+                if workflow.permissions.read_profile and evaluation_page is None:
+                    paging = workflow.steps[-1].paging
+                    batches = (
+                        inputs.get(paging.max_pages_input, paging.max_pages)
+                        if paging and "count" in inputs
+                        else 1
+                    )
+                    reads = listing_reads.start_session(
+                        workflow.permissions.read_profile,
+                        workflow.steps[0].url,
+                        playwright.request,
+                        batches,
+                    )
                 boundary = BrowserBoundary(
                     workflow.permissions.allowed_domains,
                     evaluation_page=evaluation_page,
+                    reads=reads,
                     listing=workflow.single_page_listing,
                     resource_hosts=tuple(workflow.permissions.resource_hosts),
                 )
@@ -867,7 +883,7 @@ async def execute_steps(
                         f"steps.{step.id}.url",
                         violation.message,
                     )
-                if plan or workflow.listing_limit:
+                if plan or workflow.listing_limit or workflow.permissions.read_profile:
                     if boundary is None:
                         raise PagingPermissionError(
                             f"steps.{step.id}", "Collection needs a protected browser."
@@ -935,9 +951,16 @@ async def execute_steps(
                         page_evidence,
                         inputs.get(step.paging.max_pages_input, step.paging.max_pages),
                         count=inputs.get("count") if step.paging.mode else None,
+                        reads=boundary.reads if boundary else None,
                     )
                 else:
                     outputs[step.id] = await extract_records(page, step, workflow.outputs[step.id])
+                    if (
+                        boundary
+                        and boundary.reads
+                        and not boundary.reads.covers(outputs[step.id], step.record.fields)
+                    ):
+                        boundary.deny("listing_response")
             elif step.action is StepAction.FOR_EACH:
                 from browser_to_mcp.inventory.traversal import Traversal
 

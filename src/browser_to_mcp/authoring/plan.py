@@ -158,6 +158,7 @@ def build_workflow(
     outputs: dict,
     *,
     resource_hosts: list[ResourceHost] | None = None,
+    read_profile: str | None = None,
 ) -> LoadedWorkflow:
     raw = dict(
         name=name,
@@ -165,7 +166,11 @@ def build_workflow(
         version=1,
         risk="read_only",
         manifest={"version": 1},
-        permissions={"allowed_domains": domains, "resource_hosts": resource_hosts or []},
+        permissions={
+            "allowed_domains": domains,
+            "resource_hosts": resource_hosts or [],
+            "read_profile": read_profile,
+        },
         inputs=inputs,
         steps=steps,
         outputs=outputs,

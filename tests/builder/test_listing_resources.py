@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -16,7 +17,17 @@ from browser_to_mcp.replay import replay_workflow
 
 TITLES = [f"Role {i}" for i in range(1, 21)]
 CARDS = "".join(f"<article>{title}</article>" for title in TITLES)
-SCRIPT = {"host": "localhost", "resource_type": "script"}
+
+
+def script(url):
+    return {
+        "host": "localhost",
+        "resource_type": "script",
+        "script_url_sha256": sha256(url.encode()).hexdigest(),
+    }
+
+
+SCRIPT = script("https://assets.example/site.js")
 STYLE = {"host": "localhost", "resource_type": "stylesheet"}
 PLAN = {
     "status": "draft",
@@ -94,6 +105,7 @@ def test_script_needs_exact_grant_and_stays_scoped_on_replay(store, catalog_site
             f'<link rel="stylesheet" href="{cdn}/never.css">'
             '<main id="roles" class="vacancy-list"></main>'
             f'<script src="{cdn}/populate.js"></script>'
+            f'<script src="{cdn}/unreviewed.js"></script>'
             '<script src="https://unrelated.invalid/never.js"></script>'
         )
         outside.script = (
@@ -101,16 +113,19 @@ def test_script_needs_exact_grant_and_stays_scoped_on_replay(store, catalog_site
         )
         denied = start(store, base)
         assert denied["error"]["code"] == "listing_not_ready"
-        assert SCRIPT | {"method": "GET"} in denied["blocked_resources"]
+        approved_script = script(cdn + "/populate.js")
+        assert approved_script | {"method": "GET"} in denied["blocked_resources"]
         assert not denied["artifact"] and not outside.hits
-        approved = start(store, base, SCRIPT)
+        approved = start(store, base, approved_script)
         assert STYLE | {"method": "GET"} in approved["blocked_resources"]
-        assert {**SCRIPT, "host": "unrelated.invalid", "method": "GET"} in approved[
-            "blocked_resources"
-        ]
+        assert {
+            **script("https://unrelated.invalid/never.js"),
+            "host": "unrelated.invalid",
+            "method": "GET",
+        } in approved["blocked_resources"]
         permissions = check_titles(store, approved, tmp_path)
         assert permissions.allowed_domains == ["127.0.0.1"]
-        assert [r.model_dump() for r in permissions.resource_hosts] == [SCRIPT]
+        assert [r.model_dump() for r in permissions.resource_hosts] == [approved_script]
         assert outside.hits == ["/populate.js"] * 3
         assert store.read(denied["id"]) == denied
 
@@ -149,6 +164,7 @@ def test_unapproved_method_remains_fatal_even_with_a_host_grant(store, catalog_s
 @pytest.mark.parametrize(
     "change",
     [
+        {"script_url_sha256": None},
         {"host": "*.assets.example"},
         {"host": "https://assets.example"},
         {"host": "assets.example:80"},
@@ -223,7 +239,7 @@ def test_grant_has_no_subdomains_navigation_custom_port_or_redirects(url, kind, 
     from browser_to_mcp.browser_policy import BrowserBoundary
     from browser_to_mcp.resources import ResourceHost
 
-    grant = ResourceHost(host="assets.example", resource_type="script")
+    grant = ResourceHost(**(SCRIPT | {"host": "assets.example"}))
     boundary = BrowserBoundary(["page.example"], listing=True, resource_hosts=(grant,))
     boundary.page = SimpleNamespace(main_frame=object(), url="https://page.example/")
     request = SimpleNamespace(

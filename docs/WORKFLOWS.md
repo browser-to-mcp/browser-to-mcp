@@ -227,6 +227,27 @@ limit. A broken page fails the call without returning a partial list.
 
 Leave the site running to [test and publish](TOOL_LIBRARY.md), or stop it with Ctrl+C.
 
+## Reviewed public searches
+
+For a regular array task with no URL inputs or extra grants, the builder checks
+the exact page against the [reviewed rules](../src/browser_to_mcp/listing_reads/__init__.py).
+It pins a matching rule in `permissions.read_profile`. Use `dry-run` to see
+its hosts and methods. A changed rule requires a fresh build and review.
+
+The first rule covers [Micro1 expert roles](https://www.micro1.ai/experts/opportunities).
+Its [listing code](https://github.com/sahil-micro1/static-website/blob/19cd2b3e2a877943d57b8d46988f8ddebe11f698/src/experts/opportunities.js#L212-L225)
+requests 18 jobs at a time. Include the full title as text from `.jobs_name`.
+The output field can be named `title`, `name` or `role`. Preview and replay
+check these values against the search response in display order.
+Use a scroll task with a stable unique key and
+call it with `{"count":20}` for the first 20 distinct results. Check
+`collection.stop_reason`. Reaching the requested count proves only a subset.
+
+To support another site, verify the public operation in the site's code or
+documentation. Add a versioned rule with exact requests, pinned scripts,
+a batch limit and response checks. Include local tests for ordered rows and
+blocked requests at the receiver. Workflow authors cannot add operations.
+
 ## Read a requested number of results
 
 For a public listing that appends rows, the caller chooses how many unique

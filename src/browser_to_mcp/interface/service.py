@@ -295,6 +295,7 @@ class Interface:
             or job["revision"] != args["revision"]
             or job["error"]["code"]
             not in {"task_missing_data", "listing_not_ready", "preview_failed"}
+            or job.get("read_profile")
             or resource not in job.get("blocked_resources", [])
             or resource["method"] != "GET"
         ):
@@ -309,7 +310,7 @@ class Interface:
             }
         if args.get("approve") is not True:
             raise InterfaceError("Review the host and request type before retrying.")
-        grants.append({"host": resource["host"], "resource_type": resource["resource_type"]})
+        grants.append({k: v for k, v in resource.items() if k != "method"})
         # A dashboard retry never spends another provider budget automatically.
         return dispatch(
             self.jobs,

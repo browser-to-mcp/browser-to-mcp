@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.authoring.plan import AuthoringError
 from browser_to_mcp.browser_policy import SECRET_VALUE, safe_url
 from browser_to_mcp.jobs.candidate import ASSIGNMENT
@@ -72,16 +73,9 @@ def safe_observation(snapshot, base_url):
 
 async def generate_phase(context, job, *, provider: DraftProvider | None = None):
     store, job_id = context.store, context.job_id
-    task, _ = check_task(json.loads(store.read_artifact(job_id, "input")))
+    task = store.read_task(job)
     if task.shape is None:
-        if not job.get("output_shape"):
-            return "output_shape", "generate"
-        task, _ = check_task(
-            {
-                **task.model_dump(),
-                "shape": job["output_shape"],
-            }
-        )
+        return "output_shape", "generate"
     client = job.get("generation", "provider") == "client"
     if not client:
         provider = provider or provider_from_environment()
@@ -114,6 +108,12 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         proposal_schema=schema,
         untrusted_page=observation,
     )
+    if task.read_profile:
+        selector = listing_reads.lookup(task.start_url).title_selector
+        task_context["instructions"] += (
+            f" Include the full listing title as a text field using selector {selector!r}. "
+            "Use the requested field name. Do not split the title."
+        )
     if client:
         store.save_context(
             job_id,
@@ -195,6 +195,8 @@ async def _check_draft(context, task, loaded, data, observation, *, browser=None
     checks = ["schema", "policy", "compiler", "first_page_preview"]
     if groups:
         checks.append("sampled_row_coverage")
+    if task.read_profile:
+        checks.append("reviewed_response")
     return checks, preview
 
 

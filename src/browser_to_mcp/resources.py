@@ -1,9 +1,10 @@
 """Exact, reviewed subresource permissions for read-only listings."""
 
+from hashlib import sha256
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ResourceHost(BaseModel):
@@ -14,6 +15,16 @@ class ResourceHost(BaseModel):
         pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$",
     )
     resource_type: Literal["stylesheet", "script", "font", "image", "media", "xhr", "fetch"]
+
+    script_url_sha256: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def exact_script(self):
+        if (self.resource_type == "script") != bool(self.script_url_sha256):
+            raise ValueError("Script permissions require one exact observed URL fingerprint.")
+        return self
 
     @field_validator("host")
     @classmethod
@@ -37,7 +48,8 @@ def listing_resource(url: str, kind: str, page_url: str) -> ResourceHost | None:
             )
         ):
             return None
-        return ResourceHost(host=parsed.hostname, resource_type=kind)
+        digest = sha256(url.encode()).hexdigest() if kind == "script" else None
+        return ResourceHost(host=parsed.hostname, resource_type=kind, script_url_sha256=digest)
     except ValueError:
         return None
 

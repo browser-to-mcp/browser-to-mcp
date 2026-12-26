@@ -8,6 +8,7 @@ import json
 import sys
 from pathlib import Path
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.authoring.command import run_author
 from browser_to_mcp.chromium import ChromiumLaunchError, check_chromium
 from browser_to_mcp.connect import add_connect_parser, run_connect
@@ -258,6 +259,15 @@ def _dry_run(path: Path) -> int:
                 **(
                     {"resource_hosts": workflow_contract["permissions"]["resource_hosts"]}
                     if loaded.workflow.permissions.resource_hosts
+                    else {}
+                ),
+                **(
+                    {
+                        "read_profile": listing_reads.describe(
+                            loaded.workflow.permissions.read_profile
+                        )
+                    }
+                    if loaded.workflow.permissions.read_profile
                     else {}
                 ),
                 "inputs": workflow_contract["inputs"],

@@ -100,6 +100,7 @@ class Permissions(StrictModel):
     """Capabilities granted to a workflow before browser execution."""
 
     allowed_domains: list[str] = Field(min_length=1)
+    read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
     resource_hosts: list[ResourceHost] = Field(
         default_factory=list, max_length=16, exclude_if=lambda value: not value
     )

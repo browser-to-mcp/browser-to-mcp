@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit, urlunsplit
 
 from pydantic import Field, StrictBool, ValidationError, model_validator
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.authoring.plan import bind_input, build_workflow, step_fields
 from browser_to_mcp.browser_policy import SECRET_NAME, SECRET_VALUE, request_violation
 from browser_to_mcp.inventory.contracts import (
@@ -66,6 +67,7 @@ class TaskRequest(ClosedModel):
     start_url: str = Field(min_length=1, max_length=4096)
     description: str = Field(min_length=1, max_length=4000)
     allowed_domains: list[str] = Field(min_length=1, max_length=16)
+    read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
     resource_hosts: list[ResourceHost] = Field(
         default_factory=list, max_length=16, exclude_if=lambda value: not value
     )
@@ -142,10 +144,24 @@ class TaskRequest(ClosedModel):
             raise ValueError("A single record cannot page or allow an empty list.")
         if self.shape is None and (self.max_pages > 1 or self.allow_empty):
             self.shape = "array"
+        if self.read_profile is not None and (
+            not self.supports_profile()
+            or not listing_reads.matches(self.read_profile, self.start_url)
+        ):
+            raise ValueError("The requested read profile does not match this listing.")
         text = self.model_dump_json()
         if SECRET_VALUE.search(text) or ASSIGNMENT.search(text):
             raise ValueError("Supply public task data only.")
         return self
+
+    def supports_profile(self):
+        return (
+            self.shape == "array"
+            and not self.inputs
+            and not self.inventory
+            and not self.resource_hosts
+            and (self.max_pages == 1 or self.paging_mode == "scroll")
+        )
 
 
 def _inventory_fields(scope):
@@ -161,7 +177,7 @@ def _inventory_fields(scope):
     }
 
 
-def check_task(value) -> tuple[TaskRequest, bytes]:
+def check_task(value, *, automatic=False) -> tuple[TaskRequest, bytes]:
     try:
         if isinstance(value, dict) and value.get("inventory") is not None:
             scope = InventoryScope.model_validate(value["inventory"])
@@ -190,6 +206,9 @@ def check_task(value) -> tuple[TaskRequest, bytes]:
         ):
             value = {"max_items": MAX_LISTING_ROWS} | value
         task = TaskRequest.model_validate(value)
+        if automatic and task.supports_profile():
+            if profile := listing_reads.lookup(task.start_url):
+                task.read_profile = profile.key
         data = json.dumps(
             task.model_dump(mode="json", exclude={"inventory"} if not task.inventory else set()),
             sort_keys=True,
@@ -433,6 +452,7 @@ def make_candidate(task: TaskRequest, response: str):
             inputs,
             outputs,
             resource_hosts=task.resource_hosts,
+            read_profile=task.read_profile,
         )
         # The same normalization and credential checks as manually supplied job drafts.
         return check_candidate(

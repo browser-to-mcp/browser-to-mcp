@@ -29,14 +29,24 @@ restricts the MCP server itself still applies. Keep the browser sandbox enabled.
 
 ### Upgrading the CLI
 
-Run `npm install -g browser-to-mcp@latest` and restart Codex. With the same
-Node executable and npm installation path, both servers pick up the new
-package. Existing sessions keep running their original version. You don't
-need to run `init`, republish tools or reconnect on each upgrade.
+Run `npm install -g browser-to-mcp@latest` from any folder. **Fully quit and
+reopen Codex** once npm finishes. Running sessions keep their existing servers.
 
-**One-time migration for older connections.** After installing the new CLI,
-preview the change from the original project folder. Use the same directory
-flags and browser cache settings as before. For custom locations, pass
+With install scripts enabled, the global installer checks the active Codex
+profile for existing Browser to MCP entries. It can prepare the Python runtime
+and use the Codex CLI to switch recognized older connections to the npm launcher.
+It keeps the existing jobs, library, trace and browser cache paths. It never
+registers a missing server. Fresh installs still use `browser-to-mcp connect codex`.
+
+Managed connections follow later upgrades at the same Node and npm paths.
+You don't need to rerun `init` or republish workflows. Interactive terminals
+show a restart reminder. Silent or headless installs can hide it.
+
+**If migration was skipped or failed**, run `browser-to-mcp connect codex --check`
+in the original project folder with the original directory flags and browser
+cache settings. This also works if you used `--ignore-scripts` or npm blocked
+install scripts. For `current`, restart Codex. For `migrate`, preview the
+change below. For custom locations, pass
 `--jobs-directory`, `--library-directory` or `--trace-dir` on both commands.
 
 ```bash

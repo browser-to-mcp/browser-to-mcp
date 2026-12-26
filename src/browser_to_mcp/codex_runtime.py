@@ -23,6 +23,12 @@ def _runtime_path(previous: str | None) -> Path | None:
     return old
 
 
+def runtime_version(command: str | None) -> str | None:
+    binary = _runtime_path(command)
+    match = _RUNTIME.fullmatch(binary.parent.parent.name) if binary else None
+    return match[1] if match else None
+
+
 def same_install(previous: str | None) -> bool:
     """A matching version string alone never authorizes an automatic migration."""
     new = Path(sys.executable)
@@ -31,9 +37,16 @@ def same_install(previous: str | None) -> bool:
     old = _runtime_path(previous)
     owner = new.parent.parent.parent
     root = owner.parent if re.fullmatch(r"managed-[0-9a-f]{24}", owner.name) else owner
+    # macOS can normalize /var to /private/var for the Python executable.
+    # Accept only the configured spelling of this same private runtime home.
+    homes = {owner, root}
+    if override := os.environ.get("BROWSER_TO_MCP_HOME"):
+        home = Path(override)
+        if home.is_absolute() and not home.is_symlink() and home.resolve() == root:
+            homes.add(home)
     return (
         old is not None
-        and old.parent.parent.parent in {owner, root}
+        and old.parent.parent.parent in homes
         and old.parent.parent.name != ".."
         and not old.parent.parent.is_symlink()
         and not old.parent.is_symlink()
@@ -61,11 +74,10 @@ def diagnose(entry: dict, desired: dict, version: str | None) -> dict:
     missing = None
     binary = _runtime_path(command)
     if binary:
-        match = _RUNTIME.fullmatch(binary.parent.parent.name)
-        configured = match[1] if match else None
+        configured = runtime_version(command)
         if same_install(command):
             configured_path = str(binary)
-        if match or configured_path:
+        if configured or configured_path:
             missing = not (binary.is_file() and os.access(binary, os.X_OK))
     elif (
         command == desired["command"]

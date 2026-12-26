@@ -221,19 +221,28 @@ def _add(name: str, item: dict) -> None:
     _codex("add", name, *options, "--", item["command"], *item["args"])
 
 
-def _apply(pending: dict, existing: dict) -> None:
+def _apply(pending: dict, existing: dict, *, verify_saved: bool = False) -> None:
     """Restore earlier changes if a later registration fails."""
     changed = []
     try:
         for name, item in pending.items():
+            attempted = False
+            if verify_saved and not _matches_saved_entry(name, existing[name]["transport"]):
+                raise CodexError("Codex registration changed during upgrade.")
+            attempted = True
             _add(name, item)
+            if verify_saved and not _matches_saved_entry(name, item):
+                raise CodexError("Codex did not save the expected registration.")
             changed.append(name)
     except CodexError:
         # A timed-out Codex process may already have saved its change.
-        if _matches_saved_entry(name, item):
+        if attempted and _matches_saved_entry(name, item):
             changed.append(name)
         incomplete = False
         for name in reversed(changed):
+            if verify_saved and not _matches_saved_entry(name, pending[name]):
+                incomplete = True
+                continue
             try:
                 if name in existing:
                     _add(name, existing[name]["transport"])

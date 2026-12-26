@@ -60,9 +60,10 @@ Use a temporary job and save nothing.” Include the URL. The
 [temporary preview](docs/AUTHORING.md#temporary-reads) checks one static page
 without keeping a workflow.
 
-To upgrade a global install, run `npm install -g browser-to-mcp@latest` and
-restart Codex. If you connected with an older release, check the
-[one-time migration](docs/README.md#upgrading-the-cli) after installing the update.
+To upgrade, run `npm install -g browser-to-mcp@latest`, then **fully quit and
+reopen Codex**. The global install script migrates recognized older Codex
+connections automatically. If install scripts are disabled or the installer
+reports a conflict, follow the [upgrade guide](docs/README.md#upgrading-the-cli).
 
 For the optional dashboard, run `browser-to-mcp ui` and open its private URL.
 First use downloads missing

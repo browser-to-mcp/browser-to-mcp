@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -25,19 +26,28 @@ def command(*args, cwd, env):
     ).stdout
 
 
-def install(package, prefix, version, env):
+def copy_package(tmp_path):
+    package = tmp_path / "package"
+    shutil.copytree(CLI / "dist", package / "dist")
+    shutil.copyfile(CLI / "package.json", package / "package.json")
+    (package / "scripts").mkdir()
+    shutil.copy(CLI / "scripts/postinstall.mjs", package / "scripts")
+    return package
+
+
+def install(package, prefix, version, env, *, scripts=False, local=False):
     # Give the same tested bundle distinct versions without editing the checkout.
     for path in (package / "package.json", package / "dist/engine/manifest.json"):
         data = json.loads(path.read_text())
         path.write_text(json.dumps({**data, "version": version}))
     name = command("npm", "pack", "--ignore-scripts", "--silent", cwd=package, env=env).strip()
-    command(
+    return command(
         "npm",
         "install",
         "--prefix",
         prefix,
-        "--global",
-        "--ignore-scripts",
+        *(["--global"] if not local else []),
+        *(["--foreground-scripts", "--ignore-scripts=false"] if scripts else ["--ignore-scripts"]),
         "--offline",
         "--no-audit",
         "--no-fund",
@@ -72,9 +82,7 @@ async def session(entry, cwd, env):
 
 
 def test_upgrade_in_place(tmp_path):
-    package = tmp_path / "package"
-    shutil.copytree(CLI / "dist", package / "dist")
-    shutil.copyfile(CLI / "package.json", package / "package.json")
+    package = copy_package(tmp_path)
     project = tmp_path / "original project"
     project.mkdir()
     prefix = tmp_path / "npm prefix"
@@ -177,3 +185,98 @@ def test_upgrade_in_place(tmp_path):
     if original is not None:
         assert config_file.read_bytes() == original
     assert source.exists() and plan.exists()
+
+
+def test_global_postinstall_migrates_only_known_legacy_servers(tmp_path, capfd):
+    package = copy_package(tmp_path)
+    prefix = tmp_path / "global prefix"
+    profile = tmp_path / "codex"
+    profile.mkdir()
+    config = profile / "config.toml"
+    home = tmp_path / "my runtime"
+    env = {
+        **os.environ,
+        "CI": "true",
+        "CODEX_HOME": str(profile),
+        "BROWSER_TO_MCP_HOME": str(home),
+        "BROWSER_TO_MCP_UV": shutil.which("uv"),
+    }
+
+    def upgrade(version, **options):
+        capfd.readouterr()
+        install(package, prefix, f"0.0.1-alpha.{version}", env, scripts=True, **options)
+        return capfd.readouterr().err
+
+    # Fresh install, then a user with a working legacy setup in another folder.
+    upgrade(7)
+    assert not config.exists() and not home.exists()
+    home.mkdir(mode=0o700)
+    legacy = home / "0.0.1-alpha.7-linux-x64-0123456789abcdef"
+    (legacy / "bin").mkdir(parents=True)
+    (legacy / ".browser-to-mcp-managed").touch()
+    old = legacy / "bin/browser-to-mcp"
+    old.write_text("legacy placeholder")
+    project = tmp_path / "my project"
+    project.mkdir()
+    workflow = project / "example.yaml"
+    workflow.write_text("private workflow")
+    original = f'''[mcp_servers.unrelated]
+command = "leave-me-alone"
+
+[mcp_servers.browser-to-mcp]
+command = "{old}"
+args = ["library", "--directory", "{project}/tools", "server", "--trace-dir", "{project}/logs"]
+
+[mcp_servers.browser-to-mcp-jobs]
+command = "{old}"
+args = ["jobs", "--directory", "{project}/jobs", "server"]
+env.PLAYWRIGHT_BROWSERS_PATH = "{project}/cache"
+'''
+    config.write_text(original)
+    upgrade(8, local=True)
+    install(package, prefix, "0.0.1-alpha.9", env)
+    assert config.read_text() == original and not list(home.glob("managed-*"))
+
+    # A failed runtime bootstrap must not strand a working Codex installation.
+    broken = {**env, "BROWSER_TO_MCP_UV": str(tmp_path / "missing")}
+    install(package, prefix, "0.0.1-alpha.9.1", broken, scripts=True)
+    assert "connect codex --check" in capfd.readouterr().err
+    assert config.read_text() == original and old.exists()
+
+    conflict = original + 'env.SECRET_SETTING = "never-print-this"\n'
+    config.write_text(conflict)
+    warnings = upgrade(10)
+    assert "connect codex --check" in warnings and "never-print-this" not in warnings
+    assert config.read_text() == conflict
+    config.write_text(original)
+    notice = upgrade(11)
+    if not shutil.which("codex"):
+        # Minimal CI images lack Codex. Unit tests also cover the migration with a fake CLI.
+        assert "connect codex --check" in notice and config.read_text() == original
+        return
+
+    assert "Fully quit and reopen Codex" in notice
+    migrated = config.read_bytes()
+    entries = tomllib.loads(migrated.decode())["mcp_servers"]
+    assert entries["unrelated"] == {"command": "leave-me-alone"}
+    for name, before in tomllib.loads(original)["mcp_servers"].items():
+        if name == "unrelated":
+            continue
+        server = entries[name]
+        assert Path(server["command"]).name == "node"
+        expected = [str(prefix / "lib/node_modules/browser-to-mcp/dist/index.js"), *before["args"]]
+        if name.endswith("-jobs"):
+            expected.append("--managed")
+        assert server["args"] == expected
+        assert server["env"] == {**before.get("env", {}), "BROWSER_TO_MCP_HOME": str(home)}
+    assert "Fully quit and reopen Codex" in upgrade(12)
+    assert config.read_bytes() == migrated
+    assert workflow.read_text() == "private workflow" and old.read_text() == "legacy placeholder"
+
+    async def verify():
+        for name in ("browser-to-mcp", "browser-to-mcp-jobs"):
+            async with session(entries[name], tmp_path, env) as client:
+                tools = (await client.list_tools()).tools
+                assert bool(tools) == name.endswith("-jobs")
+
+    asyncio.run(verify())

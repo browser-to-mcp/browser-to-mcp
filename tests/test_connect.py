@@ -9,7 +9,9 @@ from unittest.mock import Mock
 import pytest
 
 from browser_to_mcp.cli import build_parser, run
-from browser_to_mcp.connect import mcp_servers
+from browser_to_mcp.codex_runtime import same_install
+from browser_to_mcp.codex_upgrade import migrate
+from browser_to_mcp.connect import CodexError, mcp_servers
 
 
 @pytest.fixture
@@ -445,3 +447,108 @@ def test_current_launcher_reports_target_and_detects_missing_script(
         assert report["configured_version"] == report["expected_version"] == "0.0.1-alpha.8"
         assert report["configured_executable"] == report["expected_executable"] == str(engine)
         assert report["missing_executable"] is missing
+
+
+@pytest.mark.parametrize("only", ["browser-to-mcp", "browser-to-mcp-jobs", None])
+def test_install_migrates_only_existing_servers(tmp_path, legacy_entries, codex, only):
+    if only:
+        legacy_entries = {only: legacy_entries[only]}
+    save_profile(tmp_path, legacy_entries)
+    fake_profile(codex, legacy_entries)
+    execute = codex.side_effect
+
+    def save(argv, **kwargs):
+        result = execute(argv, **kwargs)
+        if argv[2] == "add":
+            split = argv.index("--")
+            env = dict(pair.split("=", 1) for pair in argv[5:split:2])
+            legacy_entries[argv[3]]["transport"] = dict(
+                type="stdio", command=argv[split + 1], args=argv[split + 2 :], env=env
+            )
+            save_profile(tmp_path, legacy_entries)
+        return result
+
+    codex.side_effect = save
+    assert migrate() == "migrated"
+    assert migrate() == "current"
+    writes = [c.args[0][3] for c in codex.call_args_list if c.args[0][2] == "add"]
+    assert writes == list(legacy_entries)
+    for item in legacy_entries.values():
+        server = item["transport"]
+        assert server["command"] == "/bin/node"
+        assert server["env"]["PLAYWRIGHT_BROWSERS_PATH"] == str(tmp_path / "browser cache")
+        assert server["env"]["BROWSER_TO_MCP_HOME"] == str(tmp_path / "runtime home")
+
+
+@pytest.mark.parametrize("change", ["marker", "args", "env", "settings", "symlink", "concurrent"])
+def test_install_aborts_before_changes_to_either_entry(tmp_path, legacy_entries, codex, change):
+    config = tmp_path / "config.toml"
+    jobs = legacy_entries["browser-to-mcp-jobs"]["transport"]
+    if change == "marker":
+        (Path(jobs["command"]).parents[1] / ".browser-to-mcp-managed").unlink()
+    elif change == "args":
+        jobs["args"].append("--unexpected")
+    elif change == "env":
+        jobs["env"]["OTHER"] = "private"
+    save_profile(tmp_path, legacy_entries)
+    if change == "settings":
+        config.write_text(config.read_text() + "required = true\n")
+    elif change == "symlink":
+        config.symlink_to(config.rename(tmp_path / "other.toml"))
+
+    fake_profile(codex, legacy_entries)
+    execute = codex.side_effect
+
+    def inspect(argv, **kwargs):
+        if change == "concurrent" and argv[2] == "list":
+            config.write_text(config.read_text() + "# changed while reading\n")
+        return execute(argv, **kwargs)
+
+    codex.side_effect = inspect
+    with pytest.raises(CodexError):
+        migrate()
+    assert all(c.args[0][2] in {"list", "get"} for c in codex.call_args_list)
+
+
+@pytest.mark.parametrize("failure", ["error", "missing_write", "user_edit"])
+def test_install_rolls_back_only_its_own_changes(tmp_path, legacy_entries, codex, failure):
+    original = (tmp_path / "config.toml").read_bytes()
+    fake_profile(codex, legacy_entries)
+    execute = codex.side_effect
+    updated = dict(legacy_entries)
+
+    def apply(argv, **kwargs):
+        if argv[2] == "add":
+            if argv[3] == "browser-to-mcp-jobs":
+                if failure == "missing_write":
+                    return subprocess.CompletedProcess(argv, 0, "")
+                if failure == "user_edit":
+                    (tmp_path / "config.toml").write_text("# user edit\n")
+                raise subprocess.CalledProcessError(1, argv)
+            split = argv.index("--")
+            updated[argv[3]] = {
+                "transport": {
+                    "command": argv[split + 1],
+                    "args": argv[split + 2 :],
+                    "env": dict(pair.split("=", 1) for pair in argv[5:split:2]),
+                }
+            }
+            save_profile(tmp_path, updated)
+        return execute(argv, **kwargs)
+
+    codex.side_effect = apply
+    with pytest.raises(CodexError):
+        migrate()
+    assert (tmp_path / "config.toml").read_bytes() == (
+        b"# user edit\n" if failure == "user_edit" else original
+    )
+
+
+def test_matching_runtime_home_alias_must_be_configured(tmp_path, monkeypatch, legacy_entries):
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    old = Path(legacy_entries["browser-to-mcp"]["transport"]["command"])
+    alternate = str(alias / old.relative_to(tmp_path))
+    assert not same_install(alternate)
+    monkeypatch.setenv("BROWSER_TO_MCP_HOME", str(alias / "runtime home"))
+    assert same_install(alternate)

@@ -19,6 +19,16 @@ recorder, task builder, dashboard, version library, or MCP servers. Examples
 include a request reaching an unapproved domain, a secret appearing in a trace,
 or an unreviewed draft becoming callable through the published library.
 
+## Global npm upgrades
+
+The global install hook checks the active Codex profile for Browser to MCP.
+It can download the locked runtime dependencies and invoke the Codex CLI to
+migrate existing, recognized server launchers. It checks saved settings before
+each change and verifies the result. Custom or disabled entries stop migration.
+The hook does not launch a browser, publish tools or approve workflows.
+Use `npm install -g --ignore-scripts browser-to-mcp@latest` to skip the hook
+and [review the migration manually](docs/README.md#upgrading-the-cli).
+
 ## Browser access
 
 Use only public, non-sensitive pages you have permission to automate. Review

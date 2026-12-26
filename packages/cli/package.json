@@ -31,10 +31,12 @@
     "x64"
   ],
   "files": [
-    "dist"
+    "dist",
+    "scripts/postinstall.mjs"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "postinstall": "node scripts/postinstall.mjs",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",

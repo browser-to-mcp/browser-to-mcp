@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import AsyncExitStack
+from time import monotonic
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
@@ -17,6 +18,7 @@ from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.records import cancellable_page_operation, extract_records
 from browser_to_mcp.structured_outputs import validate_record_output
+from browser_to_mcp.verification.completeness import Verification, listing_report
 
 from .candidate import ASSIGNMENT, check_candidate
 from .models import JobError
@@ -140,6 +142,7 @@ class JobBrowser:
     def __init__(self, context, page, boundary, *, listing=False, static=False):
         self._listing, self._static = listing, static
         self._noted = ()
+        self.verification: dict[str, Verification] = {}
         self._context, self._page, self._boundary = context, page, boundary
 
     async def _call(self, operation):
@@ -196,8 +199,21 @@ class JobBrowser:
 
     async def preview(self, workflow, *, sampled_groups=None):
         """Validate the proposed fields on this page using the normal fixed extractor."""
+        started = monotonic()
         if workflow.inventory:
-            await self._preview_inventory(workflow)
+            inspected = await self._preview_inventory(workflow)
+            self.verification["result"] = Verification(
+                stage="preview",
+                scope="inventory",
+                inspected=inspected,
+                returned=1,
+                stop_reason="preview",
+                evidence="preview_only",
+                request_satisfied=None,
+                source_exhausted=None,
+                duration_seconds=monotonic() - started,
+                method="playwright",
+            )
             return
         step = workflow.steps[-1]
         # In-place snapshots cap the initial rows at max_items. Only replay advances
@@ -216,6 +232,19 @@ class JobBrowser:
             raise JobError("listing_incomplete")
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
         self._check_sample(checked)
+        item = not isinstance(checked, list)
+        size = 1 if item else len(checked)
+        self.verification[step.id] = listing_report(
+            step=workflow.steps[-1],
+            inputs={},
+            inspected=1 if item else len(raw),
+            returned=size,
+            reason="preview",
+            seconds=monotonic() - started,
+            unique=size if step.record.duplicates != "keep" else None,
+            preview=True,
+            item=item,
+        )
         return checked
 
     def _check_sample(self, checked):
@@ -260,3 +289,4 @@ class JobBrowser:
         if product["category"] != first["name"]:
             raise JobError("preview_failed")
         self._check_sample(product)
+        return len(rows)

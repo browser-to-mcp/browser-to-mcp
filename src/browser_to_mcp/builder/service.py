@@ -140,7 +140,9 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
     )
     store.set_stage(job_id, "check_draft")
     loaded, data = make_candidate(task, content)
-    checks, _ = await _check_draft(context, task, loaded, data, observation, browser=browser)
+    checks, _, verification = await _check_draft(
+        context, task, loaded, data, observation, browser=browser
+    )
     provider_name = getattr(provider, "name", "controlled")
     api_provider = provider_name == "openai"
     store.record_report(
@@ -158,6 +160,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
             output_microusd_per_million=getattr(provider, "output_rate", None),
             cost_basis="configured_rates" if api_provider else "local_no_api",
             checks=checks,
+            verification=verification,
         ),
     )
     return "review"
@@ -197,7 +200,7 @@ async def _check_draft(context, task, loaded, data, observation, *, browser=None
         checks.append("sampled_row_coverage")
     if task.read_profile:
         checks.append("reviewed_response")
-    return checks, preview
+    return checks, preview, browser.verification
 
 
 async def check_client_proposal(context, job):
@@ -209,7 +212,7 @@ async def check_client_proposal(context, job):
     store.set_stage(job_id, "check_draft")
     started = monotonic()
     temporary = job.get("temporary", False)
-    checks, preview = await _check_draft(
+    checks, preview, verification = await _check_draft(
         context, task, loaded, data, saved["untrusted_page"], temporary=temporary
     )
     store.record_report(
@@ -223,6 +226,7 @@ async def check_client_proposal(context, job):
             cost_basis="external_client",
             browser_seconds=saved["browser_seconds"] + monotonic() - started,
             checks=checks,
+            verification=verification,
         ),
     )
     return ("preview", preview) if temporary else "review"

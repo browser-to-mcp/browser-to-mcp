@@ -62,6 +62,19 @@ def replay(store, result, tmp_path):
     return run.outputs["result"]
 
 
+def test_preview_counts_eighteen_rows_but_only_seventeen_distinct_products(store, catalog_site):
+    site, base = catalog_site
+    duplicate = listing(1).split(">", 1)[1]
+    site.markup = listing(17).replace("</main>", duplicate)
+    ready = finish(store, start(store, base, limit=20))
+    assert ready["state"] == "ready_for_review"
+    report = ready["report"]["verification"]["result"]
+    assert report["inspected"] == 18
+    assert report["unique_records"] == report["returned"] == 17
+    assert report["stage"] == "preview" and report["request_satisfied"] is None
+    assert report["source_exhausted"] is None and report["requested_count"] is None
+
+
 def test_visible_children_and_later_siblings_survive_deep_branches(store, catalog_site, tmp_path):
     site, base = catalog_site
     site.markup = (

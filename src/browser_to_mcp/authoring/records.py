@@ -6,6 +6,7 @@ import sys
 from browser_to_mcp.authoring.plan import AuthoringError, build_workflow, step_fields
 from browser_to_mcp.browser_policy import SECRET_VALUE
 from browser_to_mcp.models import (
+    MAX_LISTING_ROWS,
     RecordExtraction,
     RecordField,
     StructuredOutput,
@@ -54,13 +55,15 @@ async def configure_records(session, prompt, kind, name, description):
     rows = await _pick_candidate(session, prompt, "row", minimum=2 if kind == "array" else 1)
     maximum = 1
     if kind == "array":
-        raw = await prompt("Maximum rows to read (1 to 100; blank means 50):")
+        raw = await prompt(f"Maximum rows to read (1 to {MAX_LISTING_ROWS}, blank means 50):")
         try:
             maximum = int(raw) if raw else 50
-            if not 1 <= maximum <= 100:
+            if not 1 <= maximum <= MAX_LISTING_ROWS:
                 raise ValueError
         except ValueError:
-            raise AuthoringError("records: Enter a whole row limit from 1 to 100.") from None
+            raise AuthoringError(
+                f"records: Enter a whole row limit from 1 to {MAX_LISTING_ROWS}."
+            ) from None
     properties = {}
     fields = {}
     while True:

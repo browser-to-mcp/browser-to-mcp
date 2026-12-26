@@ -293,6 +293,7 @@ def test_cancellation_preserves_trace_and_closes_context(paging_site, tmp_path, 
     [
         "zero_pages",
         "too_many_pages",
+        "too_many_items",
         "bool_pages",
         "no_deadline",
         "too_long",
@@ -321,6 +322,8 @@ def test_invalid_contracts_never_start_browser(tmp_path, monkeypatch, mutation):
         paging["max_pages"] = 0
     if mutation == "too_many_pages":
         paging["max_pages"] = 21
+    if mutation == "too_many_items":
+        data["outputs"]["products"]["max_items"] = 101
     if mutation == "bool_pages":
         paging["max_pages"] = True
     if mutation == "no_deadline":

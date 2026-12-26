@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from browser_to_mcp.inventory.contracts import ForEach, Tokens
+from browser_to_mcp.resources import ResourceHost
 
 ScalarValue = str | int | float | bool
 RecordValue = dict[str, ScalarValue | None]
@@ -99,6 +100,9 @@ class Permissions(StrictModel):
     """Capabilities granted to a workflow before browser execution."""
 
     allowed_domains: list[str] = Field(min_length=1)
+    resource_hosts: list[ResourceHost] = Field(
+        default_factory=list, max_length=16, exclude_if=lambda value: not value
+    )
     downloads: bool = False
     uploads: bool = False
     submit_forms: bool = False
@@ -421,6 +425,17 @@ class Workflow(StrictModel):
     steps: list[WorkflowStep] = Field(min_length=1)
     outputs: dict[str, OutputDefinition] = Field(min_length=1)
     success: list[SuccessAssertion] = Field(min_length=1)
+
+    @property
+    def single_page_listing(self) -> bool:
+        return (
+            len(self.steps) == 2
+            and self.steps[0].action == StepAction.GOTO
+            and self.steps[1].action == StepAction.EXTRACT_RECORDS
+            and not self.steps[1].paging
+            and getattr(self.outputs.get(self.steps[1].id), "type", None) == "array"
+            and not self.http
+        )
 
     @property
     def listing_limit(self) -> int | None:

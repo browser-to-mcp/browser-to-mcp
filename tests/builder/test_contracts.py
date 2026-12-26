@@ -18,6 +18,16 @@ def candidate(request=None, plan=None):
     )
 
 
+def test_single_page_limit_preserves_explicit_values_and_numbered_defaults():
+    request = task("http://127.0.0.1:1234", max_pages=1)
+    del request["max_items"]
+    assert candidate(request, proposal(paged=False))[0].workflow.outputs["result"].max_items == 500
+    assert check_task(request | {"max_items": 12})[0].max_items == 12
+    assert check_task(request | {"max_pages": 2})[0].max_items == 50
+    with pytest.raises(JobError):
+        check_task(request | {"max_items": 501})
+
+
 def test_user_owns_contract_and_examples_become_inputs():
     loaded, data = candidate()
     workflow = loaded.workflow

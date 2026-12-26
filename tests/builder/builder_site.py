@@ -101,7 +101,9 @@ def serve():
             if page == "1" and self.server.scenarios:
                 self.server.mode = self.server.scenarios.pop(0)
             mode = self.server.mode
-            if mode == "blocked":
+            if self.server.markup is not None:
+                body, code = self.server.markup, 200
+            elif mode == "blocked":
                 body, code = "<h1>Denied</h1>", 403
             elif mode == "login":
                 body, code = '<input type="password" value="NEVER-SEND-INPUT">', 200
@@ -171,6 +173,7 @@ def serve():
                 if mode == "external_asset":
                     body += f'<script src="{self.server.outside_url}/?token=NEVER-SEND"></script>'
                 if mode == "static_listing":
+                    body += '<noscript><iframe hidden src="/tracker"></iframe></noscript>'
                     body += f'<img src="{self.server.outside_url}/image">'
                     body += '<link rel="stylesheet" href="/asset.css">'
                     body += '<script>document.body.innerHTML = ""</script>'
@@ -191,14 +194,18 @@ def serve():
                 body += navigation
                 code = 200
             data = ("<!doctype html><html><body>" + body + "</body></html>").encode()
+            content_type = "text/html"
+            if url.path.endswith(".js") and self.server.script is not None:
+                data, content_type = self.server.script.encode(), "application/javascript"
             self.send_response(code)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", content_type + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.hits, server.mode, server.scenarios = [], "normal", []
+    server.markup = server.script = None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

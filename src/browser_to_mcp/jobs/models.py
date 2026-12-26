@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
 from browser_to_mcp.chromium import LAUNCH_MESSAGES
+from browser_to_mcp.resources import MAX_BLOCKED_RESOURCES, BlockedResource
 
 
 class State(StrEnum):
@@ -108,7 +109,16 @@ MESSAGES = {
         "size, or raise the output-token limit within your budget, then start a new attempt."
     ),
     "page_too_large": (
-        "This page is too large to inspect within the supported limits. Choose a smaller listing."
+        "The page exceeds the inspection budget even after checking for repeated rows. "
+        "Choose a more specific listing."
+    ),
+    "listing_incomplete": (
+        "The proposed rows do not cover the sampled listing. Check the results area and row "
+        "selector, or inspect the page again if it changed. No partial result was accepted."
+    ),
+    "listing_row_limit": (
+        "The page has more matching rows than max_items. Increase the requested limit "
+        "or narrow the listing. No partial result was returned."
     ),
     "preview_failed": (
         "The proposed selectors could not read the requested fields on the starting page. "
@@ -123,6 +133,10 @@ MESSAGES = {
     ),
     "task_ambiguous": (
         "The task or page is ambiguous. Describe the exact fields and choose a more specific page."
+    ),
+    "listing_not_ready": (
+        "The listing stayed empty or busy during the bounded wait. No complete list could "
+        "be verified. Review any blocked resources before starting a new attempt."
     ),
     "task_missing_data": (
         "The requested data was not found in the bounded page view. "
@@ -229,7 +243,9 @@ class BuildReport(ClosedModel):
     input_microusd_per_million: int | None = Field(default=None, ge=0)
     output_microusd_per_million: int | None = Field(default=None, ge=0)
     cost_basis: Literal["local_no_api", "configured_rates", "external_client"] = "local_no_api"
-    checks: list[Literal["schema", "policy", "compiler", "first_page_preview"]]
+    checks: list[
+        Literal["schema", "policy", "compiler", "first_page_preview", "sampled_row_coverage"]
+    ]
 
 
 class JobSnapshot(ClosedModel):
@@ -249,3 +265,6 @@ class JobSnapshot(ClosedModel):
     error: Failure | None
     artifact: Artifact | None
     report: BuildReport | None = None
+    blocked_resources: list[BlockedResource] = Field(
+        default_factory=list, max_length=MAX_BLOCKED_RESOURCES, exclude_if=lambda items: not items
+    )

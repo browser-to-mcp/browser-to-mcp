@@ -49,6 +49,13 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             "V0 accepts only read_only workflows.",
         )
 
+    if workflow.permissions.resource_hosts and not workflow.single_page_listing:
+        raise WorkflowValidationError(
+            FailureCategory.PERMISSION,
+            "permissions.resource_hosts",
+            "Extra resources require a single-page browser listing.",
+        )
+
     disallowed_capabilities = (
         "uploads",
         "submit_forms",
@@ -151,13 +158,15 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                     f"outputs.{name}",
                     "Structured outputs require an extract_records step with the same ID.",
                 )
-            if (definition.max_items or 0) > MAX_RECORD_ROWS and not (
-                producer.paging and producer.paging.mode
+            if (
+                (definition.max_items or 0) > MAX_RECORD_ROWS
+                and producer.paging
+                and not producer.paging.mode
             ):
                 raise WorkflowValidationError(
                     FailureCategory.SCHEMA,
                     f"outputs.{name}",
-                    "Only in-place listings allow over 100 rows.",
+                    "Numbered listings allow up to 100 rows.",
                 )
             if set(producer.record.fields) != set(definition.record_fields):
                 raise WorkflowValidationError(

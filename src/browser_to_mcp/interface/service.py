@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from browser_to_mcp.builder.provider import provider_from_environment
@@ -283,9 +284,49 @@ class Interface:
         path.write_text(source, encoding="utf-8")
         return path, review
 
+    def _resource_retry(self, args, *, start):
+        """Review a failed immutable request, then give one new attempt a narrow grant."""
+        job_id = identifier(args["job_id"])
+        job = self.jobs.read(job_id)
+        resource = args["resource"]
+        if (
+            job["kind"] != "generate_workflow"
+            or job["state"] != State.FAILED
+            or job["revision"] != args["revision"]
+            or job["error"]["code"]
+            not in {"task_missing_data", "listing_not_ready", "preview_failed"}
+            or resource not in job.get("blocked_resources", [])
+            or resource["method"] != "GET"
+        ):
+            raise InterfaceError("This request is not eligible for a resource retry.")
+        task = json.loads(self.jobs.read_artifact(job_id, "input"))
+        grants = task.setdefault("resource_hosts", [])
+        if not start:
+            return {
+                "host": urlsplit(task["start_url"]).hostname,
+                "allowed_domains": task["allowed_domains"],
+                "resource_hosts": grants,
+            }
+        if args.get("approve") is not True:
+            raise InterfaceError("Review the host and request type before retrying.")
+        grants.append({"host": resource["host"], "resource_type": resource["resource_type"]})
+        # A dashboard retry never spends another provider budget automatically.
+        return dispatch(
+            self.jobs,
+            "start-task",
+            {
+                "request_key": args["request_key"],
+                "task": task,
+                "budgets": job["budgets"],
+                "generation": "client",
+            },
+        )
+
     def dispatch(self, operation, args):
         if operation == "status":
             return self.status()
+        if operation in {"review-resource", "retry-resource"}:
+            return self._resource_retry(args, start=operation == "retry-resource")
         if operation == "start":
             if args.get("generation", "client") == "provider":
                 provider_from_environment()  # Never accept provider URLs or keys from HTTP.

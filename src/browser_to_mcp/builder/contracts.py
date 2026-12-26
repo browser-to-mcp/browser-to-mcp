@@ -36,6 +36,7 @@ from browser_to_mcp.models import (
     WorkflowInput,
     schema_field_name_error,
 )
+from browser_to_mcp.resources import ResourceHost
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_ROWS)]
 
@@ -65,6 +66,9 @@ class TaskRequest(ClosedModel):
     start_url: str = Field(min_length=1, max_length=4096)
     description: str = Field(min_length=1, max_length=4000)
     allowed_domains: list[str] = Field(min_length=1, max_length=16)
+    resource_hosts: list[ResourceHost] = Field(
+        default_factory=list, max_length=16, exclude_if=lambda value: not value
+    )
     inputs: dict[str, TaskInput] = Field(max_length=16)
     fields: dict[str, TaskField] = Field(min_length=1, max_length=16)
     inventory: InventoryScope | None = None
@@ -81,13 +85,17 @@ class TaskRequest(ClosedModel):
 
     @model_validator(mode="after")
     def boundaries(self):
+        if self.resource_hosts and (self.shape != "array" or self.max_pages != 1 or self.inventory):
+            raise ValueError("Extra resources require a single-page listing.")
         if self.paging_mode:
             if self.inventory or self.max_pages < 2 or not self.unique_by:
                 raise ValueError("In-place listings require a unique key and at least two batches.")
             if "count" in self.inputs or self.max_pages_input == "count":
                 raise ValueError("The listing reserves count for the number of rows requested.")
-        elif self.max_items > MAX_RECORD_ROWS or self.max_pages > 20:
-            raise ValueError("Ordinary listings are limited to 100 items and 20 pages.")
+        elif self.max_pages > 20 or (
+            (self.max_pages > 1 or self.inventory) and self.max_items > MAX_RECORD_ROWS
+        ):
+            raise ValueError("Numbered listings and inventories allow 100 items and 20 pages.")
         if self.inventory:
             if (
                 self.inputs
@@ -174,6 +182,13 @@ def check_task(value) -> tuple[TaskRequest, bytes]:
                 dict(max_items=MAX_LISTING_ROWS, max_pages=MAX_LISTING_BATCHES, timeout_seconds=120)
                 | value
             )
+        elif (
+            isinstance(value, dict)
+            and value.get("max_pages", 1) == 1
+            and value.get("inventory") is None
+            and value.get("shape") != "object"
+        ):
+            value = {"max_items": MAX_LISTING_ROWS} | value
         task = TaskRequest.model_validate(value)
         data = json.dumps(
             task.model_dump(mode="json", exclude={"inventory"} if not task.inventory else set()),
@@ -417,6 +432,7 @@ def make_candidate(task: TaskRequest, response: str):
             [_url_step(task, plan.bindings), extraction],
             inputs,
             outputs,
+            resource_hosts=task.resource_hosts,
         )
         # The same normalization and credential checks as manually supplied job drafts.
         return check_candidate(

@@ -94,6 +94,8 @@ def enable(args: Namespace) -> dict:
         "checks": [case.id for case in suite.cases],
         "library": str(args.directory.absolute()),
     }
+    if workflow.permissions.resource_hosts:
+        preview["resource_hosts"] = [r.model_dump() for r in workflow.permissions.resource_hosts]
     if args.dry_run:
         return {"status": "preview", **preview}
     if not args.approve:

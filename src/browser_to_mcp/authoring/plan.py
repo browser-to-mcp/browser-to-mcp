@@ -20,6 +20,7 @@ from browser_to_mcp.recorder.draft import (
     RecordingError,
     validate_start,
 )
+from browser_to_mcp.resources import ResourceHost
 from browser_to_mcp.url_templates import TEMPLATE_PATTERN, validate_url_template
 from browser_to_mcp.validation import validate_workflow_policy
 
@@ -149,7 +150,14 @@ def bind_input(step: dict, field: str, name: str) -> dict:
 
 
 def build_workflow(
-    name: str, description: str, domains: list[str], steps: list[dict], inputs: dict, outputs: dict
+    name: str,
+    description: str,
+    domains: list[str],
+    steps: list[dict],
+    inputs: dict,
+    outputs: dict,
+    *,
+    resource_hosts: list[ResourceHost] | None = None,
 ) -> LoadedWorkflow:
     raw = dict(
         name=name,
@@ -157,7 +165,7 @@ def build_workflow(
         version=1,
         risk="read_only",
         manifest={"version": 1},
-        permissions={"allowed_domains": domains},
+        permissions={"allowed_domains": domains, "resource_hosts": resource_hosts or []},
         inputs=inputs,
         steps=steps,
         outputs=outputs,

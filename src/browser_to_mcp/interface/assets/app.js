@@ -63,6 +63,42 @@ function card(title, parent) {
   parent.append(el);
   return el;
 }
+function showBlockedResources(el, job) {
+  if (job.error) add(el, 'p', job.error.message, 'error');
+  if (!job.blocked_resources?.length) return;
+  const panel = document.createElement('details');
+  panel.open = job.state === 'failed';
+  add(panel, 'summary', 'Blocked resources (' + job.blocked_resources.length + ')');
+  el.append(panel);
+  const retry = ['task_missing_data', 'listing_not_ready', 'preview_failed'].includes(job.error?.code);
+  add(panel, 'p', 'Stylesheets affect appearance. Scripts and data requests may load listings. A blocked request alone cannot prove it was needed.');
+  for (const resource of job.blocked_resources) {
+    const {host, resource_type: type, method} = resource;
+    const line = add(panel, 'div', method + ' · ' + type + ' · ' + host + ' ');
+    if (method !== 'GET') {
+      add(line, 'strong', 'Unavailable under the read-only policy');
+    } else if (retry) {
+      button('Review ' + type + ' from ' + host, async () => {
+        const args = {job_id: job.id, revision: job.revision, resource};
+        const info = await api('review-resource', args);
+        const existing = info.resource_hosts.map(r => r.resource_type + ' from ' + r.host);
+        const prompt = [
+          'Retry ' + info.host + ' with the connected assistant?',
+          'Allow ' + type + ' GET requests from ' + host + ' for this new build and its draft.',
+          type === 'script' ? 'This allows code from that host to run on the page.' : '',
+          'Page hosts stay unchanged at ' + info.allowed_domains.join(', ') + '.',
+          existing.length ? 'Existing resource approvals include ' + existing.join(', ') + '.' : '',
+          'Cancel keeps this request blocked.'
+        ].filter(Boolean).join('\n');
+        if (!window.confirm(prompt)) return;
+        const next = await api('retry-resource', {...args, approve: true, request_key: crypto.randomUUID()});
+        message('Started a new build ' + next.id);
+        await poll();
+      }, line);
+    }
+  }
+}
+
 async function safely(action) {
   try {
     await action();
@@ -261,6 +297,7 @@ async function poll() {
     for (const job of snapshot.jobs) {
       const el = card(job.id + ' · ' + job.state, $('#job-list'));
       el.dataset.key = job.id;
+      showBlockedResources(el, job);
       disclosure(el, 'Job details', job);
       if (job.question) {
         const question = document.createElement('p');
@@ -449,6 +486,16 @@ $('#all-runs').addEventListener('click', () => show('runs'));
 $('#add-input').addEventListener('click', () => row('input'));
 $('#add-field').addEventListener('click', () => row('field'));
 row('field');
+const maxItems = $('#task-form [name=max_items]');
+const maxPages = $('#task-form [name=max_pages]');
+let userSetMaxItems = false;
+maxItems.addEventListener('input', () => { userSetMaxItems = true; });
+maxPages.addEventListener('input', () => {
+  const singlePage = maxPages.valueAsNumber === 1;
+  maxItems.max = singlePage ? '500' : '100';
+  // Keep explicit choices. The form flags a value outside the new range.
+  if (!userSetMaxItems) maxItems.value = singlePage ? '500' : '50';
+});
 $('#task-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {

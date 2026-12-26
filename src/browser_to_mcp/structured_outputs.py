@@ -33,6 +33,10 @@ class OutputValidationError(ValueError):
         return f"{self.path}: {self.message}"
 
 
+class RecordConflict(OutputValidationError):
+    """A single declared identity produced contradicting values."""
+
+
 def scalar_value(raw: object, kind: str, path: str, *, typed_json: bool = False) -> ScalarValue:
     try:
         if kind == "string":
@@ -130,7 +134,11 @@ def validate_record_output(
                 else fingerprint
             )
             if key in seen:
-                if extraction.duplicates == "reject" or seen[key] != fingerprint:
+                if seen[key] != fingerprint:
+                    raise RecordConflict(
+                        f"{path}.{index}", "A duplicate or conflicting record was refused."
+                    )
+                if extraction.duplicates == "reject":
                     raise OutputValidationError(
                         f"{path}.{index}", "A duplicate or conflicting record was refused."
                     )

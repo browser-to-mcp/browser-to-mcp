@@ -62,6 +62,19 @@ def replay(store, result, tmp_path):
     return run.outputs["result"]
 
 
+def test_preview_counts_eighteen_rows_but_only_seventeen_distinct_products(store, catalog_site):
+    site, base = catalog_site
+    duplicate = listing(1).split(">", 1)[1]
+    site.markup = listing(17).replace("</main>", duplicate)
+    ready = finish(store, start(store, base, limit=20))
+    assert ready["state"] == "ready_for_review"
+    report = ready["report"]["verification"]["result"]
+    assert report["inspected"] == 18
+    assert report["unique_records"] == report["returned"] == 17
+    assert report["stage"] == "preview" and report["request_satisfied"] is None
+    assert report["source_exhausted"] is None and report["requested_count"] is None
+
+
 def test_visible_children_and_later_siblings_survive_deep_branches(store, catalog_site, tmp_path):
     site, base = catalog_site
     site.markup = (
@@ -247,3 +260,21 @@ def test_scan_budget_never_silently_truncates_a_listing(store, catalog_site):
     result = start(store, base)
     assert result["state"] == "failed" and result["error"]["code"] == "page_too_large"
     assert result["artifact"] is None
+
+
+def test_observation_budget_reserves_room_for_signals_before_sampling(
+    store, catalog_site, tmp_path
+):
+    site, base = catalog_site
+    # Enough multibyte text to leave less than one report's worth of space
+    # in a full snapshot. Each sampled card must retain its link and price.
+    site.markup = listing(50, detail="<p>" + "£" * 449 + "</p>")
+    job = start(store, base)
+    view = snapshot(store, job)
+    assert len(json.dumps(view, ensure_ascii=False).encode()) <= 65536
+    assert view["sampled_groups"] == [{"parent": 1, "tag": "article", "count": 50, "shown": 3}]
+    assert view["observation"]["signals"]["state"] == "populated"
+    assert view["observation"]["signals"]["links"] == 3
+    assert view["observation"]["retries"] == 0
+    rows = replay(store, finish(store, job), tmp_path)
+    assert [r["title"] for r in rows] == [f"Shirt {i}" for i in range(50)]

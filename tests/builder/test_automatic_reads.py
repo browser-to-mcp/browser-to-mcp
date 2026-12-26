@@ -315,6 +315,10 @@ def test_creation_and_repeated_mcp_reads_without_permission_questions(
     loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
     assert ready["read_profile"] == site.rule.summary()
     assert "reviewed_response" in ready["report"]["checks"]
+    report = ready["report"]["verification"]["result"]
+    assert report["stage"] == "preview" and report["request_satisfied"] is None
+    assert report["inspected"] == (13 if kind == "scroll" else 25)
+    assert report["returned"] == report["unique_records"] == report["inspected"] - 1
     assert {r["resource_type"] for r in ready["blocked_resources"]} >= {"script", "fetch"}
     assert loaded.workflow.permissions.read_profile == site.rule.key
     server = create_server([loaded], trace_dir=None)

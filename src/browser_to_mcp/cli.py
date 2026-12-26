@@ -22,6 +22,7 @@ from browser_to_mcp.replay import WorkflowExecutionError, replay_workflow
 from browser_to_mcp.server import ServerConfigurationError, serve_workflows
 from browser_to_mcp.tracing import attempt_summary
 from browser_to_mcp.validation import WorkflowValidationError
+from browser_to_mcp.verification.completeness import metadata as verification_metadata
 from browser_to_mcp.webmcp import discover_url
 
 
@@ -312,6 +313,7 @@ def _replay(
             error.message,
             trace_path=error.trace_path,
             trace_error=error.trace_error,
+            verification=error.verification,
         )
         return 2 if error.category.value == "input" else 1
 
@@ -323,6 +325,7 @@ def _replay(
                 "manifest_digest": result.manifest_digest,
                 "outputs": result.outputs,
                 **attempt_summary(result.attempts),
+                **verification_metadata(result.verification),
                 "trace_path": result.trace_path,
                 **({"trace_error": result.trace_error} if result.trace_error else {}),
                 "actions": [
@@ -388,6 +391,7 @@ def _print_error(
     message: str,
     trace_path: str | None = None,
     trace_error: str | None = None,
+    verification=None,
 ) -> None:
     """Write one structured command error to stderr."""
 
@@ -397,6 +401,8 @@ def _print_error(
         "path": path,
         "message": message,
     }
+    if verification:
+        payload.update(verification_metadata(verification))
     if trace_path is not None:
         payload["trace_path"] = trace_path
     if trace_error is not None:

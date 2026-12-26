@@ -22,6 +22,7 @@ from browser_to_mcp.jobs.candidate import check_candidate
 from browser_to_mcp.models import StructuredOutput
 from browser_to_mcp.replay import WorkflowExecutionError, render_input_pairs, replay_workflow
 from browser_to_mcp.tracing import TraceStorageError, WorkflowTrace, has_sensitive_outputs
+from browser_to_mcp.verification.accuracy import difference as _difference
 
 from .models import (
     COVERAGE,
@@ -111,26 +112,6 @@ def _exact(actual, expected):
     return _difference(actual, expected) is None
 
 
-def _difference(actual, expected, path="outputs"):
-    if type(actual) is not type(expected):
-        return path
-    if isinstance(actual, dict):
-        if actual.keys() != expected.keys():
-            return path
-        children = ((actual[key], expected[key], f"{path}.{key}") for key in expected)
-    elif isinstance(actual, list):
-        if len(actual) != len(expected):
-            return path
-        children = ((a, e, f"{path}.{i}") for i, (a, e) in enumerate(zip(actual, expected)))
-    else:
-        return None if actual == expected else path
-    for a, e, p in children:
-        found = _difference(a, e, p)
-        if found:
-            return found
-    return None
-
-
 def _inputs(compiled, case):
     try:
         return compiled.input_model.model_validate(case.inputs).model_dump(exclude_none=True)
@@ -139,11 +120,18 @@ def _inputs(compiled, case):
 
 
 def _score(case, trace, mode):
+    if any(report.stage == "preview" for report in trace.verification.values()):
+        return "failed", "A draft preview cannot verify an evaluation case."
     if trace.status == "completed":
         if trace.error is not None:
             return "failed", "A completed trace contains an error."
         if not isinstance(case.expected, ExpectedOutputs):
             return "failed", "The tool returned data when a refusal was required."
+        for report in trace.verification.values():
+            if report.evidence == "unknown" or report.conflicts:
+                return "failed", "Record coverage could not be verified."
+            if report.request_satisfied is not True and report.source_exhausted is not True:
+                return "failed", "A safety limit interrupted the requested collection."
         mismatch = _difference(trace.outputs, case.expected.outputs)
         if mismatch:
             return "failed", f"Expected value, type, fields or row order differs at {mismatch}."

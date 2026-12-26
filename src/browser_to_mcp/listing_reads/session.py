@@ -127,5 +127,6 @@ class ListingSession:
             if boundary.failure or boundary.closing:
                 return await route.abort()
             await route.fulfill(status=200, headers=reply, body=body)
+            boundary.observed_resource_types.add(route.request.resource_type)
         finally:
             await client.dispose()

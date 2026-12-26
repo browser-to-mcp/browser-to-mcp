@@ -1,21 +1,28 @@
-// Fixed readiness hints for script-rendered lists. No site-specific selectors.
-() => {
-  const groups = document.querySelectorAll(
-    '[role="list"], [role="grid"], [role="feed"], [aria-busy="true"], ' +
-    '[class*="list" i], [id*="list" i], [class*="results" i], [id*="results" i]'
-  );
-  let empty = false;
-  let populated = false;
-  for (const group of groups) {
-    if (group.closest('[hidden],nav,header,footer,aside,template')) continue;
-    if (!group.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
-        getComputedStyle(group).display !== 'contents') continue;
-    if (group.getAttribute('aria-busy') === 'true') return 'busy';
-    if (!group.matches('[role="list"],[role="grid"],[role="feed"]') &&
-        !/(^|[\s_-])(list|listings|results)([\s_-]|$)/i.test(group.id + ' ' + group.className))
-      continue;
-    if (!group.childElementCount && !group.textContent.trim()) empty = true;
-    if (group.childElementCount >= 2) populated = true;
-  }
-  return empty && !populated ? 'empty' : 'ready';
+// A handle local to this inspection. No page globals, MutationObservers or persistent timers.
+// Numeric IDs in a snapshot describe order. WeakMap keys describe identity across samples.
+(snapshot, epoch) => {
+  const root = document.documentElement;
+  const url = location.href;
+  const identities = new WeakMap();
+  let next = 0, revision = 0, previous = [];
+  return inventory => {
+    // A same-context navigation or document rewrite can leave this handle alive.
+    if (root !== document.documentElement || url !== location.href) return {stale: true};
+    const refs = [];
+    const view = snapshot(inventory, (element, index) => {
+      if (!identities.has(element)) identities.set(element, ++next);
+      refs[index] = identities.get(element);
+    });
+    const {nodes, ...metadata} = view;
+    const changed = [];
+    const current = nodes.map((node, index) => {
+      const encoded = JSON.stringify(node);
+      const prior = previous[index];
+      if (!prior || prior.ref !== refs[index] || prior.encoded !== encoded)
+        changed.push([refs[index], node]);
+      return {ref: refs[index], encoded};
+    });
+    previous = current;
+    return {epoch, base: revision++, length: nodes.length, changed, metadata};
+  };
 }

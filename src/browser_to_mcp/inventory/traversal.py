@@ -10,7 +10,7 @@ from browser_to_mcp.inventory.readers import listing_reader, read_detail, read_l
 from browser_to_mcp.inventory.values import Inventory
 from browser_to_mcp.paging import check_page_url
 from browser_to_mcp.records import cancellable_page_operation
-from browser_to_mcp.structured_outputs import OutputValidationError
+from browser_to_mcp.structured_outputs import OutputValidationError, RecordConflict
 from browser_to_mcp.tracing import TracePage
 
 
@@ -125,7 +125,7 @@ class Traversal:
             product = self.cache.get(row["url"])
             if product is not None:
                 if product["rating"] != row["rating"]:
-                    raise OutputValidationError(f"{path}.rating", "Conflicting listing ratings.")
+                    raise RecordConflict(f"{path}.rating", "Conflicting listing ratings.")
                 self.inventory.add(category["name"], product, path)
                 continue
             with self.observe(parent, number, index) as event:

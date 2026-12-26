@@ -1,5 +1,5 @@
 // Fixed application code. Never execute code supplied by a page or model.
-input => {
+(input, track) => {
   const inventory = input === true;
   const verify = input && typeof input === 'object';
   const excluded = 'script,style,noscript,template,input,textarea,select,option,[contenteditable],iframe,[hidden],svg,canvas';
@@ -8,10 +8,15 @@ input => {
   const tree = [];
   const stack = [];
   let visited = 0;
+  const evidence = {
+    frames: 0, open_roots: 0, busy: false, pending: false, populated: false, incomplete: false,
+    empty_marker: false, scrollable: false, next_link: false
+  };
 
   // Walk iteratively. One deeply nested branch must not end the entire scan.
   // Budget inspected elements separately from the much smaller model input.
   function enter(element, parent, nth) {
+    if (track && element.localName === 'iframe') evidence.frames++;
     if (element.matches(excluded)) return;
     const style = getComputedStyle(element);
     if (style.visibility !== 'visible' || style.opacity === '0' ||
@@ -22,6 +27,20 @@ input => {
       article: element.localName === 'article',
       peripheral: parent?.peripheral || element.matches('header,footer,aside,nav'),
     };
+    if (track && !item.peripheral) {
+      if (element.shadowRoot) evidence.open_roots++;
+      if (parent && element.hasAttribute('aria-setsize'))
+        parent.expected = Math.max(parent.expected || 0, Number(element.getAttribute('aria-setsize')) || 0);
+      if (element.matches('a[rel~="next"][href]')) evidence.next_link = true;
+      if (element.matches('[aria-busy="true"]')) evidence.busy = true;
+      if (element.matches('.empty,.no-results,[data-empty="true"]')) evidence.empty_marker = true;
+      if ((/^(auto|scroll|overlay)$/.test(style.overflowY) || element === document.body)
+          && element.scrollHeight > (element === document.body ? innerHeight : element.clientHeight))
+        evidence.scrollable = true;
+      if (element.matches('[role="list"],[role="grid"],[role="feed"],ul,ol,tbody') ||
+          /(^|[\s_-])(list|listings|results)([\s_-]|$)/i.test(element.id + ' ' + element.className))
+        item.list = true;
+    }
     if (parent) parent.children.push(item);
     stack.push(item);
     tree.push(item);
@@ -33,6 +52,12 @@ input => {
     if (!child) {
       stack.pop();
       item.end = tree.length;
+      if (item.expected > item.children.length) evidence.incomplete = true;
+      if (item.list) {
+        if (!item.children.length && !Array.prototype.some.call(item.element.childNodes,
+            child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())) evidence.pending = true;
+        if (item.children.length >= 2) evidence.populated = true;
+      }
       if (item.parent) {
         item.parent.link ||= item.link;
         item.parent.article ||= item.article;
@@ -126,6 +151,9 @@ input => {
   }
 
   const encoder = new TextEncoder();
+  // Reserve space for the bounded signals, counters and resource type lists.
+  // Use the same budget when preview checks membership of sampled cards.
+  const nodeBudget = 65536 - 768;
   function render(examples, focused = false) {
     const nodes = [], sampled_groups = [], groups = [];
     let bytes = 128, keepUntil = 0;
@@ -143,6 +171,7 @@ input => {
       if (nodes.length >= 600) return null;
       item.id = nodes.length;
       const node = describe(item, item.id);
+      if (track) track(item.element, item.id);
       // Allow for the spaces in the worker's JSON serialization.
       const attrCount = Object.keys(node.attrs).length;
       bytes += encoder.encode(JSON.stringify(node)).length + 13 + Math.max(0, attrCount * 2 - 1);
@@ -151,7 +180,7 @@ input => {
         sampled_groups.push({parent: node.parent, tag: item.tag, count: item.group.length, shown: examples});
         bytes += 96;
       }
-      if (bytes > 65536) return null;
+      if (bytes > nodeBudget) return null;
       nodes.push(node);
     }
     if (focused && !groups.length) return null;
@@ -175,6 +204,7 @@ input => {
       return covered;
     }
     const result = {nodes, clipped: false, has_password};
+    if (track) result.evidence = evidence;
     if (sampled_groups.length) result.sampled_groups = sampled_groups;
     if (focused) result.focused = true;
     return result;

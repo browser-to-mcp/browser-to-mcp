@@ -26,6 +26,7 @@ from browser_to_mcp.jobs.worker import work, worker_lock
 from browser_to_mcp.library.store import Library
 from browser_to_mcp.replay import render_input_pairs, replay_workflow
 from browser_to_mcp.tracing import TraceStorageError, attempt_summary
+from browser_to_mcp.verification.completeness import metadata as verification_metadata
 
 
 class InterfaceError(ValueError):
@@ -447,11 +448,18 @@ class Interface:
             loop = loaded.workflow.steps[-1]
             timeout = loop.timeout_seconds if loop.for_each else 60
             try:
-                result = await replay_workflow(loaded, pairs, self.directory / "traces", timeout)
+                result = await replay_workflow(
+                    loaded,
+                    pairs,
+                    self.directory / "traces",
+                    timeout,
+                    draft_preview=operation == "preview",
+                )
                 return {
                     "publication": vars_publication(loaded),
                     "outputs": result.outputs,
                     **attempt_summary(result.attempts),
+                    **verification_metadata(result.verification),
                     "trace_path": result.trace_path,
                     **({"trace_error": result.trace_error} if result.trace_error else {}),
                     "duration_seconds": result.duration_seconds,
@@ -468,6 +476,7 @@ class Interface:
                         "message": error.message,
                         "trace_path": error.trace_path,
                         **attempt_summary(error.attempts),
+                        **verification_metadata(error.verification),
                         **({"trace_error": error.trace_error} if error.trace_error else {}),
                     }
                 raise

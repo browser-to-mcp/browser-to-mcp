@@ -112,8 +112,9 @@ export function operationInfo(op, tools) {
   const tool = tools.find(t => t.id === publication?.tool_id);
   const label = {evaluate: 'Evaluation', preview: 'Draft preview', run: 'Tool run'}[op.kind];
   const name = tool?.display_name || result?.review?.tool?.display_name || label;
-  const partial = Object.values(result?.outputs || {}).some(value =>
-    isPaging(value) && !value.complete);
+  const reports = Object.values(result?.verification || {});
+  const partial = reports.length ? reports.some(r => r.request_satisfied === false) :
+    Object.values(result?.outputs || {}).some(value => isPaging(value) && !value.complete);
   let state = op.state;
   if (result?.status === 'failed' || result?.report?.eligible === false) state = 'failed';
   else if (partial) state = 'partial';
@@ -152,6 +153,32 @@ function records(parent, rows) {
   }
 }
 
+export function renderVerification(parent, reports) {
+  for (const [key, report] of Object.entries(reports || {})) {
+    const preview = report.stage === 'preview';
+    const count = report.requested_count;
+    const scope = count == null ? String(report.returned) : report.returned + ' of ' + count;
+    const details = [readable(key)];
+    const failedPreview = preview && report.evidence === 'unknown';
+    if (failedPreview)
+      details.push('Preview only', 'Coverage unverified', readable(report.stop_reason));
+    else if (preview) details.push('Preview only', scope + ' checked');
+    else if (report.request_satisfied == null) details.push('Coverage unverified');
+    else details.push(scope + ' returned', report.request_satisfied ?
+      'Requested scope verified' : 'Requested scope not reached');
+    if (report.inspected != null) details.push(report.inspected + ' inspected');
+    if (report.unique_records != null) details.push(report.unique_records + ' unique');
+    if (report.valid_matches != null && report.valid_matches !== report.inspected)
+      details.push(report.valid_matches + ' matching');
+    if (report.conflicts) details.push('Conflicting records');
+    if (report.source_exhausted === true) details.push('Source exhausted');
+    if (!preview) details.push(readable(report.stop_reason));
+    details.push(readable(report.method), report.duration_seconds.toFixed(2) + ' s');
+    const verified = preview ? !failedPreview : report.request_satisfied;
+    add(parent, 'p', details.join(' · '), verified ? 'summary' : 'warning');
+  }
+}
+
 export function renderResult(parent, op) {
   const result = op.result;
   if (op.error) add(parent, 'p', op.error, 'warning');
@@ -167,6 +194,7 @@ export function renderResult(parent, op) {
     add(parent, 'p', [method, outcome, attempt.duration_seconds.toFixed(2) + ' s'].join(' · '),
       'summary');
   }
+  renderVerification(parent, result.verification);
   if (result.report) {
     add(parent, 'p', result.report.eligible ? 'Evaluation passed. Review before publishing.' :
       'Evaluation did not pass. Check the results before trying again.');
@@ -178,8 +206,9 @@ export function renderResult(parent, op) {
     if (isPaging(value)) {
       const pages = value.pages_read + (value.pages_read === 1 ? ' page' : ' pages');
       const reason = value.stop_reason === 'end' ? 'End of results' : readable(value.stop_reason);
-      add(parent, 'p', pages + ' read · ' + (value.complete ? '' : 'Partial results · ') + reason,
-        value.complete ? 'summary' : 'warning');
+      const partial = !value.complete && !result.verification;
+      add(parent, 'p', pages + ' read · ' + (partial ? 'Partial results · ' : '') + reason,
+        partial ? 'warning' : 'summary');
     } else if (Array.isArray(value) && value.every(record)) {
       add(parent, 'h4', readable(key) + ' (' + value.length + ')');
       records(parent, value);

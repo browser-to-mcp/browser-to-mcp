@@ -3,7 +3,7 @@
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
-from browser_to_mcp.structured_outputs import OutputValidationError
+from browser_to_mcp.structured_outputs import OutputValidationError, RecordConflict
 
 
 def pennies(value: str, path: str) -> int:
@@ -88,9 +88,7 @@ class Inventory:
                 "description",
             ):
                 if row[field] != prior[field]:
-                    raise OutputValidationError(
-                        f"{path}.{field}", "Conflicting values for one UPC."
-                    )
+                    raise RecordConflict(f"{path}.{field}", "Conflicting values for one UPC.")
         else:
             self.products[key] = row
         self.groups[category][key] = row

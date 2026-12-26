@@ -29,6 +29,7 @@ from browser_to_mcp.replay import (
 )
 from browser_to_mcp.tracing import attempt_summary, redact_text
 from browser_to_mcp.validation import WorkflowValidationError, validate_workflow_policy
+from browser_to_mcp.verification.completeness import metadata as verification_metadata
 
 
 @dataclass(slots=True)
@@ -162,6 +163,17 @@ def _workflow_tool(
     loaded = compiled.loaded
     workflow = loaded.workflow
 
+    def with_metadata(response: CallToolResult, outcome) -> CallToolResult:
+        meta = dict(response.meta or {})
+        if loaded.publication:
+            meta["publication"] = asdict(loaded.publication)
+        if outcome.attempts:
+            meta.update(attempt_summary(outcome.attempts))
+        meta.update(verification_metadata(outcome.verification))
+        if meta:
+            response.meta = meta
+        return response
+
     async def invoke(**kwargs: object) -> CallToolResult:
         """Replay one validated workflow with protocol-safe structured results."""
 
@@ -176,12 +188,7 @@ def _workflow_tool(
                 timeout_seconds=timeout_seconds,
             )
         except WorkflowExecutionError as error:
-            response = _error_result(error, workflow, kwargs)
-            if loaded.publication:
-                response.meta = {"publication": asdict(loaded.publication)}
-            if error.attempts:
-                response.meta = {**(response.meta or {}), **attempt_summary(error.attempts)}
-            return response
+            return with_metadata(_error_result(error, workflow, kwargs), error)
 
         payload = {
             "workflow": result.workflow,
@@ -192,12 +199,7 @@ def _workflow_tool(
         }
         if result.trace_error is not None:
             payload["trace_error"] = result.trace_error
-        response = _result(payload)
-        if loaded.publication:
-            response.meta = {"publication": asdict(loaded.publication)}
-        if result.attempts:
-            response.meta = {**(response.meta or {}), **attempt_summary(result.attempts)}
-        return response
+        return with_metadata(_result(payload), result)
 
     invoke.__name__ = workflow.name
     invoke.__doc__ = workflow.description

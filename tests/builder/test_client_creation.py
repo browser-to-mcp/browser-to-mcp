@@ -75,6 +75,10 @@ def test_client_proposal_previews_and_replays_without_a_model_install(
     assert ready["usage"]["browser_actions"] == 6
     assert ready["usage"]["model_requests"] == ready["usage"]["tokens"] == 0
     report = ready["report"]
+    verification = report["verification"]["result"]
+    assert verification["stage"] == "preview" and verification["request_satisfied"] is None
+    assert verification["source_exhausted"] is None
+    assert verification["inspected"] == verification["returned"] == 2
     assert report["provider"] == "mcp_client" and report["cost_basis"] == "external_client"
     for key in [
         "prompt_tokens",

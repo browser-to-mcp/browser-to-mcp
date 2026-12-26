@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import AsyncExitStack
-from importlib.resources import files
+from time import monotonic
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
@@ -15,8 +15,10 @@ from browser_to_mcp.authoring.records import check_record_preview
 from browser_to_mcp.browser_policy import BrowserBoundary
 from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
 from browser_to_mcp.chromium_install import ChromiumInstallError
+from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.records import cancellable_page_operation, extract_records
 from browser_to_mcp.structured_outputs import validate_record_output
+from browser_to_mcp.verification.completeness import Verification, listing_report
 
 from .candidate import ASSIGNMENT, check_candidate
 from .models import JobError
@@ -43,13 +45,15 @@ class JobContext:
         self.store.reserve(self.job_id, browser_actions=1)
         job = self.store.internal(self.job_id)
         document = None
+        observe_listing = False
         listing = False
         reads = None
         resources = ()
         if job["kind"] == "generate_workflow":
             task = self.store.read_task(job)
             domains = task.allowed_domains
-            listing = task.shape == "array" and task.max_pages == 1 and not task.inventory
+            observe_listing = task.shape == "array" and not task.inventory
+            listing = observe_listing and task.max_pages == 1
             resources = tuple(task.resource_hosts)
             if job.get("temporary"):
                 document = task.start_url
@@ -88,7 +92,7 @@ class JobContext:
         self.resources.push_async_callback(close)
         page = await context.new_page()
         self._browser = JobBrowser(
-            self, page, boundary, listing=listing, static=document is not None
+            self, page, boundary, listing=observe_listing, static=document is not None
         )
         return self._browser
 
@@ -138,6 +142,7 @@ class JobBrowser:
     def __init__(self, context, page, boundary, *, listing=False, static=False):
         self._listing, self._static = listing, static
         self._noted = ()
+        self.verification: dict[str, Verification] = {}
         self._context, self._page, self._boundary = context, page, boundary
 
     async def _call(self, operation):
@@ -175,42 +180,40 @@ class JobBrowser:
         self._context.store.reserve(self._context.job_id, output_bytes=len(text.encode()))
         return text
 
-    async def _wait_for_listing(self):
-        script = files("browser_to_mcp.builder").joinpath("listing_state.js").read_text("utf-8")
-        reads = self._boundary.reads
-        # A reviewed data request has its own 10 second network deadline.
-        attempts = 55 if reads else 15
-        for attempt in range(attempts + 1):
-            state = await self._page.evaluate(script)
-            self._check_boundary()
-            if state == "ready" and (not reads or (reads.pages and not reads.pending)):
-                return
-            if self._static or attempt == attempts:
-                raise JobError("task_missing_data" if self._static else "listing_not_ready")
-            await self._page.wait_for_timeout(200)
-
     async def inspect(self, *, inventory=False):
-        """Take a bounded DOM view using fixed application code, never model-generated JS."""
-
-        async def snapshot():
-            # Give initial scripts time to render before checking specific loading signals.
-            await self._page.wait_for_timeout(500)
-            if self._listing:
-                await self._wait_for_listing()
-            script = files("browser_to_mcp.builder").joinpath("snapshot.js").read_text("utf-8")
-            return await self._page.evaluate(script, inventory)
-
-        value = await self._call(snapshot)
+        value = await self._call(
+            lambda: observe(
+                self._page,
+                self._boundary,
+                self._check_boundary,
+                inventory=inventory,
+                listing=self._listing,
+                static=self._static,
+            )
+        )
         data = json.dumps(value, ensure_ascii=False)
-        if value.get("clipped") or len(data.encode()) > 65536:
+        if len(data.encode()) > MAX_BYTES:
             raise JobError("page_too_large")
         self._context.store.reserve(self._context.job_id, output_bytes=len(data.encode()))
         return value
 
     async def preview(self, workflow, *, sampled_groups=None):
         """Validate the proposed fields on this page using the normal fixed extractor."""
+        started = monotonic()
         if workflow.inventory:
-            await self._preview_inventory(workflow)
+            inspected = await self._preview_inventory(workflow)
+            self.verification["result"] = Verification(
+                stage="preview",
+                scope="inventory",
+                inspected=inspected,
+                returned=1,
+                stop_reason="preview",
+                evidence="preview_only",
+                request_satisfied=None,
+                source_exhausted=None,
+                duration_seconds=monotonic() - started,
+                method="playwright",
+            )
             return
         step = workflow.steps[-1]
         # In-place snapshots cap the initial rows at max_items. Only replay advances
@@ -229,6 +232,19 @@ class JobBrowser:
             raise JobError("listing_incomplete")
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
         self._check_sample(checked)
+        item = not isinstance(checked, list)
+        size = 1 if item else len(checked)
+        self.verification[step.id] = listing_report(
+            step=workflow.steps[-1],
+            inputs={},
+            inspected=1 if item else len(raw),
+            returned=size,
+            reason="preview",
+            seconds=monotonic() - started,
+            unique=size if step.record.duplicates != "keep" else None,
+            preview=True,
+            item=item,
+        )
         return checked
 
     def _check_sample(self, checked):
@@ -273,3 +289,4 @@ class JobBrowser:
         if product["category"] != first["name"]:
             raise JobError("preview_failed")
         self._check_sample(product)
+        return len(rows)

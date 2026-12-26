@@ -169,4 +169,8 @@ def test_interactive_approval_makes_the_reviewed_workflow_callable_over_mcp(
     assert publication["version"] == enabled["version"] == 1
     assert publication["candidate_sha256"] == digest(source.read_bytes())
     [trace] = trace_dir.glob("*.json")
-    assert json.loads(trace.read_text())["metadata"]["publication"] == publication
+    saved = json.loads(trace.read_text())
+    assert saved["metadata"]["publication"] == publication
+    assert "verification" not in response.structuredContent
+    assert response.meta["verification"] == saved["verification"]
+    assert response.meta["verification"]["products"]["stage"] == "execution"

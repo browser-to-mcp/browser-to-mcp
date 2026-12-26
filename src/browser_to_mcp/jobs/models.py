@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
 from browser_to_mcp.chromium import LAUNCH_MESSAGES
 from browser_to_mcp.resources import MAX_BLOCKED_RESOURCES, BlockedResource
+from browser_to_mcp.verification.completeness import Verification
 
 
 class State(StrEnum):
@@ -232,6 +233,7 @@ class Artifact(ClosedModel):
 
 
 class BuildReport(ClosedModel):
+    verification: dict[str, Verification] = Field(default_factory=dict, exclude_if=lambda v: not v)
     provider: Literal["mcp_client", "openai", "llama_cpp", "controlled"]
     model: str | None = None
     prompt_tokens: int | None = Field(ge=0)

@@ -68,7 +68,7 @@ def add_jobs_parser(subparsers):
     server.add_argument(
         "--managed",
         action="store_true",
-        help="Run submitted phases on demand and support temporary single-page previews.",
+        help="Run submitted phases on demand and support disposable listing reads.",
     )
 
 

@@ -103,13 +103,14 @@ def _numbered_additions(step, converted, seen, seen_pages):
     return additions
 
 
-async def _advance_listing(page, step, previous_count):
+async def _advance_listing(page, step, previous_count, *, listing_edge=False):
     """Recheck the control and advance once without accepting workflow JavaScript."""
     config = {
         "area": step.selector,
         "rows": step.record.rows,
         "paging": step.paging.model_dump(),
         "previousCount": previous_count,
+        "listingEdge": listing_edge,
     }
     script = files("browser_to_mcp").joinpath("listing_advance.js").read_text("utf-8")
     error = await cancellable_page_operation(page, page.evaluate(script, config))
@@ -118,7 +119,16 @@ async def _advance_listing(page, step, previous_count):
 
 
 async def collect_pages(
-    page, step, output, allowed_domains, check_boundary, evidence, limit=None, *, count=None
+    page,
+    step,
+    output,
+    allowed_domains,
+    check_boundary,
+    evidence,
+    limit=None,
+    *,
+    count=None,
+    reads=None,
 ):
     """Return bounded raw outputs; failures/cancellation never return partial records."""
     initial_url = page.url
@@ -160,6 +170,8 @@ async def collect_pages(
                 check_page_url(initial_url, page.url, page_number, step, allowed_domains)
                 if page.url != before:
                     _fail(step, "The page changed during collection.")
+                if reads and not reads.covers(raw):
+                    _fail(step, "Rendered rows do not match the reviewed listing response.")
                 if in_place and raw[: len(previous)] != previous:
                     _fail(step, "Earlier rows changed or disappeared during in-place collection.")
                 current_count = len(raw) - len(previous)
@@ -213,7 +225,11 @@ async def collect_pages(
                 page_started = monotonic()
                 if in_place:
                     check_boundary()
-                    await _advance_listing(page, step, len(previous))
+                    if reads:
+                        reads.advance()
+                    await _advance_listing(
+                        page, step, len(previous), listing_edge=reads is not None
+                    )
                     continue
                 response = await cancellable_page_operation(
                     page,

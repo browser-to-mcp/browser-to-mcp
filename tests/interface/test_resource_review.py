@@ -22,7 +22,8 @@ def test_dashboard_decline_then_retry_with_one_reviewed_grant(tmp_path):
         await execute_phase(store, job["id"])
         failed = store.read(job["id"])
         assert failed["error"]["code"] == "listing_not_ready"
-        resource = {"host": "localhost", "method": "GET", "resource_type": "script"}
+        resource = next(r for r in failed["blocked_resources"] if r["resource_type"] == "script")
+        assert len(resource["script_url_sha256"]) == 64
         args = dict(
             job_id=job["id"],
             revision=failed["revision"],
@@ -59,7 +60,7 @@ def test_dashboard_decline_then_retry_with_one_reviewed_grant(tmp_path):
             await browser.close()
         retry = store.claim()
         source = json.loads(store.read_artifact(retry["id"], "input"))
-        assert source["resource_hosts"] == [{"host": "localhost", "resource_type": "script"}]
+        assert source["resource_hosts"] == [{k: v for k, v in resource.items() if k != "method"}]
         assert source["allowed_domains"] == ["127.0.0.1"]
         await execute_phase(store, retry["id"])
         result = store.read(retry["id"])

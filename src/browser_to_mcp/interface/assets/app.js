@@ -65,16 +65,22 @@ function card(title, parent) {
 }
 function showBlockedResources(el, job) {
   if (job.error) add(el, 'p', job.error.message, 'error');
+  if (job.read_profile) {
+    add(el, 'p', 'Reviewed listing · ' + job.read_profile.key.split('@')[0]);
+    for (const resource of job.read_profile.resources) add(el, 'div', resource);
+  }
   if (!job.blocked_resources?.length) return;
   const panel = document.createElement('details');
   panel.open = job.state === 'failed';
   add(panel, 'summary', 'Blocked resources (' + job.blocked_resources.length + ')');
   el.append(panel);
-  const retry = ['task_missing_data', 'listing_not_ready', 'preview_failed'].includes(job.error?.code);
+  const retry = !job.read_profile && ['task_missing_data', 'listing_not_ready', 'preview_failed'].includes(job.error?.code);
   add(panel, 'p', 'Stylesheets affect appearance. Scripts and data requests may load listings. A blocked request alone cannot prove it was needed.');
   for (const resource of job.blocked_resources) {
     const {host, resource_type: type, method} = resource;
+    const fingerprint = resource.script_url_sha256?.slice(0, 12);
     const line = add(panel, 'div', method + ' · ' + type + ' · ' + host + ' ');
+    if (fingerprint) add(line, 'code', fingerprint + ' ');
     if (method !== 'GET') {
       add(line, 'strong', 'Unavailable under the read-only policy');
     } else if (retry) {
@@ -85,7 +91,7 @@ function showBlockedResources(el, job) {
         const prompt = [
           'Retry ' + info.host + ' with the connected assistant?',
           'Allow ' + type + ' GET requests from ' + host + ' for this new build and its draft.',
-          type === 'script' ? 'This allows code from that host to run on the page.' : '',
+          fingerprint ? 'Only the observed script URL (' + fingerprint + ') can run on the page.' : '',
           'Page hosts stay unchanged at ' + info.allowed_domains.join(', ') + '.',
           existing.length ? 'Existing resource approvals include ' + existing.join(', ') + '.' : '',
           'Cancel keeps this request blocked.'
@@ -116,6 +122,10 @@ async function loadReview(tool, version) {
   $('#review-approved').checked = false;
   $('#plan-approved').checked = false;
   $('#review-data').replaceChildren();
+  if (review.read_profile) {
+    add($('#review-data'), 'h3', 'Reviewed public listing requests');
+    for (const resource of review.read_profile.resources) add($('#review-data'), 'p', resource);
+  }
   if (review.workflow?.http) {
     add($('#review-data'), 'h3', 'Public GET before browser replay');
     pre(review.workflow.http, $('#review-data'));

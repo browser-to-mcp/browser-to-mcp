@@ -194,14 +194,18 @@ def serve():
                 body += navigation
                 code = 200
             data = ("<!doctype html><html><body>" + body + "</body></html>").encode()
+            content_type = "text/html"
+            if url.path.endswith(".js") and self.server.script is not None:
+                data, content_type = self.server.script.encode(), "application/javascript"
             self.send_response(code)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", content_type + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.hits, server.mode, server.scenarios, server.markup = [], "normal", [], None
+    server.hits, server.mode, server.scenarios = [], "normal", []
+    server.markup = server.script = None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

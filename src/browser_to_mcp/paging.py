@@ -170,7 +170,7 @@ async def collect_pages(
                 check_page_url(initial_url, page.url, page_number, step, allowed_domains)
                 if page.url != before:
                     _fail(step, "The page changed during collection.")
-                if reads and not reads.covers(raw):
+                if reads and not reads.covers(raw, step.record.fields):
                     _fail(step, "Rendered rows do not match the reviewed listing response.")
                 if in_place and raw[: len(previous)] != previous:
                     _fail(step, "Earlier rows changed or disappeared during in-place collection.")

@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.authoring.plan import AuthoringError
 from browser_to_mcp.browser_policy import SECRET_VALUE, safe_url
 from browser_to_mcp.jobs.candidate import ASSIGNMENT
@@ -107,6 +108,12 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         proposal_schema=schema,
         untrusted_page=observation,
     )
+    if task.read_profile:
+        selector = listing_reads.lookup(task.start_url).title_selector
+        task_context["instructions"] += (
+            f" Include the full listing title as a text field using selector {selector!r}. "
+            "Use the requested field name. Do not split the title."
+        )
     if client:
         store.save_context(
             job_id,

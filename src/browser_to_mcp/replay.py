@@ -955,7 +955,11 @@ async def execute_steps(
                     )
                 else:
                     outputs[step.id] = await extract_records(page, step, workflow.outputs[step.id])
-                    if boundary and boundary.reads and not boundary.reads.covers(outputs[step.id]):
+                    if (
+                        boundary
+                        and boundary.reads
+                        and not boundary.reads.covers(outputs[step.id], step.record.fields)
+                    ):
                         boundary.deny("listing_response")
             elif step.action is StepAction.FOR_EACH:
                 from browser_to_mcp.inventory.traversal import Traversal

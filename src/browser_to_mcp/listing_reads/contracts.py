@@ -90,6 +90,7 @@ class Profile:
     records: tuple[str, ...]
     title: str
     batch_size: int
+    title_selector: str
     scripts: tuple[tuple[str, str], ...] = ()
     total: str | None = None
 

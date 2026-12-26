@@ -26,15 +26,26 @@ class ListingSession:
         if self.pages == self.allowed and self.pages < self.limit:
             self.allowed += 1
 
-    def covers(self, rows, *, prefix=False):
+    def covers(self, rows, fields, *, prefix=False):
         if not self.pages or self.pending:
             return False
         expected = self.titles[: len(rows)] if prefix else self.titles
         if len(rows) != len(expected):
             return False
+        # Bind once per snapshot to the reviewed text cell, regardless of its output name.
+        identity = [
+            name
+            for name, field in fields.items()
+            if field.selector == self.profile.title_selector
+            and field.source == "text"
+            and field.text_before is None
+        ]
+        if not identity or ("title" in fields and "title" not in identity):
+            return False
         return all(
-            "title" not in row or " ".join(str(row["title"]).split()) == title
+            isinstance(row.get(name), str) and " ".join(row[name].split()) == title
             for row, title in zip(rows, expected, strict=True)
+            for name in identity
         )
 
     async def handle(self, route, boundary):

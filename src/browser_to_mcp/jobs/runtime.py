@@ -224,7 +224,7 @@ class JobBrowser:
         )
         reads = self._boundary.reads
         if reads and not reads.covers(
-            raw, prefix=bool(step.paging and len(raw) == definition.max_items)
+            raw, step.record.fields, prefix=bool(step.paging and len(raw) == definition.max_items)
         ):
             raise JobError("listing_incomplete")
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")

@@ -25,6 +25,7 @@ _MICRO1 = Profile(
     batch_size=18,
     records=("data",),
     title="job_name",
+    title_selector=".jobs_name",
     total="total",
 )
 PROFILES = (_MICRO1,)

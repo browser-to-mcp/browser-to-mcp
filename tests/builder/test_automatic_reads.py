@@ -127,6 +127,7 @@ def board(monkeypatch):
             ("data", "roles"),
             "name",
             13 if scroll else 25,
+            ":scope",
             ((site.base + "/render.js", digest),),
             "total",
         )
@@ -147,7 +148,7 @@ def phase(store, job_id):
     return store.read(job_id)
 
 
-def inspect(store, site, *, single=False, ask_shape=False):
+def inspect(store, site, *, single=False, ask_shape=False, field="title"):
     task = dict(
         name="list_roles",
         description="First twenty roles",
@@ -156,8 +157,8 @@ def inspect(store, site, *, single=False, ask_shape=False):
         inputs={},
         shape="array",
         paging_mode="scroll",
-        unique_by="title",
-        fields={"title": {"description": "Role name"}},
+        unique_by=field,
+        fields={field: {"description": "Role name"}},
         max_items=30,
         timeout_seconds=10,
     )
@@ -190,9 +191,11 @@ def test_delayed_list_rejects_rule_changes_before_inspection(store, board, monke
     assert not site.calls
 
 
-@pytest.mark.parametrize("ask_shape", [False, True])
+@pytest.mark.parametrize(
+    ("ask_shape", "field"), [(False, "title"), (True, "title"), (False, "role")]
+)
 def test_single_page_preview_and_replay_share_one_reviewed_operation(
-    store, board, tmp_path, capsys, ask_shape
+    store, board, tmp_path, capsys, ask_shape, field
 ):
     from browser_to_mcp.cli import run
     from browser_to_mcp.library.store import Library
@@ -204,15 +207,15 @@ def test_single_page_preview_and_replay_share_one_reviewed_operation(
         assert json.loads(store.read_artifact(queued["id"], "input"))["shape"] is None
         job = phase(store, queued["id"])
     else:
-        job = inspect(store, site, single=True)
+        job = inspect(store, site, single=True, field=field)
     ctx = store.read_context(job["id"])
     plan = dict(
         status="draft",
         area="#roles",
         record=dict(
             rows=site.tag,
-            fields={"title": {"selector": ":scope"}},
-            unique_by="title",
+            fields={field: {"selector": ":scope"}},
+            unique_by=field,
             duplicates="deduplicate",
         ),
     )
@@ -233,7 +236,7 @@ def test_single_page_preview_and_replay_share_one_reviewed_operation(
     server = create_server([loaded], trace_dir=None)
     output = asyncio.run(server.call_tool("list_roles", {}))
     assert not output.isError, output
-    assert [r["title"] for r in output.structuredContent["outputs"]["result"]] == list(
+    assert [r[field] for r in output.structuredContent["outputs"]["result"]] == list(
         dict.fromkeys(NAMES)
     )
     # The selectors still find every row but the rendered order now differs.
@@ -249,23 +252,60 @@ def test_single_page_preview_and_replay_share_one_reviewed_operation(
     assert failed.isError and "listing_response" in str(failed)
 
 
+@pytest.mark.parametrize("change", ["reversed", "unrelated", "wrong_selector"])
+def test_alias_preview_requires_the_reviewed_titles(store, board, change):
+    site = board()
+    job = inspect(store, site, single=True, field="name")
+    ctx = store.read_context(job["id"])
+    if change == "wrong_selector":
+        site.html += (
+            "<aside>" + "".join(f"<article><b>{n}</b></article>" for n in NAMES) + "</aside>"
+        )
+    else:
+        site.html += """<script>
+          const list=document.getElementById("roles");
+          const watch=new MutationObserver(()=>{
+            watch.disconnect();
+            if (REPLACE) list.firstElementChild.innerText = 'Unrelated';
+            else list.prepend(list.lastElementChild);
+          });
+          watch.observe(list,{childList:true});
+        </script>""".replace("REPLACE", json.dumps(change == "unrelated"))
+    plan = dict(
+        status="draft",
+        area="aside" if change == "wrong_selector" else "#roles",
+        record=dict(
+            rows=site.tag,
+            fields={"name": {"selector": "b" if change == "wrong_selector" else ":scope"}},
+            unique_by="name",
+            duplicates="deduplicate",
+        ),
+    )
+    store.submit_proposal(job["id"], ctx["question_id"], ctx["revision"], plan)
+    failed = phase(store, job["id"])
+    assert failed["state"] == "failed" and not failed["artifact"], failed
+    assert failed["error"]["code"] == "listing_incomplete"
+
+
 @pytest.mark.parametrize("kind", ["get", "post", "graphql", "scroll"])
 def test_creation_and_repeated_mcp_reads_without_permission_questions(
     store, board, kind, monkeypatch
 ):
     site = board(kind)
-    job = inspect(store, site)
+    field = "name" if kind == "scroll" else "title"
+    job = inspect(store, site, field=field)
     assert job["state"] == "waiting_for_input" and job["question"]["kind"] == "draft_proposal", job
     ctx = store.read_context(job["id"])
     assert ctx["context"]["task"]["read_profile"] == site.rule.key
+    assert site.rule.title_selector in ctx["context"]["instructions"]
     plan = dict(
         status="draft",
         area="#roles",
         paging={},
         record=dict(
             rows=site.tag,
-            fields={"title": {"selector": ":scope"}},
-            unique_by="title",
+            fields={field: {"selector": ":scope"}},
+            unique_by=field,
             duplicates="deduplicate",
         ),
     )
@@ -282,7 +322,7 @@ def test_creation_and_repeated_mcp_reads_without_permission_questions(
         output = asyncio.run(server.call_tool("list_roles", {"count": count}))
         assert not output.isError, output
         result = output.structuredContent["outputs"]
-        assert result["result"] == [{"title": f"Role {i}"} for i in range(count)]
+        assert result["result"] == [{field: f"Role {i}"} for i in range(count)]
         assert result["collection"] == dict(
             pages_read=2 if kind == "scroll" and count == 20 else 1,
             complete=False,

@@ -236,7 +236,10 @@ its hosts and methods. A changed rule requires a fresh build and review.
 
 The first rule covers [Micro1 expert roles](https://www.micro1.ai/experts/opportunities).
 Its [listing code](https://github.com/sahil-micro1/static-website/blob/19cd2b3e2a877943d57b8d46988f8ddebe11f698/src/experts/opportunities.js#L212-L225)
-requests 18 jobs at a time. Use a scroll task with a stable unique key and
+requests 18 jobs at a time. Include the full title as text from `.jobs_name`.
+The output field can be named `title`, `name` or `role`. Preview and replay
+check these values against the search response in display order.
+Use a scroll task with a stable unique key and
 call it with `{"count":20}` for the first 20 distinct results. Check
 `collection.stop_reason`. Reaching the requested count proves only a subset.
 

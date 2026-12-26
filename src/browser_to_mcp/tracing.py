@@ -21,6 +21,7 @@ from browser_to_mcp.models import (
     StructuredOutput,
     Workflow,
 )
+from browser_to_mcp.verification.completeness import Verification
 
 TRACE_STORAGE_MESSAGE = (
     "Could not save the replay trace. Check the trace directory and available disk space."
@@ -62,6 +63,7 @@ class TracePage(BaseModel):
     row_index: int | None = Field(default=None, ge=0, le=99, exclude_if=lambda v: v is None)
     page_number: int = Field(ge=1, le=MAX_LISTING_BATCHES)
     rows_read: int = Field(ge=0, le=MAX_LISTING_SCAN_ROWS)
+    unique_seen: int | None = Field(default=None, ge=0, exclude=True)
     records_collected: int = Field(ge=0, le=MAX_LISTING_ROWS)
     outcome: Literal[
         "next",
@@ -163,6 +165,7 @@ class WorkflowTrace(BaseModel):
     inputs: dict[str, Any]
     actions: list[TraceAction]
     outputs: dict[str, OutputValue]
+    verification: dict[str, Verification] = Field(default_factory=dict, exclude_if=lambda v: not v)
     assertions: list[TraceAssertion]
     error: TraceError | None = None
     screenshots: list[str] = Field(default_factory=list)

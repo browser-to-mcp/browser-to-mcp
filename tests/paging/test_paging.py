@@ -117,6 +117,7 @@ def test_limits_are_explicit_and_end_wins_when_proven(
         "stop_reason": reason,
     }
     assert paging_site.hits[("full", pages + 1)] == 0
+    assert result.verification["products"].request_satisfied == (reason == "end")
     assert trace_for(result)["actions"][-1]["pages"][-1]["outcome"] == reason
 
 
@@ -138,6 +139,8 @@ def test_caller_page_limit_matches_schema_cli_and_browser(paging_site, tmp_path)
         result = asyncio.run(replay_workflow(loaded, ["case=full", *raw], tmp_path / "traces"))
         assert result.outputs["collection"]["pages_read"] == pages
         assert result.outputs["collection"]["complete"] is complete
+        assert result.verification["products"].request_satisfied is True
+        assert result.verification["products"].source_exhausted is complete
 
 
 @pytest.mark.parametrize(

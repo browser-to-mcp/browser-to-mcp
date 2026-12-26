@@ -12,7 +12,11 @@ from urllib.parse import parse_qsl, urlsplit
 from browser_to_mcp.browser_policy import request_violation
 from browser_to_mcp.models import MAX_LISTING_SCAN_ROWS, MAX_RECORD_BYTES, MAX_RECORD_ROWS
 from browser_to_mcp.records import cancellable_page_operation, extract_record_snapshot
-from browser_to_mcp.structured_outputs import OutputValidationError, validate_record_output
+from browser_to_mcp.structured_outputs import (
+    OutputValidationError,
+    RecordConflict,
+    validate_record_output,
+)
 from browser_to_mcp.tracing import TracePage
 
 
@@ -96,7 +100,9 @@ def _numbered_additions(step, converted, seen, seen_pages):
         fingerprint = _fingerprint(row)
         if key in seen:
             if seen[key] != fingerprint:
-                _fail(step, "The same record identity has conflicting values.")
+                raise RecordConflict(
+                    f"steps.{step.id}.paging", "The same record identity has conflicting values."
+                )
         else:
             seen[key] = fingerprint
             additions.append(row)
@@ -146,11 +152,12 @@ async def collect_pages(
         update={"max_items": MAX_LISTING_SCAN_ROWS if in_place else MAX_RECORD_ROWS}
     )
 
-    def record(outcome, rows_read):
+    def record(outcome, rows_read, unique_seen=None):
         evidence.append(
             TracePage(
                 page_number=page_number,
                 rows_read=rows_read,
+                unique_seen=unique_seen,
                 records_collected=len(rows),
                 outcome=outcome,
                 duration_seconds=max(0, monotonic() - page_started),
@@ -173,7 +180,10 @@ async def collect_pages(
                 if reads and not reads.covers(raw, step.record.fields):
                     _fail(step, "Rendered rows do not match the reviewed listing response.")
                 if in_place and raw[: len(previous)] != previous:
-                    _fail(step, "Earlier rows changed or disappeared during in-place collection.")
+                    raise RecordConflict(
+                        f"steps.{step.id}.paging",
+                        "Earlier rows changed or disappeared during in-place collection.",
+                    )
                 current_count = len(raw) - len(previous)
                 if in_place:
                     previous = raw
@@ -210,7 +220,7 @@ async def collect_pages(
                     reason = "page_limit"
                 else:
                     reason = "next"
-                record(reason, current_count)
+                record(reason, current_count, len(converted) if in_place else len(seen))
                 if reason != "next":
                     return _raw_rows(rows), {
                         "pages_read": str(page_number),

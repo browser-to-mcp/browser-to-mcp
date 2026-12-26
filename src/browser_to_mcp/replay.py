@@ -10,7 +10,7 @@ import platform
 import re
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError
@@ -46,7 +46,11 @@ from browser_to_mcp.models import (
 )
 from browser_to_mcp.paging import PagingPermissionError, collect_pages
 from browser_to_mcp.records import extract_records
-from browser_to_mcp.structured_outputs import OutputValidationError, validate_outputs
+from browser_to_mcp.structured_outputs import (
+    OutputValidationError,
+    RecordConflict,
+    validate_outputs,
+)
 from browser_to_mcp.tracing import (
     TRACE_STORAGE_MESSAGE,
     TraceAction,
@@ -65,6 +69,13 @@ from browser_to_mcp.tracing import (
 )
 from browser_to_mcp.url_templates import TEMPLATE_PATTERN, validate_url_template
 from browser_to_mcp.validation import validate_workflow_policy
+from browser_to_mcp.verification.accuracy import verify_inventory
+from browser_to_mcp.verification.completeness import (
+    Verification,
+    as_preview,
+    failed_reports,
+    replay_reports,
+)
 
 
 class ExecutionFailureCategory(StrEnum):
@@ -104,6 +115,8 @@ class WorkflowExecutionError(Exception):
     trace_path: str | None = None
     trace_error: str | None = None
     attempts: tuple[TraceAttempt, ...] = ()
+    verification: dict[str, Verification] = field(default_factory=dict)
+    conflict: bool = False
 
     def __str__(self) -> str:
         return f"{self.category}: {self.path}: {self.message}"
@@ -121,6 +134,7 @@ class ReplayResult:
     trace_path: str | None = None
     trace_error: str | None = None
     attempts: tuple[TraceAttempt, ...] = ()
+    verification: dict[str, Verification] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +147,7 @@ class ActionResult:
     output_key: str | None = None
     duration_seconds: float = 0.0
     pages: tuple[TracePage, ...] = ()
+    rows_read: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +412,13 @@ class PlaywrightReplayEngine:
                         execution = StepExecution(
                             process_outputs(workflow, execution.outputs), execution.actions
                         )
+                        if workflow.inventory:
+                            try:
+                                verify_inventory(execution.outputs, inputs)
+                            except OutputValidationError as error:
+                                raise WorkflowExecutionError(
+                                    ExecutionFailureCategory.ASSERTION, error.path, error.message
+                                ) from None
                         assertions = evaluate_success_assertions(
                             workflow.success, execution.outputs
                         )
@@ -570,6 +592,7 @@ async def replay_workflow(
     timeout_seconds: int = 300,
     *,
     evaluation_html: str | None = None,
+    draft_preview: bool = False,
 ) -> ReplayResult:
     """Replay a workflow and optionally persist a redacted provenance trace."""
 
@@ -586,7 +609,35 @@ async def replay_workflow(
     outputs: dict[str, OutputValue] = {}
     actions: tuple[ActionResult, ...] = ()
     assertions: tuple[AssertionResult, ...] = ()
+    attempts: tuple[TraceAttempt, ...] = ()
     browser_version = "unknown"
+
+    def save_failure(error: WorkflowExecutionError, *, cancelled=False):
+        error.verification = failed_reports(
+            loaded.workflow,
+            inputs,
+            error,
+            monotonic() - started_at,
+            preview=draft_preview,
+            cancelled=cancelled,
+        )
+        error.trace_path, error.trace_error = _persist_trace(
+            trace_dir,
+            run_id,
+            loaded,
+            started_at_utc,
+            started_at,
+            inputs,
+            actions=error.actions,
+            outputs={},
+            assertions=error.assertions,
+            evaluation_fixture_sha256=fixture_hash,
+            browser_version=error.browser_version
+            if error.browser_version != "unknown"
+            else browser_version,
+            error=error,
+            verification=error.verification,
+        )
 
     try:
         inputs = parse_input_pairs(input_pairs, loaded.workflow)
@@ -604,6 +655,16 @@ async def replay_workflow(
         outputs = engine_result.execution.outputs
         actions = engine_result.execution.actions
         assertions = engine_result.assertions
+        verification = replay_reports(
+            loaded.workflow,
+            inputs,
+            outputs,
+            actions,
+            monotonic() - started_at,
+            attempts[-1].method if attempts else "playwright",
+        )
+        if draft_preview:
+            verification = as_preview(verification)
     except asyncio.CancelledError as error:
         execution_error = WorkflowExecutionError(
             ExecutionFailureCategory.RUNTIME,
@@ -611,82 +672,29 @@ async def replay_workflow(
             "Collection was cancelled and is incomplete; no results were returned.",
             attempts=getattr(error, "attempts", ()),
             actions=getattr(error, "actions", ()),
-        )
-        _persist_trace(
-            trace_dir,
-            run_id,
-            loaded,
-            started_at_utc,
-            started_at,
-            inputs,
-            actions=execution_error.actions,
-            outputs={},
-            assertions=(),
-            evaluation_fixture_sha256=fixture_hash,
             browser_version=getattr(error, "browser_version", browser_version),
-            error=execution_error,
         )
+        save_failure(execution_error, cancelled=True)
         raise
     except WorkflowExecutionError as error:
         error.message = redact_text(error.message, loaded.workflow, inputs)
-        error.trace_path, error.trace_error = _persist_trace(
-            trace_dir,
-            run_id,
-            loaded,
-            started_at_utc,
-            started_at,
-            inputs,
-            actions=error.actions,
-            outputs=outputs,
-            assertions=error.assertions,
-            evaluation_fixture_sha256=fixture_hash,
-            browser_version=error.browser_version
-            if error.browser_version != "unknown"
-            else browser_version,
-            error=error,
-        )
+        save_failure(error)
         raise
-    except PlaywrightTimeoutError as error:
-        execution_error = WorkflowExecutionError(
-            ExecutionFailureCategory.RUNTIME,
-            "replay",
-            "Browser operation timed out.",
-        )
-        execution_error.trace_path, execution_error.trace_error = _persist_trace(
-            trace_dir,
-            run_id,
-            loaded,
-            started_at_utc,
-            started_at,
-            inputs,
-            actions=actions,
-            outputs=outputs,
-            assertions=assertions,
-            evaluation_fixture_sha256=fixture_hash,
-            browser_version=browser_version,
-            error=execution_error,
-        )
-        raise execution_error from error
     except Exception as error:
+        message = (
+            "Browser operation timed out."
+            if isinstance(error, PlaywrightTimeoutError)
+            else redact_text(_runtime_message(error), loaded.workflow, inputs)
+        )
         execution_error = WorkflowExecutionError(
             ExecutionFailureCategory.RUNTIME,
             "replay",
-            redact_text(_runtime_message(error), loaded.workflow, inputs),
-        )
-        execution_error.trace_path, execution_error.trace_error = _persist_trace(
-            trace_dir,
-            run_id,
-            loaded,
-            started_at_utc,
-            started_at,
-            inputs,
+            message,
             actions=actions,
-            outputs=outputs,
             assertions=assertions,
-            evaluation_fixture_sha256=fixture_hash,
-            browser_version=browser_version,
-            error=execution_error,
+            attempts=attempts,
         )
+        save_failure(execution_error)
         raise execution_error from error
 
     trace_path, trace_error = _persist_trace(
@@ -702,8 +710,10 @@ async def replay_workflow(
         evaluation_fixture_sha256=fixture_hash,
         browser_version=browser_version,
         attempts=attempts,
+        verification=verification,
     )
     return ReplayResult(
+        verification=verification,
         attempts=attempts,
         workflow=loaded.workflow.name,
         manifest_digest=loaded.manifest_digest,
@@ -730,6 +740,7 @@ def _persist_trace(
     error: WorkflowExecutionError | None = None,
     attempts: tuple[TraceAttempt, ...] = (),
     evaluation_fixture_sha256: str | None = None,
+    verification: dict[str, Verification] | None = None,
 ) -> tuple[str | None, str | None]:
     """Return a saved trace path or a safe diagnostic for storage failure."""
 
@@ -740,6 +751,7 @@ def _persist_trace(
     if error:
         attempts = error.attempts
     trace = WorkflowTrace(
+        verification=verification or {},
         attempts=list(attempts),
         final_method=attempts[-1].method if attempts and not error else None,
         schema_version=4
@@ -1009,6 +1021,7 @@ async def execute_steps(
                 else ExecutionFailureCategory.ASSERTION,
                 error.path,
                 error.message + (" Collection is incomplete." if step.paging or plan else ""),
+                conflict=isinstance(error, RecordConflict),
                 actions=tuple(actions)
                 + (
                     ActionResult(
@@ -1087,6 +1100,9 @@ async def execute_steps(
                 action=step.action,
                 status=ActionStatus.COMPLETED,
                 output_key=output_key,
+                rows_read=len(outputs[step.id])
+                if step.record and isinstance(outputs.get(step.id), list)
+                else None,
                 duration_seconds=monotonic() - step_started_at,
                 pages=tuple(page_evidence),
             )
@@ -1159,7 +1175,10 @@ def process_outputs(workflow: Workflow, raw_outputs: dict[str, object]) -> dict[
         return validate_outputs(workflow, raw_outputs)
     except OutputValidationError as error:
         raise WorkflowExecutionError(
-            ExecutionFailureCategory.ASSERTION, error.path, error.message
+            ExecutionFailureCategory.ASSERTION,
+            error.path,
+            error.message,
+            conflict=isinstance(error, RecordConflict),
         ) from None
 
 

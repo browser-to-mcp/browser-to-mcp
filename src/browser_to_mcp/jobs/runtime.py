@@ -10,6 +10,7 @@ from importlib.resources import files
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.authoring.records import check_record_preview
 from browser_to_mcp.browser_policy import BrowserBoundary
 from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
@@ -44,6 +45,7 @@ class JobContext:
         job = self.store.internal(self.job_id)
         document = None
         listing = False
+        reads = None
         resources = ()
         if job["kind"] == "generate_workflow":
             from browser_to_mcp.builder.contracts import check_task
@@ -65,8 +67,17 @@ class JobContext:
         except ChromiumLaunchError as error:
             raise JobError(error.code) from None
         self.resources.push_async_callback(browser.close)
+        if job["kind"] == "generate_workflow" and task.read_profile:
+            reads = listing_reads.start_session(
+                task.read_profile, task.start_url, playwright.request, 1
+            )
+            listing = True
         boundary = BrowserBoundary(
-            domains, document_only=document is not None, listing=listing, resource_hosts=resources
+            domains,
+            document_only=document is not None,
+            listing=listing,
+            resource_hosts=resources,
+            reads=reads,
         )
         if document:
             boundary.expect_document(document)
@@ -153,7 +164,7 @@ class JobBrowser:
             raise JobError("page_" + self._boundary.failure.code) from None
 
     async def goto(self, url, *, pinned=False):
-        if pinned:
+        if pinned or self._boundary.reads:
             self._boundary.expect_document(url)
         response = await self._call(
             lambda: self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -168,11 +179,15 @@ class JobBrowser:
 
     async def _wait_for_listing(self):
         script = files("browser_to_mcp.builder").joinpath("listing_state.js").read_text("utf-8")
-        for attempt in range(16):
+        reads = self._boundary.reads
+        # A reviewed data request has its own 10 second network deadline.
+        attempts = 55 if reads else 15
+        for attempt in range(attempts + 1):
             state = await self._page.evaluate(script)
-            if state == "ready":
+            self._check_boundary()
+            if state == "ready" and (not reads or (reads.pages and not reads.pending)):
                 return
-            if self._static or attempt == 15:
+            if self._static or attempt == attempts:
                 raise JobError("task_missing_data" if self._static else "listing_not_ready")
             await self._page.wait_for_timeout(200)
 
@@ -209,6 +224,11 @@ class JobBrowser:
         raw = await self._call(
             lambda: extract_records(self._page, step, definition, sampled_groups=sampled_groups)
         )
+        reads = self._boundary.reads
+        if reads and not reads.covers(
+            raw, prefix=bool(step.paging and len(raw) == definition.max_items)
+        ):
+            raise JobError("listing_incomplete")
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
         self._check_sample(checked)
         return checked

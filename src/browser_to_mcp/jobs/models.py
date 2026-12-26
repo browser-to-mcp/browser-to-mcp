@@ -113,7 +113,7 @@ MESSAGES = {
         "Choose a more specific listing."
     ),
     "listing_incomplete": (
-        "The proposed rows do not cover the sampled listing. Check the results area and row "
+        "The proposed rows do not match the observed listing. Check the results area and row "
         "selector, or inspect the page again if it changed. No partial result was accepted."
     ),
     "listing_row_limit": (
@@ -244,7 +244,14 @@ class BuildReport(ClosedModel):
     output_microusd_per_million: int | None = Field(default=None, ge=0)
     cost_basis: Literal["local_no_api", "configured_rates", "external_client"] = "local_no_api"
     checks: list[
-        Literal["schema", "policy", "compiler", "first_page_preview", "sampled_row_coverage"]
+        Literal[
+            "schema",
+            "policy",
+            "compiler",
+            "first_page_preview",
+            "sampled_row_coverage",
+            "reviewed_response",
+        ]
     ]
 
 
@@ -265,6 +272,9 @@ class JobSnapshot(ClosedModel):
     error: Failure | None
     artifact: Artifact | None
     report: BuildReport | None = None
+    read_profile: dict[str, str | list[str]] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     blocked_resources: list[BlockedResource] = Field(
         default_factory=list, max_length=MAX_BLOCKED_RESOURCES, exclude_if=lambda items: not items
     )

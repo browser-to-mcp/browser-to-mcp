@@ -195,6 +195,8 @@ async def _check_draft(context, task, loaded, data, observation, *, browser=None
     checks = ["schema", "policy", "compiler", "first_page_preview"]
     if groups:
         checks.append("sampled_row_coverage")
+    if task.read_profile:
+        checks.append("reviewed_response")
     return checks, preview
 
 

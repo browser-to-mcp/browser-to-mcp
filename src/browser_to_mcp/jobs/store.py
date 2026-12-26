@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.resources import BlockedResource, note_block
 
 from .candidate import MAX_SOURCE_BYTES, check_candidate
@@ -152,8 +153,13 @@ class JobStore:
         if error in {"task_missing_data", "listing_not_ready", "preview_failed"}:
             if job.get("temporary"):
                 job["error"]["message"] += (
-                    " Static reads disable JavaScript. The page may need scripts. Ask before "
-                    "retrying as a regular reviewed build with temporary=false."
+                    " Static reads disable JavaScript. Results are unverified. A separately "
+                    "requested regular build (temporary=false) can run page scripts."
+                )
+            elif job.get("read_profile"):
+                job["error"]["message"] += (
+                    " The reviewed listing did not load. Results are unverified. "
+                    "Check for a changed script, operation or response."
                 )
             elif job.get("blocked_resources"):
                 job["error"]["message"] += (
@@ -229,12 +235,13 @@ class JobStore:
     def start_task(self, request_key: str, task, budgets: Budgets, *, generation="client"):
         from browser_to_mcp.builder.contracts import check_task
 
-        checked, data = check_task(task)
+        checked, data = check_task(task, automatic=not self.temporary)
         if self.temporary and (
             generation != "client"
             or checked.inventory
             or checked.max_pages != 1
             or checked.resource_hosts
+            or checked.read_profile
         ):
             raise JobError("temporary_task")
         if not isinstance(generation, str) or generation not in {"client", "provider"}:
@@ -246,9 +253,12 @@ class JobStore:
             kind="generate_workflow",
             phase="generate",
             generation=generation,
+            read_profile=checked.read_profile,
         )
 
-    def _start(self, request_key, data, budgets, *, kind, phase, generation=None):
+    def _start(
+        self, request_key, data, budgets, *, kind, phase, generation=None, read_profile=None
+    ):
         _identifier(request_key, error="invalid_request_key")
         if not isinstance(budgets, Budgets):
             raise JobError("invalid_request")
@@ -294,6 +304,8 @@ class JobStore:
                 artifact=None,
                 source_sha256=_digest(data),
             )
+            if read_profile:
+                job["read_profile"] = listing_reads.describe(read_profile)
             if generation is not None:
                 job["generation"] = generation
             if self.temporary:

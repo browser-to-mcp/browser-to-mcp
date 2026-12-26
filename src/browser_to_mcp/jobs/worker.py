@@ -67,6 +67,8 @@ async def execute_phase(store, job_id, handler=prepare_phase):
             store.ask(job_id, "draft_proposal", "check_proposal")
         elif outcome == "complete":
             store.complete(job_id)
+        elif isinstance(outcome, tuple) and outcome[0] == "execution":
+            store.finish_execution(job_id, outcome[1])
         elif isinstance(outcome, tuple) and outcome[0] == "preview":
             store.complete_preview(job_id, outcome[1])
         elif isinstance(outcome, tuple) and len(outcome) == 2:
@@ -126,6 +128,8 @@ async def work(store, stop, *, once=False, child_command=None, job_id=None):
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                     start_new_session=True,
+                    pass_fds=(store.lease_fd,) if store.lease_fd is not None else (),
+                    env={**os.environ, "TMPDIR": str(store.directory)} if store.temporary else None,
                 )
                 while process.returncode is None:
                     current = store.internal(job["id"])

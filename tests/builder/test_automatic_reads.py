@@ -445,3 +445,47 @@ def test_static_tasks_cannot_opt_into_automatic_reads(tmp_path, board):
     assert "read_profile" not in queued
     phase(store, queued["id"])
     assert [path for _, path, *_ in site.calls] == ["/board"]
+
+
+@pytest.mark.parametrize("kind", ["post", "scroll"])
+def test_disposable_retrieval_uses_reviewed_reads_only(tmp_path, board, kind):
+    from browser_to_mcp.jobs.models import Retrieval
+    from browser_to_mcp.jobs.store import JobStore
+
+    site = board(kind)
+    store = JobStore(tmp_path / "disposable", temporary=True)
+    task = dict(
+        name="list_roles",
+        description="First 20 distinct job titles",
+        start_url=site.rule.page,
+        allowed_domains=["127.0.0.1"],
+        inputs={},
+        fields={"title": {"description": "Title"}},
+    )
+    job = store.start_task(
+        str(uuid4()), task, Budgets(browser_actions=8), retrieval=Retrieval(count=20)
+    )
+    job_id = job["id"]
+    assert job["read_profile"] == site.rule.summary()
+    assert phase(store, job_id)["state"] == "waiting_for_input"
+    ctx = store.read_context(job_id)
+    assert ctx["context"]["task"]["paging_mode"] == "scroll"
+    plan = dict(
+        status="draft",
+        area="#roles",
+        paging={},
+        record=dict(
+            rows=site.tag,
+            fields={"title": {"selector": ":scope"}},
+            unique_by="title",
+            duplicates="deduplicate",
+        ),
+    )
+    store.submit_proposal(job_id, ctx["question_id"], ctx["revision"], plan)
+    done = phase(store, job_id)
+    assert done["state"] == "completed" and not done["artifact"], done
+    assert done["execution"]["result"] == [{"title": f"Role {i}"} for i in range(20)]
+    paths = [path for _, path, *_ in site.calls]
+    assert paths.count("/render.js") == 2 and "/tracking.js" not in paths
+    assert paths.count("/api?page=2") == int(kind == "scroll")
+    assert sum(method == "POST" for method, *_ in site.calls) == (2 if kind == "post" else 0)

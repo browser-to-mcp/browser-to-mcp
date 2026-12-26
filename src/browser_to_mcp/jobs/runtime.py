@@ -18,11 +18,12 @@ from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.observation.frames import FrameBlocked
 from browser_to_mcp.records import cancellable_page_operation, extract_records
-from browser_to_mcp.structured_outputs import validate_record_output
+from browser_to_mcp.structured_outputs import OutputValidationError, validate_record_output
 from browser_to_mcp.verification.completeness import Verification, listing_report
 
 from .candidate import ASSIGNMENT, check_candidate
 from .models import JobError
+from .retrieval import execute_listing, static_read
 
 
 class JobContext:
@@ -56,7 +57,7 @@ class JobContext:
             observe_listing = task.shape == "array" and not task.inventory
             listing = observe_listing and task.max_pages == 1
             resources = tuple(task.resource_hosts)
-            if job.get("temporary"):
+            if static_read(job):
                 document = task.start_url
         else:
             source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
@@ -71,8 +72,11 @@ class JobContext:
             raise JobError(error.code) from None
         self.resources.push_async_callback(browser.close)
         if job["kind"] == "generate_workflow" and task.read_profile:
+            batches = 1
+            if job["phase"] == "check_proposal" and job.get("retrieval", {}).get("count"):
+                batches = task.max_pages
             reads = listing_reads.start_session(
-                task.read_profile, task.start_url, playwright.request, 1
+                task.read_profile, task.start_url, playwright.request, batches
             )
             listing = True
         stage = "preview" if job["phase"] == "check_proposal" else "inspection"
@@ -154,7 +158,7 @@ class JobBrowser:
         try:
             result = await cancellable_page_operation(self._page, operation())
             await self._boundary.check_blocked_frames()
-        except (PlaywrightError, JobError, FrameBlocked):
+        except (PlaywrightError, JobError, FrameBlocked, OutputValidationError, TimeoutError):
             self._check_boundary()
             raise
         finally:
@@ -258,6 +262,25 @@ class JobBrowser:
             item=item,
         )
         return checked
+
+    async def retrieve(self, workflow, request, groups):
+        if frames := self._boundary.frames:
+            frames.stage = "execution"
+
+        async def run():
+            return await execute_listing(
+                self._page,
+                workflow,
+                count=request["count"],
+                boundary=self._boundary,
+                check_boundary=self._check_boundary,
+                groups=groups,
+                context=self._context,
+            )
+
+        execution = await self._call(run)
+        self._check_sample(execution["result"])
+        return execution
 
     def _check_sample(self, checked):
         check_record_preview(checked)

@@ -9,8 +9,10 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from tempfile import TemporaryDirectory
+from typing import BinaryIO
 
 from .api import dispatch
+from .disposal import PREFIX, lease, recover_abandoned
 from .models import TERMINAL, JobError, State
 from .store import JobStore
 from .worker import work
@@ -20,13 +22,20 @@ MAX_TEMPORARY_JOBS = 32
 
 
 @dataclass(frozen=True)
-class Preview:
+class DisposableJob:
     directory: TemporaryDirectory
     store: JobStore
     deadline: float
+    owner: BinaryIO
+
+    def cleanup(self):
+        try:
+            self.directory.cleanup()
+        finally:
+            self.owner.close()
 
     def snapshot(self, result):
-        if result["state"] == State.COMPLETED:
+        if result["state"] == State.COMPLETED and "retrieval" not in result:
             result["preview"] = self.store.internal(result["id"])["preview"]
         return {**result, "temporary": True}
 
@@ -37,7 +46,7 @@ class ManagedJobs:
     def __init__(self, store: JobStore):
         self.store = store
         self._pending: dict[str, JobStore] = {}
-        self._temporary: dict[str, Preview] = {}
+        self._temporary: dict[str, DisposableJob] = {}
         self._receipts: dict[str, tuple[str, str]] = {}
         self._persistent_keys: set[str] = set()
         self._results: dict[str, dict] = {}
@@ -46,6 +55,7 @@ class ManagedJobs:
 
     @asynccontextmanager
     async def lifespan(self, server):
+        recover_abandoned()
         runner = asyncio.create_task(self._run())
         try:
             yield {}
@@ -56,7 +66,7 @@ class ManagedJobs:
                 await runner
             finally:
                 for preview in self._temporary.values():
-                    preview.directory.cleanup()
+                    preview.cleanup()
                 self._temporary.clear()
                 self._results.clear()
                 self._receipts.clear()
@@ -76,17 +86,24 @@ class ManagedJobs:
         if len(self._receipts) >= MAX_TEMPORARY_JOBS:
             raise JobError("capacity")
         try:
-            directory = TemporaryDirectory(prefix="browser-to-mcp-preview-")
+            directory = TemporaryDirectory(prefix=PREFIX)
         except OSError:
             raise JobError("store_unavailable") from None
         store = JobStore(directory.name, temporary=True)
         try:
+            owner = lease(store.directory)
+        except OSError:
+            directory.cleanup()
+            raise JobError("store_unavailable") from None
+        store.lease_fd = owner.fileno()
+        try:
             job = dispatch(store, "start-task", arguments)
         except BaseException:
+            owner.close()
             directory.cleanup()
             raise
         job_id = job["id"]
-        self._temporary[job_id] = Preview(directory, store, job["deadline"])
+        self._temporary[job_id] = DisposableJob(directory, store, job["deadline"], owner)
         self._receipts[key] = digest, job_id
         self._schedule(store, job_id)
         return {**job, "temporary": True}
@@ -129,7 +146,7 @@ class ManagedJobs:
             job = preview.store.read(job_id)
             if job["state"] in TERMINAL:
                 snapshot = preview.snapshot(job)
-                preview.directory.cleanup()
+                preview.cleanup()
                 self._results[job_id] = snapshot
                 self._pending.pop(job_id, None)
                 del self._temporary[job_id]

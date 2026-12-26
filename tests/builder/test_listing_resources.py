@@ -138,7 +138,7 @@ def test_static_retry_never_enables_scripts(tmp_path, catalog_site):
     assert result["error"]["code"] == "task_missing_data"
     assert (
         "JavaScript" in result["error"]["message"]
-        and "temporary=false" in result["error"]["message"]
+        and "temporary=false" not in result["error"]["message"]
     )
     with pytest.raises(JobError, match="temporary|Temporary"):
         start(store, base, SCRIPT)

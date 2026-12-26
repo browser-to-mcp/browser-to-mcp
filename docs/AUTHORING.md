@@ -95,17 +95,17 @@ again if the list changed. The preview checks the first page only.
 
 ## When a listing needs another host
 
-Open **Build jobs → Blocked resources**, or check `blocked_resources` in
-`read_build_job`. A missing stylesheet often affects only appearance. A
-missing script or data request may explain an empty list. Each entry shows
-the host, method and type. The browser keeps the request blocked.
+Regular array tasks automatically use a [reviewed search](WORKFLOWS.md#reviewed-public-searches)
+when the exact page matches. Leave `resource_hosts` and `read_profile` unset.
+Check **Build jobs** or `read_build_job` for the rule, its requests and any
+blocked resources. A missing stylesheet can be harmless. If the required data
+never arrives, report the result as unverified. Keep temporary reads static.
 
-If a regular single-page list needs a resource, review one entry and confirm
-a new build with the connected assistant. Cancel to keep it blocked. With
-MCP, ask first, then submit a fresh request with the approved pair in the task,
-for example `"resource_hosts": [{"host":"cdn.example.org","resource_type":"script"}]`.
-Keep `allowed_domains` unchanged. The grant appears in the draft and applies
-on replay. Only GET is eligible. A blocked POST cannot be fixed by adding a host.
+For an unsupported single-page listing, the dashboard still offers a separate
+manual GET retry. Review the observed resource first. An approved script is
+limited to the observed URL by `script_url_sha256`. This grant applies to the
+new build and its draft. Keep `allowed_domains` unchanged. Adding a host
+cannot authorize a POST.
 
 ## Temporary reads
 

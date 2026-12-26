@@ -36,9 +36,16 @@ the YAML and each action first. Even a GET request can change server state.
   subdomains and **all ports**. Allow loopback only for trusted local demos.
 - On single-page lists, each optional `permissions.resource_hosts` entry
   allows GET requests of one type to one exact HTTPS host on port 443.
-  Local demos can use HTTP between loopback hosts. A script grant lets that
-  host run code in the page. Review the host before approving a new attempt.
-  These grants never permit navigation, additional subdomains or writes.
+  Local demos can use HTTP between loopback hosts. Scripts also require the
+  SHA-256 of the exact observed URL. These grants never permit navigation,
+  additional subdomains or writes.
+- A [reviewed public search](docs/WORKFLOWS.md#reviewed-public-searches)
+  pins a versioned rule to one listing page. Only its exact scripts and data
+  requests can load. The engine verifies script contents and sends fixed GET
+  or JSON POST searches in fresh Playwright request contexts without page
+  cookies, credentials, redirects or retries. Named GraphQL queries require
+  the reviewed document and exact variables. No general POST grant exists.
+  Blocked resource diagnostics omit paths, parameters, bodies and headers.
 - Redirects, credential-bearing URLs, extra tabs, frames, workers, sockets,
   dialogs and uploads can fail a run. Review the final URL yourself if a page
   redirects. Login, writes and challenge bypass are unsupported.

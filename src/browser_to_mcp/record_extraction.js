@@ -15,12 +15,11 @@
     const root = roots[0];
     if (!container(root)) return readyOnly ? false : failure('hidden_area');
     const foundRows = rows === ':scope' ? [root] : root.querySelectorAll(rows);
-    if (!paging && limit > 1) {
-      const pending = root.closest('[aria-busy="true"]') ||
-        root.querySelector('[aria-busy="true"]') ||
-        (foundRows.length && Number(foundRows[0].getAttribute('aria-setsize')) > foundRows.length);
-      if (pending) return readyOnly ? false : failure('listing_incomplete');
-    }
+    const pending = root.closest('[aria-busy="true"]') ||
+      [...root.querySelectorAll('[aria-busy="true"]')].some(container) ||
+      (!paging && limit > 1 && foundRows.length &&
+       Number(foundRows[0].getAttribute('aria-setsize')) > foundRows.length);
+    if (pending) return readyOnly ? false : failure('listing_incomplete');
     const markers = [];
     if (empty) for (const marker of root.querySelectorAll(empty)) {
       if (visible(marker)) markers.push(marker);
@@ -38,7 +37,6 @@
       }
       if (paging.mode) {
         // A stalled list cannot prove completion. Readiness never triggers a click.
-        if (readyOnly && root.getAttribute('aria-busy') === 'true') return false;
         if (readyOnly && previousCount && foundRows.length === previousCount && !end.length)
           return false;
         if (end.length > 1 || (end.length && [...next].some(el => visible(el) && !el.disabled)))

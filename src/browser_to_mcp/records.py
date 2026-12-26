@@ -2,9 +2,11 @@
 
 import asyncio
 from importlib.resources import files
+from time import monotonic
 from urllib.parse import urlsplit
 
 from browser_to_mcp.browser_policy import safe_url
+from browser_to_mcp.capabilities.readiness import pending_fields
 from browser_to_mcp.models import (
     MAX_CELL_CHARS,
     MAX_RECORD_BYTES,
@@ -54,6 +56,7 @@ async def extract_record_snapshot(
         "previousCount": previous_count,
     }
     script = files("browser_to_mcp").joinpath("record_extraction.js").read_text("utf-8")
+    deadline = monotonic() + step.timeout_seconds
     await observe(
         page.wait_for_function(
             script, arg={**config, "readyOnly": True}, timeout=step.timeout_seconds * 1000
@@ -68,7 +71,16 @@ async def extract_record_snapshot(
             f"config => ({script})(config, rows => "
             f"({snapshot})({{rows, groups: config.sampledGroups}}))"
         )
-    result = await observe(page.evaluate(script, {**config, "readyOnly": False}))
+    # A row can mount before its required cells. Retry the whole aligned
+    # snapshot, never individual cells from different revisions of a row.
+    required = {k for k, field in output.record_fields.items() if not field.nullable}
+    for attempt in range(5):
+        result = await observe(page.evaluate(script, {**config, "readyOnly": False}))
+        if "error" in result or not pending_fields(result["records"], required):
+            break
+        if attempt == 4 or monotonic() + 0.1 >= deadline:
+            break
+        await asyncio.sleep(0.1)
     if "error" in result:
         path = f"outputs.{step.id}"
         if result.get("row") is not None:

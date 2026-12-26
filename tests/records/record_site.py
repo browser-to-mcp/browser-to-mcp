@@ -169,6 +169,27 @@ def page(case):
         area = "<main>Generic verification page</main>"
     if case == "duplicate_area":
         area += area
+    if case == "frame":
+        area += '<iframe srcdoc="<article>PRIVATE</article>"></iframe>'
+    if case == "late":
+        area += """<script>
+        const row = document.querySelector('article');
+        const price = row.querySelector('.price');
+        price.remove();
+        setTimeout(() => row.append(price), 175);
+        </script>"""
+    if case == "repriced":
+        area += """<script>
+        const row = document.querySelector('article');
+        const price = row.querySelector('.price');
+        const final = price.textContent;
+        row.setAttribute('aria-busy', 'true');
+        price.textContent = '£99.99';
+        setTimeout(() => {
+          price.textContent = final;
+          row.removeAttribute('aria-busy');
+        }, 175);
+        </script>"""
     if case == "delay":
         script = (
             "setTimeout(()=>document.querySelector('#results').innerHTML="

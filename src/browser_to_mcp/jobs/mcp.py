@@ -105,7 +105,8 @@ def create_job_server(directory, *, managed=False):
         Temporary mode reads static HTML only, with site scripts and assets disabled.
         Never switch a temporary read to a saved build. For a regular array task,
         reviewed public searches apply automatically. Leave read_profile and resource_hosts
-        unset. Check read_build_job for the matched rule and blocked_resources. Report
+        unset. Check read_build_job for the matched rule, blocked_resources and frames.
+        Skipped embeds were never read. A blocked frame leaves order unverified. Report
         missing data as unverified. Do not prompt for broader access, expand allowed_domains
         or retry a blocked POST. For first-N results, preserve page order and label the subset.
         Submit the proposal and poll read_build_job for completed and preview.result.

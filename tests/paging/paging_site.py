@@ -197,6 +197,8 @@ def markup(query, number, port):
     if case == "challenge" and number == 2:
         content, nav = "<h1>Verify you are human</h1>", ""
     content = '<section id="results">' + content + "</section>" + nav
+    if case in {"embed", "slow"}:
+        content += '<footer><iframe src="/forbidden"></iframe></footer>'
     if layout == "delay":
         content = (
             '<div id="mount"></div><script>setTimeout(() => {'
@@ -256,7 +258,9 @@ def serve(port=0):
     server.base = f"http://127.0.0.1:{server.server_port}"
     server.hits, server.second_page, server.release = hits, second_page, release
     server.request_times = request_times
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     try:
         yield server

@@ -75,7 +75,18 @@
     setTimeout(() => {
       batch++;
       if (scenario === 'replaced') results.replaceChildren();
-      if (batch === 1 && scenario === 'overlap') append(0);
+      if (scenario === 'widget') {
+        const frame = document.createElement('iframe');
+        frame.src = '/forbidden?private=PRIVATE';
+        const aside = document.querySelector('aside') || document.body.appendChild(document.createElement('aside'));
+        aside.replaceChildren(frame);
+      }
+      if (scenario === 'late_frame') {
+        const frame = document.createElement('iframe');
+        frame.src = '/forbidden';
+        results.prepend(frame);
+      }
+      if (batch === 1 && ['overlap', 'widget'].includes(scenario)) append(0);
       if (batchSize === 100) append(batch * batchSize); // Repeat the previous boundary row.
       const card = appendBatch();
       if (scenario === 'duplicate_change') append(0).querySelector('.price').textContent = '£1.00';

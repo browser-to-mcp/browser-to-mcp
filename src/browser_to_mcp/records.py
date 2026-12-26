@@ -25,9 +25,11 @@ class RecordExtractionError(OutputValidationError):
 
 
 async def extract_records(
-    page, step: WorkflowStep, output: StructuredOutput, *, sampled_groups=None
+    page, step: WorkflowStep, output: StructuredOutput, *, sampled_groups=None, frames=None
 ):
-    rows, _ = await extract_record_snapshot(page, step, output, sampled_groups=sampled_groups)
+    rows, _ = await extract_record_snapshot(
+        page, step, output, sampled_groups=sampled_groups, frames=frames
+    )
     return rows
 
 
@@ -38,6 +40,7 @@ async def extract_record_snapshot(
     *,
     previous_count: int = 0,
     sampled_groups=None,
+    frames=None,
 ):
     async def observe(operation):
         if step.paging:
@@ -59,7 +62,9 @@ async def extract_record_snapshot(
     deadline = monotonic() + step.timeout_seconds
     await observe(
         page.wait_for_function(
-            script, arg={**config, "readyOnly": True}, timeout=step.timeout_seconds * 1000
+            frames.guard(script) if frames else script,
+            arg={**config, "readyOnly": True},
+            timeout=step.timeout_seconds * 1000,
         )
     )
     if sampled_groups:
@@ -73,9 +78,13 @@ async def extract_record_snapshot(
         )
     # A row can mount before its required cells. Retry the whole aligned
     # snapshot, never individual cells from different revisions of a row.
+    if frames:
+        script = frames.guard(script)
     required = {k for k, field in output.record_fields.items() if not field.nullable}
     for attempt in range(5):
         result = await observe(page.evaluate(script, {**config, "readyOnly": False}))
+        if frames:
+            frames.check(result["frames"])
         if "error" in result or not pending_fields(result["records"], required):
             break
         if attempt == 4 or monotonic() + 0.1 >= deadline:

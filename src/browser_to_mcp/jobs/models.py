@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
 from browser_to_mcp.chromium import LAUNCH_MESSAGES
+from browser_to_mcp.observation.frames import MAX_FRAMES, FrameNotice
 from browser_to_mcp.resources import MAX_BLOCKED_RESOURCES, BlockedResource
 from browser_to_mcp.verification.completeness import Verification
 
@@ -151,10 +152,6 @@ MESSAGES = {
         "The starting page did not load within the navigation time limit. "
         "No automatic retry was made."
     ),
-    "page_http_error": (
-        "The starting page did not return a successful HTTP response. "
-        "Check the public URL and access; no automatic retry was made."
-    ),
     "invalid_request": "Use valid job arguments and declared limits.",
     "invalid_request_key": (
         "Use a fresh lowercase, hyphenated UUIDv4 for request_key. "
@@ -276,6 +273,9 @@ class JobSnapshot(ClosedModel):
     report: BuildReport | None = None
     read_profile: dict[str, str | list[str]] | None = Field(
         default=None, exclude_if=lambda v: v is None
+    )
+    frames: list[FrameNotice] = Field(
+        default_factory=list, max_length=MAX_FRAMES, exclude_if=lambda items: not items
     )
     blocked_resources: list[BlockedResource] = Field(
         default_factory=list, max_length=MAX_BLOCKED_RESOURCES, exclude_if=lambda items: not items

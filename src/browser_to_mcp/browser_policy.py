@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from importlib.resources import files
 from urllib.parse import parse_qsl, urlsplit
 
-from playwright.async_api import Browser, BrowserContext, Frame, Page
+from playwright.async_api import Browser, BrowserContext, Frame, Page, Response
 from playwright.async_api import Error as PlaywrightError
 
+from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
 from browser_to_mcp.resources import BlockedResource, ResourceHost, listing_resource, note_block
 
 SECRET_NAME = re.compile(
@@ -21,6 +22,10 @@ SECRET_NAME = re.compile(
 SECRET_VALUE = re.compile(r"(?:eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|\bBearer\s+\S+)", re.IGNORECASE)
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 MESSAGES = {
+    "http_error": (
+        "The page did not return a successful HTTP response. Results are unverified. "
+        "Check the public URL and access. No automatic retry was made."
+    ),
     "listing_operation": "An unreviewed listing operation was blocked. Results are unverified.",
     "listing_response": "The script or data changed. Listing completeness is unverified.",
     "blocked_navigation": "Navigation outside the declared HTTP(S) hosts was blocked.",
@@ -29,7 +34,10 @@ MESSAGES = {
     "write_request": "The request method is not allowed by the read-only browser policy.",
     "redirect": "HTTP redirects are unsupported. Review and use the final URL directly.",
     "duplicate_tab": "An additional tab was blocked. Only the original tab is supported.",
-    "frame": "Child frames are unsupported and their requests are blocked.",
+    "frame": (
+        "Embedded content was blocked. Results and ordering are unverified. "
+        "Use a public page that lists the records in its main document."
+    ),
     "file_transfer": "An undeclared download or file chooser was blocked.",
     "permission_request": "A browser capability was refused. No permission was granted.",
     "dialog": "A browser dialog was dismissed; dialog interactions are unsupported.",
@@ -115,6 +123,7 @@ class BrowserBoundary:
         evaluation_page: tuple[str, str] | None = None,
         document_only: bool = False,
         listing: bool = False,
+        frame_stage: str | None = None,
         reads=None,
         resource_hosts: tuple[ResourceHost, ...] = (),
     ):
@@ -123,6 +132,11 @@ class BrowserBoundary:
         self._document_only = document_only
         self.reads = reads if not document_only and evaluation_page is None else None
         self._listing = listing and not document_only and evaluation_page is None
+        self.frames = (
+            ListingFrames(frame_stage, self.deny)
+            if frame_stage and not document_only and evaluation_page is None
+            else None
+        )
         self._resource_hosts = frozenset(resource_hosts)
         self.observed_resource_types: set[str] = set()
         self.blocked_resources: list[BlockedResource] = []
@@ -169,6 +183,10 @@ class BrowserBoundary:
             await context.route("**/*", self._route)
             await context.route_web_socket("**/*", self._socket)
             await context.expose_binding("__btmPolicy", self._capability)
+            if self.frames:
+                package = files("browser_to_mcp.observation")
+                isolate = package.joinpath("isolate.js").read_text("utf-8")
+                await context.add_init_script(script=f"({isolate})({MAX_FRAMES})")
             await context.add_init_script(
                 script=files("browser_to_mcp").joinpath("browser_policy.js").read_text("utf-8")
             )
@@ -179,7 +197,9 @@ class BrowserBoundary:
             raise
 
     def _capability(self, _source: dict, code: object) -> None:
-        if isinstance(code, str):
+        if self.frames and code == "frame":
+            self.frames.record("unsupported")
+        elif isinstance(code, str):
             self.deny(code)
 
     async def _new_page(self, page: Page) -> None:
@@ -187,6 +207,9 @@ class BrowserBoundary:
             self.page = page
             page.on("frameattached", self._frame_attached)
             page.on("framenavigated", self._navigation)
+            if self.frames:
+                page.on("response", self._listing_response)
+                page.on("framedetached", self.frames.detach)
             page.on("download", self._download)
             page.on("filechooser", lambda _: self.deny("file_transfer"))
             page.on("dialog", self._dialog)
@@ -196,7 +219,29 @@ class BrowserBoundary:
             with suppress(PlaywrightError):
                 await page.close()
 
+    def close(self) -> None:
+        self.closing = True
+        if self.page and self.frames:
+            self.page.remove_listener("response", self._listing_response)
+            self.page.remove_listener("frameattached", self._frame_attached)
+            self.page.remove_listener("framenavigated", self._navigation)
+            self.page.remove_listener("framedetached", self.frames.detach)
+            self.frames.active.clear()
+
+    def _listing_response(self, response: Response) -> None:
+        # The main response precedes any child frames on a denial page. Record it
+        # first so a later blank frame cannot mask why the listing was unavailable.
+        if (
+            response.status in {401, 403, 429}
+            and response.request.is_navigation_request()
+            and response.frame == self.page.main_frame
+        ):
+            self.deny("http_error")
+
     def _frame_attached(self, frame: Frame) -> None:
+        if self.frames:
+            self.frames.attach(frame)
+            return
         # Only document-only reads have both scripts disabled and a response
         # policy that prevents child documents from loading. Routing still
         # rejects every actual frame request, including on an allowed host.
@@ -241,6 +286,10 @@ class BrowserBoundary:
                 return
 
     def _navigation(self, frame) -> None:
+        if self.frames and self.page and frame != self.page.main_frame:
+            if frame.url != "chrome-error://chromewebdata/":
+                self.frames.record("unsupported")
+            return
         if self.page is not None and frame == self.page.main_frame:
             # The initial empty document is created before any workflow navigation.
             if frame.url == "about:blank" and not self._has_document:
@@ -266,6 +315,20 @@ class BrowserBoundary:
                 await route.abort()
                 return
             request = route.request
+            # Child traffic never inherits the parent's domains or reviewed reads.
+            try:
+                frame = request.frame
+            except PlaywrightError:
+                self.deny("duplicate_tab")
+                return await route.abort()
+            if self.page is None or frame != self.page.main_frame:
+                if self.page is None or frame.page != self.page:
+                    self.deny("duplicate_tab")
+                elif self.frames:
+                    self.frames.record("unsupported")
+                else:
+                    self.deny("frame")
+                return await route.abort()
             violation = request_violation(
                 request.url,
                 request.method,
@@ -273,9 +336,6 @@ class BrowserBoundary:
                 navigation=request.is_navigation_request(),
             )
             if self.reads and not request.is_navigation_request():
-                if self.page is None or request.frame != self.page.main_frame:
-                    self.deny("frame")
-                    return await route.abort()
                 if not safe_url(request.url):
                     self.deny("unsafe_url")
                     return await route.abort()
@@ -288,8 +348,6 @@ class BrowserBoundary:
                 self._listing
                 and violation
                 and violation.code == "blocked_request"
-                and self.page is not None
-                and request.frame == self.page.main_frame
                 and safe_url(request.url)
             ):
                 resource = listing_resource(request.url, request.resource_type, self.page.url)
@@ -305,16 +363,6 @@ class BrowserBoundary:
                     violation = None
             if violation:
                 self.deny(violation.code)
-                await route.abort()
-                return
-            try:
-                frame = request.frame
-            except PlaywrightError:
-                self.deny("duplicate_tab")
-                await route.abort()
-                return
-            if self.page is None or frame != self.page.main_frame:
-                self.deny("frame" if self.page and frame.page == self.page else "duplicate_tab")
                 await route.abort()
                 return
             if self._pinned_url and request.is_navigation_request():
@@ -366,12 +414,14 @@ class BrowserBoundary:
                 await route.abort()
             elif self.failure or self.closing:
                 await route.abort()
-            elif self._document_only:
-                # Prevent the browser from initiating subresource requests, including
-                # preloads. Keep any existing policy as an additional restriction.
+            elif self._document_only or (self.frames and request.is_navigation_request()):
+                # Apply before parsing, including for same-origin and inline frames.
+                # Appending a policy keeps the site's own restrictions in force.
                 headers = dict(response.headers)
-                headers.pop("link", None)
-                policy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'"
+                policy = "frame-src 'none'; object-src 'none'"
+                if self._document_only:
+                    headers.pop("link", None)
+                    policy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'"
                 existing = headers.get("content-security-policy")
                 headers["content-security-policy"] = f"{existing}, {policy}" if existing else policy
                 await route.fulfill(response=response, headers=headers)

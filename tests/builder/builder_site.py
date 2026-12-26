@@ -93,8 +93,14 @@ def serve():
         def log_message(self, *_):
             pass
 
+        def do_POST(self):
+            self.server.hits.append(("POST", self.path))
+            self.send_error(405)
+
         def do_GET(self):
             self.server.hits.append(self.path)
+            if self.path.startswith("/stall"):
+                self.server.release.wait(10)
             url = urlsplit(self.path)
             query = parse_qs(url.query)
             page = query.get("page", ["1"])[0]
@@ -103,6 +109,8 @@ def serve():
             mode = self.server.mode
             if self.server.markup is not None:
                 body, code = self.server.markup, 200
+            elif mode == "denied_with_frame":
+                body, code = '<h1>Denied</h1><iframe src="about:blank"></iframe>', 403
             elif mode == "blocked":
                 body, code = "<h1>Denied</h1>", 403
             elif mode == "login":
@@ -206,11 +214,15 @@ def serve():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.hits, server.mode, server.scenarios = [], "normal", []
     server.markup = server.script = None
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server.release = threading.Event()
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     try:
         yield server, f"http://127.0.0.1:{server.server_port}"
     finally:
+        server.release.set()
         server.shutdown()
         server.server_close()
         thread.join(2)
@@ -257,7 +269,9 @@ def model_server(answer, *, gate=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.calls, server.headers = [], []
     server.completion_started = threading.Event()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     try:
         yield server, f"http://127.0.0.1:{server.server_port}"

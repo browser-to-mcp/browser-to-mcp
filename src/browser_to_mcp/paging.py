@@ -135,6 +135,7 @@ async def collect_pages(
     *,
     count=None,
     reads=None,
+    frames=None,
 ):
     """Return bounded raw outputs; failures/cancellation never return partial records."""
     initial_url = page.url
@@ -171,7 +172,7 @@ async def collect_pages(
                 check_boundary()
                 before = page.url
                 raw, navigation = await extract_record_snapshot(
-                    page, step, per_page, previous_count=len(previous)
+                    page, step, per_page, previous_count=len(previous), frames=frames
                 )
                 check_boundary()
                 check_page_url(initial_url, page.url, page_number, step, allowed_domains)

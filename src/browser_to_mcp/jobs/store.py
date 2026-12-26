@@ -14,6 +14,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from browser_to_mcp import listing_reads
+from browser_to_mcp.observation.frames import FrameNotice, note_frame
 from browser_to_mcp.resources import BlockedResource, note_block
 
 from .candidate import MAX_SOURCE_BYTES, check_candidate
@@ -440,6 +441,15 @@ class JobStore:
         with self._db(write=True) as db:
             job = self._running(db, job_id)
             job["progress"] = stage
+            self._save(db, job)
+
+    def note_frames(self, job_id, frames):
+        with self._db(write=True) as db:
+            job = self._running(db, job_id)
+            notices = [FrameNotice(**item) for item in job.get("frames", [])]
+            for item in frames:
+                note_frame(notices, item)
+            job["frames"] = [item.model_dump() for item in notices]
             self._save(db, job)
 
     def note_resources(self, job_id, resources):

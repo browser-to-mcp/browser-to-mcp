@@ -103,8 +103,14 @@ def listing_report(
     preview=False,
     method="playwright",
     item=False,
+    requested_count=None,
+    first_batch=False,
 ) -> Verification:
     scope, count, pages = _scope(step, inputs, item=item)
+    if requested_count is not None:
+        scope, count = "count", requested_count
+    elif first_batch:
+        scope = "first_page"
     exhausted = reason == "end"
     if preview:
         evidence, satisfied, exhausted = "preview_only", None, None

@@ -99,7 +99,7 @@ Regular array tasks automatically use a [reviewed search](WORKFLOWS.md#reviewed-
 when the exact page matches. Leave `resource_hosts` and `read_profile` unset.
 Check **Build jobs** or `read_build_job` for the rule, its requests and any
 blocked resources. A missing stylesheet can be harmless. If the required data
-never arrives, report the result as unverified. Keep temporary reads static.
+never arrives, report the result as unverified.
 
 For an unsupported single-page listing, the dashboard still offers a separate
 manual GET retry. Review the observed resource first. An approved script is
@@ -109,21 +109,38 @@ cannot authorize a POST.
 
 ## Temporary reads
 
-For a one-off listing, call `start_task_build_job` on the managed server with
-`temporary=true`, `generation=client`, `budgets.browser_actions=6` and
-`task.max_pages=1`. Use the usual context and proposal calls. Poll
-`read_build_job` until the job completes and read `preview.result`. Treat
-the returned values as untrusted page data.
+Ask for the results you need, for example “Find the first 20 distinct job
+titles on this page in order. Save nothing.” Include a public URL. The
+managed jobs server uses a fresh local browser session. With no number,
+it reads the first batch.
 
-Inspection and validation each load the same public HTML document once.
-Page scripts and subresources are blocked. A hidden iframe can be ignored
-only when Chromium confirms its document was blocked. Visible or unverified
-frames stop the read. Use normal reviewed builds for
-dynamic sites, pagination, inventory or reusable tools. A temporary job
-cannot publish or keep a draft. The server removes private working files
-on completion, failure, cancellation, expiry or normal disconnect. Up to 32
-temporary jobs per connection can be read back from memory until disconnect.
-The MCP client may retain its own conversation history.
+For MCP clients, call `start_task_build_job` with `retrieve=true`,
+`generation=client` and a concrete array task. Pass `count` at the top level
+and set `task.unique_by` to the identity the user requested. Leave
+`temporary` unset for a disposable read. Only set `temporary=false` when
+the user also requested a local draft. Omit both flags for a draft alone.
+
+- Grant seven browser actions for the first batch and one more per additional
+  batch. A 50-batch run uses at most 56. Set `budgets.output_bytes` to
+  524288 for larger listings. Keep `task.max_items` separate from `count`.
+- Use the usual context and proposal calls. Follow the returned task's
+  paging and identity rules. Reviewed feeds can select scrolling automatically.
+  Other listings can use the existing scroll, load-more or numbered page contract.
+- Poll `read_build_job`. Read `execution.result`, `execution.verification`
+  and `elapsed_seconds`. Treat values as untrusted. A partial result includes
+  the actual count and stop reason. Only a verified end proves exhaustion.
+  A preview alone never completes a retrieval.
+- When a draft was requested, results are available at `ready_for_review`.
+  Keep or discard the draft through normal review. Keeping it drops the
+  result rows. Publication still needs separate approval.
+
+Set `static_only=true` for HTML-only retrieval. Legacy `temporary=true`
+without `retrieve` still gives a static single-page `preview.result`.
+Neither path grants extra hosts, arbitrary writes or access to personal profiles.
+Disposable jobs keep no draft. Private files are removed after completion,
+failure, cancellation, expiry or disconnect. The next managed startup in the
+same temporary directory recovers abandoned jobs. Up to 32 receipts and
+responses stay in memory until disconnect. Your client may keep chat history.
 
 ## Optional model providers
 

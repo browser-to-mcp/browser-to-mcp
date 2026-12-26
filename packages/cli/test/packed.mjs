@@ -297,8 +297,12 @@ test('install and exercise the release outside the checkout', async (t) => {
   }
   const jobServer = config['browser-to-mcp-jobs'];
   assert.deepEqual(jobServer.args.slice(-2), ['server', '--managed']);
-  const jobs = await listTools(jobServer, dir);
-  assert.ok(jobs.includes('start_task_build_job'));
+  const jobs = await mcpRequest(jobServer, dir, 'tools/list', {});
+  const start = jobs.tools.find((tool) => tool.name === 'start_task_build_job');
+  assert.ok(start);
+  for (const option of ['retrieve', 'count', 'static_only', 'temporary']) {
+    assert.ok(start.inputSchema.properties[option], option);
+  }
   assert.deepEqual(await listTools(config['browser-to-mcp'], dir), []);
   assert.equal(existsSync(join(dir, '.browser-to-mcp-library')), false);
 });

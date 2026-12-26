@@ -2,7 +2,7 @@
 
 from pydantic import ValidationError
 
-from .models import Budgets, JobError
+from .models import Budgets, JobError, Retrieval
 from .store import JobStore
 
 
@@ -18,6 +18,9 @@ def dispatch(store: JobStore, operation: str, arguments: dict):
                 arguments["task"],
                 limits,
                 generation=arguments.get("generation", "client"),
+                retrieval=Retrieval.model_validate(arguments["retrieval"])
+                if arguments.get("retrieval") is not None
+                else None,
             )
         if operation == "context":
             return store.read_context(arguments["job_id"])

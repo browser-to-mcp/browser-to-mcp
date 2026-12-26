@@ -229,4 +229,16 @@ async def check_client_proposal(context, job):
             verification=verification,
         ),
     )
+    if request := job.get("retrieval"):
+        store.begin_execution(job_id, preview)
+        browser = await context.browser()
+        try:
+            execution = await browser.retrieve(
+                loaded.workflow, request, saved["untrusted_page"].get("sampled_groups")
+            )
+        except (TimeoutError, PlaywrightTimeoutError):
+            raise JobError("page_timeout") from None
+        except (PlaywrightError, AuthoringError, OutputValidationError):
+            raise JobError("execution_failed") from None
+        return "execution", execution
     return ("preview", preview) if temporary else "review"

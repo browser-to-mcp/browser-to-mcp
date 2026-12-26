@@ -147,3 +147,65 @@ def test_temporary_store_setup_failure_is_redacted(store, monkeypatch):
     assert failure.value.code == "store_unavailable"
     assert "secret" not in str(failure.value)
     assert not store.directory.exists()
+
+
+def test_recover_only_abandoned_private_reads(tmp_path, monkeypatch):
+    from browser_to_mcp.jobs import disposal
+
+    monkeypatch.setattr(disposal, "gettempdir", lambda: str(tmp_path))
+    abandoned, live, unrelated = [
+        tmp_path / (disposal.PREFIX + x) for x in ("old", "live", "other")
+    ]
+    for path in (abandoned, live, unrelated):
+        path.mkdir(mode=0o700)
+        (path / "data").write_text("private")
+    disposal.lease(abandoned).close()
+    (unrelated / disposal.MARKER).symlink_to(abandoned / disposal.MARKER)
+    (tmp_path / (disposal.PREFIX + "link")).symlink_to(live)
+    with disposal.lease(live):
+        disposal.recover_abandoned()
+        assert not abandoned.exists()
+        assert (live / "data").is_file()
+        assert (unrelated / "data").is_file()
+
+
+def test_managed_retrieval_guards_and_receipts(store):
+    manager = ManagedJobs(store)
+    request = temporary_request() | {"retrieval": {"count": 12}}
+    for forbidden in [
+        {"generation": "provider"},
+        {"retrieval": {"count": True}},
+        {"retrieval": {"count": 501}},
+        {"task": request["task"] | {"max_items": 11}},
+        {
+            "task": request["task"] | {"paging_mode": "scroll", "unique_by": "title"},
+            "retrieval": {"count": 12, "static_only": True},
+        },
+    ]:
+        with pytest.raises(JobError):
+            manager.invoke("start-task", request | forbidden, temporary=True)
+    job = manager.invoke("start-task", request, temporary=True)
+    with pytest.raises(JobError, match="already used"):
+        manager.invoke("start-task", request | {"retrieval": {"count": 13}}, temporary=True)
+    manager.invoke("cancel", {"job_id": job["id"]})
+    manager._collect()
+    assert not store.directory.exists()
+
+
+def test_live_disposable_and_retained_retrievals_are_isolated(store):
+    manager = ManagedJobs(store)
+    payload = temporary_request() | {"retrieval": {"count": 3}}
+    saved = manager.invoke("start-task", payload)
+    disposable = [
+        manager.invoke("start-task", payload | {"request_key": str(uuid4())}, temporary=True)
+        for _ in range(2)
+    ]
+    first, second = [job["id"] for job in disposable]
+    directories = [manager._temporary[job["id"]].store.directory for job in disposable]
+    assert len({*directories, store.directory}) == 3
+    for job_id, directory in zip((first, second), directories, strict=True):
+        assert directory.exists()
+        manager.invoke("cancel", {"job_id": job_id})
+        manager._collect()
+        assert not directory.exists()
+        assert store.read(saved["id"]) == saved

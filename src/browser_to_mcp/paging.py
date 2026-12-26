@@ -136,6 +136,8 @@ async def collect_pages(
     count=None,
     reads=None,
     frames=None,
+    before_advance=None,
+    sampled_groups=None,
 ):
     """Return bounded raw outputs; failures/cancellation never return partial records."""
     initial_url = page.url
@@ -172,7 +174,12 @@ async def collect_pages(
                 check_boundary()
                 before = page.url
                 raw, navigation = await extract_record_snapshot(
-                    page, step, per_page, previous_count=len(previous), frames=frames
+                    page,
+                    step,
+                    per_page,
+                    previous_count=len(previous),
+                    frames=frames,
+                    sampled_groups=sampled_groups if page_number == 1 else None,
                 )
                 check_boundary()
                 check_page_url(initial_url, page.url, page_number, step, allowed_domains)
@@ -231,6 +238,8 @@ async def collect_pages(
                 # Keep sequential collection polite even on fast pages. This wait remains
                 # inside the collection deadline and is cancellable like navigation.
                 await asyncio.sleep(max(0, 1 - (monotonic() - page_started)))
+                if before_advance:
+                    before_advance()
                 page_number += 1
                 current_count = 0
                 page_started = monotonic()

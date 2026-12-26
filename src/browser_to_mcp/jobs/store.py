@@ -27,9 +27,11 @@ from .models import (
     BuildReport,
     JobError,
     JobSnapshot,
+    Retrieval,
     State,
     Usage,
 )
+from .retrieval import prepare_listing, static_read
 
 RETENTION_SECONDS = 7 * 86400
 MAX_JOBS = 1000
@@ -56,6 +58,7 @@ class JobStore:
         self.database = self.directory / "jobs.sqlite3"
         self.clock = clock
         self.temporary = temporary
+        self.lease_fd: int | None = None
         self._initialized = False
 
     def initialize(self):
@@ -152,10 +155,9 @@ class JobStore:
                 "using that method."
             )
         if error in {"task_missing_data", "listing_not_ready", "preview_failed"}:
-            if job.get("temporary"):
+            if static_read(job):
                 job["error"]["message"] += (
-                    " Static reads disable JavaScript. Results are unverified. A separately "
-                    "requested regular build (temporary=false) can run page scripts."
+                    " Static reads disable JavaScript. Results are unverified."
                 )
             elif job.get("read_profile"):
                 job["error"]["message"] += (
@@ -170,6 +172,9 @@ class JobStore:
         if error and error.startswith("chromium_"):
             job["progress"] = "launch_browser"
         if state in TERMINAL:
+            if not job.get("temporary") and job.get("execution"):
+                # Only the checked draft and value-free evidence survive review.
+                job["execution"].pop("result", None)
             job["question"] = None
             job["answer"] = None
             job["resume_phase"] = None
@@ -181,7 +186,21 @@ class JobStore:
         public["stage"] = job.get("progress", job["phase"])
         if job["kind"] == "generate_workflow":
             public["generation"] = job.get("generation", "provider")
-        return JobSnapshot.model_validate(public).model_dump(mode="json")
+        result = JobSnapshot.model_validate(public).model_dump(mode="json")
+        if job.get("retrieval"):
+            result["retrieval"] = job["retrieval"]
+            if job["state"] in TERMINAL or job["state"] == State.REVIEW:
+                result["elapsed_seconds"] = job.get(
+                    "elapsed_seconds", max(0, job["updated_at"] - job["created_at"])
+                )
+                result["execution"] = job.get("execution") or {
+                    "status": "incomplete" if job.get("preview") else "not_started",
+                    "verified_count": 0,
+                    "stop_reason": (job["error"] or {}).get("code", "failed"),
+                }
+                if "preview" in job:
+                    result["preview"] = job["preview"]
+        return result
 
     def read(self, job_id):
         with self._db() as db:
@@ -245,16 +264,31 @@ class JobStore:
         task, _ = check_task(request, automatic=resolve_profile and not job.get("temporary"))
         return task
 
-    def start_task(self, request_key: str, task, budgets: Budgets, *, generation="client"):
+    def start_task(
+        self,
+        request_key: str,
+        task,
+        budgets: Budgets,
+        *,
+        generation="client",
+        retrieval: Retrieval | None = None,
+    ):
         from browser_to_mcp.builder.contracts import check_task
 
-        checked, data = check_task(task, automatic=not self.temporary)
-        if self.temporary and (
-            generation != "client"
-            or checked.inventory
-            or checked.max_pages != 1
-            or checked.resource_hosts
-            or checked.read_profile
+        if retrieval:
+            checked, data = prepare_listing(task, generation, retrieval)
+        else:
+            checked, data = check_task(task, automatic=not self.temporary)
+        if (
+            self.temporary
+            and not retrieval
+            and (
+                generation != "client"
+                or checked.inventory
+                or checked.max_pages != 1
+                or checked.resource_hosts
+                or checked.read_profile
+            )
         ):
             raise JobError("temporary_task")
         if not isinstance(generation, str) or generation not in {"client", "provider"}:
@@ -267,10 +301,20 @@ class JobStore:
             phase="generate",
             generation=generation,
             read_profile=checked.read_profile,
+            retrieval=retrieval,
         )
 
     def _start(
-        self, request_key, data, budgets, *, kind, phase, generation=None, read_profile=None
+        self,
+        request_key,
+        data,
+        budgets,
+        *,
+        kind,
+        phase,
+        generation=None,
+        read_profile=None,
+        retrieval=None,
     ):
         _identifier(request_key, error="invalid_request_key")
         if not isinstance(budgets, Budgets):
@@ -279,6 +323,8 @@ class JobStore:
         identity = data if kind == "prepare_workflow" else kind.encode() + b"\n" + data
         if generation == "client":
             identity = b"client\n" + identity
+        if retrieval:
+            identity = retrieval.model_dump_json().encode() + b"\n" + identity
         request_hash = _digest(identity + json.dumps(budgets.model_dump(), sort_keys=True).encode())
         key_hash = _digest(request_key.encode())
         with self._db(write=True) as db:
@@ -317,6 +363,8 @@ class JobStore:
                 artifact=None,
                 source_sha256=_digest(data),
             )
+            if retrieval:
+                job["retrieval"] = retrieval.model_dump()
             if read_profile:
                 job["read_profile"] = listing_reads.describe(read_profile)
             if generation is not None:
@@ -510,14 +558,17 @@ class JobStore:
             raise JobError("invalid_request")
         with self._db(write=True) as db:
             job = self._running(db, job_id)
-            prompt, choices = QUESTION_TEXT[kind]
-            job["question"] = dict(id=str(uuid4()), kind=kind, prompt=prompt, choices=choices)
-            job.pop("progress", None)
-            job["resume_phase"] = resume_phase
-            job["answer"] = None
-            self._transition(job, State.REVIEW if ready else State.WAITING)
+            self._set_question(job, kind, resume_phase, ready)
             self._save(db, job)
             return self._public(job)
+
+    def _set_question(self, job, kind, resume_phase, ready):
+        prompt, choices = QUESTION_TEXT[kind]
+        job["question"] = dict(id=str(uuid4()), kind=kind, prompt=prompt, choices=choices)
+        job.pop("progress", None)
+        job["resume_phase"] = resume_phase
+        job["answer"] = None
+        self._transition(job, State.REVIEW if ready else State.WAITING)
 
     def answer(self, job_id, question_id, revision, value):
         with self._db(write=True) as db:
@@ -567,6 +618,29 @@ class JobStore:
             job["artifact"] = dict(
                 filename=path.name, sha256=_digest(data), manifest_digest=manifest_digest
             )
+            self._save(db, job)
+
+    def begin_execution(self, job_id, preview):
+        with self._db(write=True) as db:
+            job = self._running(db, job_id)
+            job["progress"] = "execute_listing"
+            job["preview"] = {"partial": True, "returned": len(preview)}
+            self._save(db, job)
+
+    def finish_execution(self, job_id, execution):
+        """Expose results only after the browser has closed."""
+        with self._db(write=True) as db:
+            job = self._running(db, job_id)
+            if not job.get("retrieval") or job.get("progress") != "execute_listing":
+                raise JobError("invalid_transition")
+            job["execution"] = execution
+            job["elapsed_seconds"] = max(0, self.clock() - job["created_at"])
+            if job.get("temporary"):
+                self._transition(job, State.COMPLETED)
+            else:
+                if not job["artifact"]:
+                    raise JobError("invalid_transition")
+                self._set_question(job, "review_draft", "finish", True)
             self._save(db, job)
 
     def complete_preview(self, job_id, result):

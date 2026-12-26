@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
 from browser_to_mcp.chromium import LAUNCH_MESSAGES
+from browser_to_mcp.resources import MAX_BLOCKED_RESOURCES, BlockedResource
 
 
 class State(StrEnum):
@@ -132,6 +133,10 @@ MESSAGES = {
     ),
     "task_ambiguous": (
         "The task or page is ambiguous. Describe the exact fields and choose a more specific page."
+    ),
+    "listing_not_ready": (
+        "The listing stayed empty or busy during the bounded wait. No complete list could "
+        "be verified. Review any blocked resources before starting a new attempt."
     ),
     "task_missing_data": (
         "The requested data was not found in the bounded page view. "
@@ -260,3 +265,6 @@ class JobSnapshot(ClosedModel):
     error: Failure | None
     artifact: Artifact | None
     report: BuildReport | None = None
+    blocked_resources: list[BlockedResource] = Field(
+        default_factory=list, max_length=MAX_BLOCKED_RESOURCES, exclude_if=lambda items: not items
+    )

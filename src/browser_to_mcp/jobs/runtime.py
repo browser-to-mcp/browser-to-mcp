@@ -43,11 +43,15 @@ class JobContext:
         source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
         job = self.store.internal(self.job_id)
         document = None
+        listing = False
+        resources = ()
         if job["kind"] == "generate_workflow":
             from browser_to_mcp.builder.contracts import check_task
 
             task, _ = check_task(json.loads(source))
             domains = task.allowed_domains
+            listing = task.shape == "array" and task.max_pages == 1 and not task.inventory
+            resources = tuple(task.resource_hosts)
             if job.get("temporary"):
                 document = task.start_url
         else:
@@ -61,7 +65,9 @@ class JobContext:
         except ChromiumLaunchError as error:
             raise JobError(error.code) from None
         self.resources.push_async_callback(browser.close)
-        boundary = BrowserBoundary(domains, document_only=document is not None)
+        boundary = BrowserBoundary(
+            domains, document_only=document is not None, listing=listing, resource_hosts=resources
+        )
         if document:
             boundary.expect_document(document)
         context = await boundary.create_context(browser)
@@ -72,7 +78,9 @@ class JobContext:
 
         self.resources.push_async_callback(close)
         page = await context.new_page()
-        self._browser = JobBrowser(self, page, boundary)
+        self._browser = JobBrowser(
+            self, page, boundary, listing=listing, static=document is not None
+        )
         return self._browser
 
     async def model_request(self, request, *, token_limit: int, cost_microusd: int):
@@ -118,7 +126,9 @@ class JobContext:
 class JobBrowser:
     """Small metered browser interface for trusted builders; no page-supplied code."""
 
-    def __init__(self, context, page, boundary):
+    def __init__(self, context, page, boundary, *, listing=False, static=False):
+        self._listing, self._static = listing, static
+        self._noted = ()
         self._context, self._page, self._boundary = context, page, boundary
 
     async def _call(self, operation):
@@ -127,9 +137,14 @@ class JobBrowser:
         try:
             result = await cancellable_page_operation(self._page, operation())
             await self._boundary.check_blocked_frames()
-        except PlaywrightError:
+        except (PlaywrightError, JobError):
             self._check_boundary()
             raise
+        finally:
+            blocked = tuple(self._boundary.blocked_resources)
+            if blocked != self._noted:
+                self._context.store.note_resources(self._context.job_id, blocked)
+                self._noted = blocked
         self._check_boundary()
         return result
 
@@ -151,12 +166,24 @@ class JobBrowser:
         self._context.store.reserve(self._context.job_id, output_bytes=len(text.encode()))
         return text
 
+    async def _wait_for_listing(self):
+        script = files("browser_to_mcp.builder").joinpath("listing_state.js").read_text("utf-8")
+        for attempt in range(16):
+            state = await self._page.evaluate(script)
+            if state == "ready":
+                return
+            if self._static or attempt == 15:
+                raise JobError("task_missing_data" if self._static else "listing_not_ready")
+            await self._page.wait_for_timeout(200)
+
     async def inspect(self, *, inventory=False):
         """Take a bounded DOM view using fixed application code, never model-generated JS."""
 
         async def snapshot():
-            # A short settling window covers simple delayed lists, not arbitrary app readiness.
+            # Give initial scripts time to render before checking specific loading signals.
             await self._page.wait_for_timeout(500)
+            if self._listing:
+                await self._wait_for_listing()
             script = files("browser_to_mcp.builder").joinpath("snapshot.js").read_text("utf-8")
             return await self._page.evaluate(script, inventory)
 

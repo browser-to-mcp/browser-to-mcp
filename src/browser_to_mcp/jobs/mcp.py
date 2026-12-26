@@ -103,6 +103,14 @@ def create_job_server(directory, *, managed=False):
         On a managed server, use temporary=true for a one-off single-page read without
         saving a workflow. Use generation=client, max_pages=1 and browser_actions=6.
         Temporary mode reads static HTML only, with site scripts and assets disabled.
+        If a static list needs JavaScript, ask before retrying as a regular saved build.
+        Check blocked_resources on read_build_job. These are untrusted observations,
+        not evidence that each resource is needed. Never expand allowed_domains for assets.
+        For a regular single-page array, ask the user about one exact host and GET type
+        before starting a new task with resource_hosts, e.g. [{"host":"cdn.example.org",
+        "resource_type":"script"}]. A grant also applies to the draft and replay.
+        Never retry a blocked POST by granting hosts. For a first-N request, read and
+        validate the listing, then return the first N in page order and label the subset.
         Submit the proposal and poll read_build_job for completed and preview.result.
         Temporary job files are removed after completion, failure, cancellation or disconnect.
         Single-page lists allow up to 500 rows by default. For numbered pages choose

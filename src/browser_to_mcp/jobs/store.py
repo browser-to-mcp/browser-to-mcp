@@ -13,6 +13,8 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
+from browser_to_mcp.resources import BlockedResource, note_block
+
 from .candidate import MAX_SOURCE_BYTES, check_candidate
 from .models import (
     MESSAGES,
@@ -142,6 +144,22 @@ class JobStore:
             raise JobError("invalid_transition")
         job["state"] = state
         job["error"] = {"code": error, "message": MESSAGES[error]} if error else None
+        if error == "page_write_request" and job.get("blocked_resources"):
+            job["error"]["message"] += (
+                " Approving a host cannot enable a blocked method. No request was sent to it "
+                "using that method."
+            )
+        if error in {"task_missing_data", "listing_not_ready", "preview_failed"}:
+            if job.get("temporary"):
+                job["error"]["message"] += (
+                    " Static reads disable JavaScript. The page may need scripts. Ask before "
+                    "retrying as a regular reviewed build with temporary=false."
+                )
+            elif job.get("blocked_resources"):
+                job["error"]["message"] += (
+                    " A blocked script or data request may be needed. A stylesheet usually "
+                    "controls presentation. Review the exact host and type before retrying."
+                )
         if error and error.startswith("chromium_"):
             job["progress"] = "launch_browser"
         if state in TERMINAL:
@@ -213,7 +231,10 @@ class JobStore:
 
         checked, data = check_task(task)
         if self.temporary and (
-            generation != "client" or checked.inventory or checked.max_pages != 1
+            generation != "client"
+            or checked.inventory
+            or checked.max_pages != 1
+            or checked.resource_hosts
         ):
             raise JobError("temporary_task")
         if not isinstance(generation, str) or generation not in {"client", "provider"}:
@@ -395,6 +416,16 @@ class JobStore:
         with self._db(write=True) as db:
             job = self._running(db, job_id)
             job["progress"] = stage
+            self._save(db, job)
+
+    def note_resources(self, job_id, resources):
+        """Save only bounded, validated host, type and method diagnostics."""
+        with self._db(write=True) as db:
+            job = self._running(db, job_id)
+            records = [BlockedResource(**r) for r in job.get("blocked_resources", [])]
+            for resource in resources:
+                note_block(records, resource)
+            job["blocked_resources"] = [r.model_dump() for r in records]
             self._save(db, job)
 
     def _running(self, db, job_id):

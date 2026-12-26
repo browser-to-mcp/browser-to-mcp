@@ -72,16 +72,9 @@ def safe_observation(snapshot, base_url):
 
 async def generate_phase(context, job, *, provider: DraftProvider | None = None):
     store, job_id = context.store, context.job_id
-    task, _ = check_task(json.loads(store.read_artifact(job_id, "input")))
+    task = store.read_task(job)
     if task.shape is None:
-        if not job.get("output_shape"):
-            return "output_shape", "generate"
-        task, _ = check_task(
-            {
-                **task.model_dump(),
-                "shape": job["output_shape"],
-            }
-        )
+        return "output_shape", "generate"
     client = job.get("generation", "provider") == "client"
     if not client:
         provider = provider or provider_from_environment()

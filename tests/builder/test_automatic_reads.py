@@ -147,7 +147,7 @@ def phase(store, job_id):
     return store.read(job_id)
 
 
-def inspect(store, site, *, single=False):
+def inspect(store, site, *, single=False, ask_shape=False):
     task = dict(
         name="list_roles",
         description="First twenty roles",
@@ -163,18 +163,48 @@ def inspect(store, site, *, single=False):
     )
     if single:
         del task["paging_mode"]
+    if ask_shape:
+        del task["shape"]
     job = store.start_task(str(uuid4()), task, Budgets(browser_actions=6))
     return phase(store, job["id"])
 
 
+def answer_shape(store, site, value="list"):
+    waiting = inspect(store, site, single=True, ask_shape=True)
+    assert waiting["question"]["kind"] == "output_shape" and not site.calls
+    assert "read_profile" not in waiting
+    return store.answer(waiting["id"], waiting["question"]["id"], waiting["revision"], value)
+
+
+def test_delayed_single_record_does_not_enable_listing_search(store, board):
+    job = answer_shape(store, board(), "single")
+    assert "read_profile" not in job
+
+
+def test_delayed_list_rejects_rule_changes_before_inspection(store, board, monkeypatch):
+    site = board()
+    job = answer_shape(store, site)
+    monkeypatch.setattr(listing_reads, "PROFILES", (replace(site.rule, batch_size=26),))
+    failed = phase(store, job["id"])
+    assert failed["error"]["code"] == "invalid_task"
+    assert not site.calls
+
+
+@pytest.mark.parametrize("ask_shape", [False, True])
 def test_single_page_preview_and_replay_share_one_reviewed_operation(
-    store, board, tmp_path, capsys
+    store, board, tmp_path, capsys, ask_shape
 ):
     from browser_to_mcp.cli import run
     from browser_to_mcp.library.store import Library
 
     site = board()
-    job = inspect(store, site, single=True)
+    if ask_shape:
+        queued = answer_shape(store, site)
+        assert queued["read_profile"] == site.rule.summary()
+        assert json.loads(store.read_artifact(queued["id"], "input"))["shape"] is None
+        job = phase(store, queued["id"])
+    else:
+        job = inspect(store, site, single=True)
     ctx = store.read_context(job["id"])
     plan = dict(
         status="draft",
@@ -363,4 +393,9 @@ def test_static_tasks_cannot_opt_into_automatic_reads(tmp_path, board):
         )
     job = store.start_task(str(uuid4()), task, Budgets(browser_actions=6))
     phase(store, job["id"])
+    assert [path for _, path, *_ in site.calls] == ["/board"]
+    site.calls.clear()
+    queued = answer_shape(store, site)
+    assert "read_profile" not in queued
+    phase(store, queued["id"])
     assert [path for _, path, *_ in site.calls] == ["/board"]

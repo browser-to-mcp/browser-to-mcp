@@ -232,6 +232,18 @@ class JobStore:
         _, data = check_candidate(source)
         return self._start(request_key, data, budgets, kind="prepare_workflow", phase="prepare")
 
+    def read_task(self, job, *, resolve_profile=False):
+        """Apply the saved shape and pinned rule without rewriting the request receipt."""
+        from browser_to_mcp.builder.contracts import check_task
+
+        request = json.loads(self._read_artifact(job, "input"))
+        if job.get("output_shape"):
+            request["shape"] = job["output_shape"]
+            if job.get("read_profile"):
+                request["read_profile"] = job["read_profile"]["key"]
+        task, _ = check_task(request, automatic=resolve_profile and not job.get("temporary"))
+        return task
+
     def start_task(self, request_key: str, task, budgets: Budgets, *, generation="client"):
         from browser_to_mcp.builder.contracts import check_task
 
@@ -513,6 +525,10 @@ class JobStore:
             else:
                 if question["kind"] == "output_shape":
                     job["output_shape"] = "object" if value == "single" else "array"
+                    if job["kind"] == "generate_workflow" and value == "list":
+                        task = self.read_task(job, resolve_profile=True)
+                        if task.read_profile:
+                            job["read_profile"] = listing_reads.describe(task.read_profile)
                 job["answer"] = {"question_id": question_id, "value": value}
                 job["phase"] = job["resume_phase"]
                 job["resume_phase"] = None

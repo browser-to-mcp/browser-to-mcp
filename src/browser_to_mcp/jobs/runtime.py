@@ -41,22 +41,20 @@ class JobContext:
             return self._browser
         # Startup consumes an action too; the immutable request owns the host list.
         self.store.reserve(self.job_id, browser_actions=1)
-        source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
         job = self.store.internal(self.job_id)
         document = None
         listing = False
         reads = None
         resources = ()
         if job["kind"] == "generate_workflow":
-            from browser_to_mcp.builder.contracts import check_task
-
-            task, _ = check_task(json.loads(source))
+            task = self.store.read_task(job)
             domains = task.allowed_domains
             listing = task.shape == "array" and task.max_pages == 1 and not task.inventory
             resources = tuple(task.resource_hosts)
             if job.get("temporary"):
                 document = task.start_url
         else:
+            source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
             loaded, _ = check_candidate(source)
             domains = loaded.workflow.permissions.allowed_domains
         playwright = await self.resources.enter_async_context(async_playwright())

@@ -153,6 +153,20 @@ function records(parent, rows) {
   }
 }
 
+export function renderFrames(parent, frames) {
+  if (!frames?.length) return;
+  const blocked = frames.some(frame => frame.action === 'blocked');
+  const panel = add(parent, 'details');
+  panel.open = blocked;
+  add(panel, 'summary', blocked ? 'Embedded content · Coverage unverified' :
+    'Embedded content skipped · Main page only');
+  for (const frame of frames) {
+    const line = [frame.stage, frame.relationship, frame.host, frame.action].filter(Boolean);
+    add(panel, 'p', line.join(' · '));
+  }
+  if (blocked) add(panel, 'p', 'Use a page that shows the full listing outside embeds.');
+}
+
 export function renderVerification(parent, reports) {
   for (const [key, report] of Object.entries(reports || {})) {
     const preview = report.stage === 'preview';
@@ -176,6 +190,7 @@ export function renderVerification(parent, reports) {
     details.push(readable(report.method), report.duration_seconds.toFixed(2) + ' s');
     const verified = preview ? !failedPreview : report.request_satisfied;
     add(parent, 'p', details.join(' · '), verified ? 'summary' : 'warning');
+    renderFrames(parent, report.frames);
   }
 }
 

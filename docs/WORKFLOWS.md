@@ -324,6 +324,14 @@ and missing data within a time limit. It reserves space for
 `untrusted_page.observation` within the 64 KiB limit. If complete samples
 and their evidence cannot fit, the builder reports `page_too_large`.
 After navigation it discards stale references and retries inspection once.
-Frame counts grant no access to frame contents. If a blocked frame could
-change the order of the first results, coverage stays unverified.
-Temporary reads still disable page scripts.
+Regular array listings block embedded documents before loading them, even
+on an allowed host. A hidden tracker or a separate sidebar can be skipped
+when the main page supplies the records. Each batch checks the parent
+elements again. An embed inside the results, ambiguous ordering, inline
+frames or more than 32 frame attachments stop the run with coverage
+unverified. Use a public page that displays the full listing directly.
+
+Check `read_build_job.frames` and each replay verification report's
+`frames` for distinct decisions by stage, relationship and host when
+available. Skipping a frame never proves the listing is complete.
+Temporary reads still disable page scripts and keep their stricter rules.

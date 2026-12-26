@@ -66,7 +66,9 @@ def catalog():
     with ThreadingHTTPServer(("127.0.0.1", 0), Books) as site:
         site.requests = []
         site.incomplete = False
-        thread = threading.Thread(target=site.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=site.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
         thread.start()
         try:
             yield site

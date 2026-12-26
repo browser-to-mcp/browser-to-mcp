@@ -57,7 +57,9 @@ def board(monkeypatch):
     site = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     site.calls = []
     site.base = f"http://127.0.0.1:{site.server_port}"
-    thread = threading.Thread(target=site.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=site.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
 
     def configure(kind="post", *, body=None, path=None, script="/render.js", form=False):

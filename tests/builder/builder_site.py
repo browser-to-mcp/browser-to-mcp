@@ -213,7 +213,9 @@ def serve():
     server.hits, server.mode, server.scenarios = [], "normal", []
     server.markup = server.script = None
     server.release = threading.Event()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     try:
         yield server, f"http://127.0.0.1:{server.server_port}"
@@ -265,7 +267,9 @@ def model_server(answer, *, gate=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.calls, server.headers = [], []
     server.completion_started = threading.Event()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     try:
         yield server, f"http://127.0.0.1:{server.server_port}"

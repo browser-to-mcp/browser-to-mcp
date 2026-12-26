@@ -34,6 +34,11 @@ the YAML and each action first. Even a GET request can change server state.
 - Browser steps use fresh, sandboxed Chromium sessions.
   They allow HTTP(S) GET, HEAD and OPTIONS on declared hosts, including
   subdomains and **all ports**. Allow loopback only for trusted local demos.
+- On single-page lists, each optional `permissions.resource_hosts` entry
+  allows GET requests of one type to one exact HTTPS host on port 443.
+  Local demos can use HTTP between loopback hosts. A script grant lets that
+  host run code in the page. Review the host before approving a new attempt.
+  These grants never permit navigation, additional subdomains or writes.
 - Redirects, credential-bearing URLs, extra tabs, frames, workers, sockets,
   dialogs and uploads can fail a run. Review the final URL yourself if a page
   redirects. Login, writes and challenge bypass are unsupported.

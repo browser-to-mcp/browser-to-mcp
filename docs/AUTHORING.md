@@ -93,6 +93,20 @@ the actual rows against the sampled group before accepting the draft.
 If you see `listing_incomplete`, check the selector or inspect the page
 again if the list changed. The preview checks the first page only.
 
+## When a listing needs another host
+
+Open **Build jobs → Blocked resources**, or check `blocked_resources` in
+`read_build_job`. A missing stylesheet often affects only appearance. A
+missing script or data request may explain an empty list. Each entry shows
+the host, method and type. The browser keeps the request blocked.
+
+If a regular single-page list needs a resource, review one entry and confirm
+a new build with the connected assistant. Cancel to keep it blocked. With
+MCP, ask first, then submit a fresh request with the approved pair in the task,
+for example `"resource_hosts": [{"host":"cdn.example.org","resource_type":"script"}]`.
+Keep `allowed_domains` unchanged. The grant appears in the draft and applies
+on replay. Only GET is eligible. A blocked POST cannot be fixed by adding a host.
+
 ## Temporary reads
 
 For a one-off listing, call `start_task_build_job` on the managed server with

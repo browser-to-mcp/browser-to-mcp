@@ -39,12 +39,17 @@ export function runSetup(command: string, args: string[], options: SetupOptions 
   }
 }
 
-export function runEngine(executable: string, args: string[]): void {
+export function launcherEnvironment(): NodeJS.ProcessEnv {
   const env = engineEnvironment();
   // Absolute argv works in clients with a minimal PATH. The npm package path
   // stays the same across upgrades in the same prefix.
   env.BROWSER_TO_MCP_LAUNCHER = JSON.stringify([process.execPath, launcher]);
   env.BROWSER_TO_MCP_CLI_VERSION = readManifest().version;
+  return env;
+}
+
+export function runEngine(executable: string, args: string[]): void {
+  const env = launcherEnvironment();
   const child = spawn(executable, args, { stdio: 'inherit', env });
   const release = child.pid ? lease(dirname(dirname(executable)), child.pid) : undefined;
   const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];

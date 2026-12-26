@@ -47,6 +47,26 @@ def build(store, request, provider, limits=LIMITS):
     return store.read(initial["id"])
 
 
+def test_provider_cannot_return_only_the_sampled_rows(store, catalog_site):
+    site, base = catalog_site
+    site.markup = (
+        '<main id="catalog">'
+        + "".join(
+            f'<article><a class="title" href="/products/{i}" title="Lamp {i}">Lamp {i}</a>'
+            f'<b class="price">£4</b>{"<span>Size</span>" * 6}</article>'
+            for i in range(80)
+        )
+        + "</main>"
+    )
+    plan = proposal(paged=False)
+    plan["record"]["rows"] = "article:nth-child(-n+3)"
+    provider = ControlledProvider(plan)
+    job = build(store, task(base, max_pages=1, max_items=100), provider)
+    assert job["state"] == "failed" and job["error"]["code"] == "listing_incomplete", job
+    assert provider.calls == 1 and "Lamp 0" in provider.prompt and "Lamp 79" not in provider.prompt
+    assert job["artifact"] is None
+
+
 @pytest.mark.parametrize("layout", ["books", "laptops", "clothing"])
 def test_three_layouts_build_review_and_replay_changing_inputs(
     store,

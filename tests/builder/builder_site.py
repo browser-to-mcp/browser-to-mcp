@@ -101,7 +101,9 @@ def serve():
             if page == "1" and self.server.scenarios:
                 self.server.mode = self.server.scenarios.pop(0)
             mode = self.server.mode
-            if mode == "blocked":
+            if self.server.markup is not None:
+                body, code = self.server.markup, 200
+            elif mode == "blocked":
                 body, code = "<h1>Denied</h1>", 403
             elif mode == "login":
                 body, code = '<input type="password" value="NEVER-SEND-INPUT">', 200
@@ -199,7 +201,7 @@ def serve():
             self.wfile.write(data)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.hits, server.mode, server.scenarios = [], "normal", []
+    server.hits, server.mode, server.scenarios, server.markup = [], "normal", [], None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

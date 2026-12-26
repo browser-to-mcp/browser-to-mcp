@@ -14,13 +14,28 @@ from browser_to_mcp.models import (
 from browser_to_mcp.structured_outputs import OutputValidationError
 
 
-async def extract_records(page, step: WorkflowStep, output: StructuredOutput):
-    rows, _ = await extract_record_snapshot(page, step, output)
+class RecordExtractionError(OutputValidationError):
+    """Keep the fixed extractor's reason available for builder diagnostics."""
+
+    def __init__(self, path: str, code: str):
+        super().__init__(path, f"Record extraction failed: {code}.")
+        self.code = code
+
+
+async def extract_records(
+    page, step: WorkflowStep, output: StructuredOutput, *, sampled_groups=None
+):
+    rows, _ = await extract_record_snapshot(page, step, output, sampled_groups=sampled_groups)
     return rows
 
 
 async def extract_record_snapshot(
-    page, step: WorkflowStep, output: StructuredOutput, *, previous_count: int = 0
+    page,
+    step: WorkflowStep,
+    output: StructuredOutput,
+    *,
+    previous_count: int = 0,
+    sampled_groups=None,
 ):
     async def observe(operation):
         if step.paging:
@@ -44,6 +59,15 @@ async def extract_record_snapshot(
             script, arg={**config, "readyOnly": True}, timeout=step.timeout_seconds * 1000
         )
     )
+    if sampled_groups:
+        # Validate exactly the nodes being extracted in the same synchronous DOM read.
+        # Both functions are packaged code. All page and proposal data stay in config.
+        snapshot = files("browser_to_mcp.builder").joinpath("snapshot.js").read_text("utf-8")
+        config["sampledGroups"] = sampled_groups
+        script = (
+            f"config => ({script})(config, rows => "
+            f"({snapshot})({{rows, groups: config.sampledGroups}}))"
+        )
     result = await observe(page.evaluate(script, {**config, "readyOnly": False}))
     if "error" in result:
         path = f"outputs.{step.id}"
@@ -51,7 +75,7 @@ async def extract_record_snapshot(
             path += f".{result['row']}"
         if result.get("field") is not None:
             path += f".{result['field']}"
-        raise OutputValidationError(path, f"Record extraction failed: {result['error']}.")
+        raise RecordExtractionError(path, result["error"])
     rows = result["records"]
     page_host = urlsplit(page.url).hostname
     for index, row in enumerate(rows):

@@ -1,14 +1,19 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
 ({area, rows, fields, empty, limit, cellLimit, byteLimit,
-  readyOnly, paging, previousCount}) => {
-  const visible = el => !!el.getClientRects().length &&
-    getComputedStyle(el).visibility !== 'hidden';
+  readyOnly, paging, previousCount}, checkRows) => {
+  const visible = el => !el.closest('[hidden]') &&
+    el.checkVisibility({opacityProperty: true, visibilityProperty: true});
+  // A display:contents container has no box. Its rows and field elements
+  // must still pass their own visibility checks before we read any data.
+  const container = el => visible(el) ||
+    (getComputedStyle(el).display === 'contents' && !el.closest('[hidden]') &&
+     getComputedStyle(el).visibility === 'visible' && getComputedStyle(el).opacity !== '0');
   const failure = (error, row, field) => ({error, row, field});
   try {
     const roots = document.querySelectorAll(area);
     if (roots.length !== 1) return readyOnly ? roots.length > 1 : failure('results_area');
     const root = roots[0];
-    if (!visible(root)) return readyOnly ? false : failure('hidden_area');
+    if (!container(root)) return readyOnly ? false : failure('hidden_area');
     const foundRows = rows === ':scope' ? [root] : root.querySelectorAll(rows);
     const markers = [];
     if (empty) for (const marker of root.querySelectorAll(empty)) {
@@ -52,10 +57,11 @@
       }
     }
     if (readyOnly) return foundRows.length > 0 || markers.length > 0;
+    if (foundRows.length > limit && !paging?.mode) return failure('row_limit');
+    if (checkRows && checkRows(foundRows) !== true) return failure('listing_incomplete');
     if (!foundRows.length)
       return markers.length === 1 ? {records: [], navigation} : failure('unconfirmed_empty');
     if (markers.length) return failure('mixed_empty_state');
-    if (foundRows.length > limit && !paging?.mode) return failure('row_limit');
     const matches = [];
     for (const row of foundRows) {
       if (matches.length === limit) break;
@@ -70,7 +76,7 @@
     const records = [];
     for (let i = 0; i < matches.length; i++) {
       const row = matches[i];
-      if (!visible(row)) return failure('hidden_row', i);
+      if (!container(row)) return failure('hidden_row', i);
       const record = {};
       for (const [name, spec] of Object.entries(fields)) {
         const cells = spec.selector === ':scope' ? [row] : row.querySelectorAll(spec.selector);

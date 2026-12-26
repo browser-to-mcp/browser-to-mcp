@@ -167,7 +167,7 @@ class JobBrowser:
         self._context.store.reserve(self._context.job_id, output_bytes=len(data.encode()))
         return value
 
-    async def preview(self, workflow):
+    async def preview(self, workflow, *, sampled_groups=None):
         """Validate the proposed fields on this page using the normal fixed extractor."""
         if workflow.inventory:
             await self._preview_inventory(workflow)
@@ -178,7 +178,10 @@ class JobBrowser:
         if step.paging and not step.paging.mode:
             step = step.model_copy(update={"paging": None})
         definition = workflow.outputs[step.id]
-        raw = await self._call(lambda: extract_records(self._page, step, definition))
+
+        raw = await self._call(
+            lambda: extract_records(self._page, step, definition, sampled_groups=sampled_groups)
+        )
         checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
         self._check_sample(checked)
         return checked

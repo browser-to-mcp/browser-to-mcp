@@ -1,33 +1,200 @@
 // Fixed application code. Never execute code supplied by a page or model.
-inventory => {
-  const nodes = [];
-  let clipped = false;
-  const excluded = 'script,style,noscript,template,input,textarea,select,option,[contenteditable],iframe';
-  const walk = (element, parent, nth, depth) => {
-    if (element.matches(excluded) || !element.checkVisibility()) return;
-    if (nodes.length >= 600 || depth > 18) { clipped = true; return; }
-    const text = [...element.childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
-      .map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+input => {
+  const inventory = input === true;
+  const verify = input && typeof input === 'object';
+  const excluded = 'script,style,noscript,template,input,textarea,select,option,[contenteditable],iframe,[hidden],svg,canvas';
+  const has_password = !!document.querySelector('input[type="password"]');
+  const tooLarge = {nodes: [], clipped: true, has_password};
+  const tree = [];
+  const stack = [];
+  let visited = 0;
+
+  // Walk iteratively. One deeply nested branch must not end the entire scan.
+  // Budget inspected elements separately from the much smaller model input.
+  function enter(element, parent, nth) {
+    if (element.matches(excluded)) return;
+    const style = getComputedStyle(element);
+    if (style.visibility !== 'visible' || style.opacity === '0' ||
+        (style.display !== 'contents' && !element.checkVisibility())) return;
+    const item = {
+      element, parent, nth, tag: element.localName, next: element.firstElementChild,
+      counts: new Map(), children: [], link: element.matches('a[href]'),
+      article: element.localName === 'article',
+      peripheral: parent?.peripheral || element.matches('header,footer,aside,nav'),
+    };
+    if (parent) parent.children.push(item);
+    stack.push(item);
+    tree.push(item);
+  }
+  if (document.body) enter(document.body, null, 1);
+  while (stack.length) {
+    const item = stack[stack.length - 1];
+    const child = item.next;
+    if (!child) {
+      stack.pop();
+      item.end = tree.length;
+      if (item.parent) {
+        item.parent.link ||= item.link;
+        item.parent.article ||= item.article;
+      }
+      continue;
+    }
+    if (++visited > 25000) return tooLarge;
+    item.next = child.nextElementSibling;
+    const nth = (item.counts.get(child.localName) || 0) + 1;
+    item.counts.set(child.localName, nth);
+    enter(child, item, nth);
+  }
+
+  function describe(item, id) {
+    const {element, parent, nth, tag} = item;
+    let text = '';
+    for (const child of element.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) text += ' ' + child.textContent.slice(0, 512);
+      if (text.length > 512) break;
+    }
     const attrs = {};
     for (const key of ['id', 'class', 'role', 'title', 'href', 'aria-label']) {
       const value = element.getAttribute(key);
       if (inventory && key === 'href' && (value?.length > 512 ||
           element.matches('[download],[disabled],[aria-disabled="true"],[target]:not([target="_self"])'))) continue;
-      if (value) attrs[key] = value.slice(0, 512);
+      if (value) attrs[key] = value.slice(0, 512).toWellFormed();
     }
-    const id = nodes.length;
-    nodes.push({id, parent, nth, tag: element.tagName.toLowerCase(), text: text.slice(0, 512), attrs});
-    const counts = {};
-    for (const child of element.children) {
-      if (clipped) break;
-      const tag = child.tagName.toLowerCase();
-      counts[tag] = (counts[tag] || 0) + 1;
-      // Keep navigation and table rows, sample only the first few repeated product cards.
-      if (inventory && counts[tag] > 3 && (element.tagName === 'OL' ||
-          child.querySelector('article') || tag === 'ARTICLE')) continue;
-      walk(child, id, counts[tag], depth + 1);
+    return {id, parent: parent ? parent.id : null, nth, tag,
+      text: text.replace(/\s+/g, ' ').trim().slice(0, 512).toWellFormed(), attrs};
+  }
+
+  // A group is made of sibling cards, never a slice of the final output.
+  // Keep category links intact on inventory home pages.
+  function groupCards() {
+    for (let i = tree.length - 1; i >= 0; i--) {
+      const parent = tree[i];
+      parent.containsGroup = parent.children.some(child => child.containsGroup);
+      if (parent.children.length <= 3) continue;
+      const groups = new Map();
+      for (const item of parent.children) {
+        if (inventory && !item.article && parent.tag !== 'ol') continue;
+        if (item.element.matches('a[rel~="next"],a[rel~="prev"]')) continue;
+        if (!groups.has(item.tag)) groups.set(item.tag, []);
+        groups.get(item.tag).push(item);
+      }
+      for (const [tag, siblings] of groups) {
+        let members = siblings.filter(m => inventory ||
+          m.article || tag === 'tr' || m.link || m.children.length >= 2);
+        if (members.length <= 3) continue;
+        // Sibling page sections often contain unrelated lists. A common tag
+        // alone cannot identify a card unless it is itself a row or link.
+        if (!['article', 'li', 'tr', 'a'].includes(tag)) {
+          // A grid may itself contain repeated size or color options on each card.
+          if (members.some(m => m.containsGroup) &&
+              !members.every(m => m.containsGroup && m.link)) continue;
+          const [first] = members;
+          const classes = Array.from(first.element.classList).slice(0, 12);
+          if (classes.length) {
+            const shared = classes.find(c => members.every(m => m.element.classList.contains(c)));
+            if (!shared) continue;
+            // Include damaged cards with the same class, but not unrelated
+            // spacers or placeholder divs between cards.
+            members = siblings.filter(m => m.element.classList.contains(shared));
+          } else if (!members.every(m => m.children[0]?.tag === first.children[0]?.tag)) {
+            continue;
+          }
+        } else if (tag === 'li') {
+          members = siblings;
+        }
+        parent.containsGroup = true;
+        for (const [index, item] of members.entries()) {
+          item.group = members;
+          item.index = index;
+        }
+      }
     }
-  };
-  if (document.body) walk(document.body, null, 1, 0);
-  return {nodes, clipped, has_password: !!document.querySelector('input[type="password"]')};
+  }
+
+  // If menus and other surrounding content still fill the budget, retain
+  // card examples, their real ancestry and navigation controls. Never return
+  // a prefix of a card, or a focused view with no verifiable row group.
+  function focusListings() {
+    for (let i = tree.length - 1; i >= 0; i--) {
+      const item = tree[i];
+      item.example = item.group && !item.peripheral;
+      item.control = item.element.matches(
+        'a[rel~="next"],[aria-current="page"],button,[class*="pagin" i],[class~="next" i],' +
+        '[class~="end" i],[class*="load-more" i],[class*="no-results" i]');
+      item.keep = item.example || item.control || item.children.some(child => child.keep);
+    }
+  }
+
+  const encoder = new TextEncoder();
+  function render(examples, focused = false) {
+    const nodes = [], sampled_groups = [], groups = [];
+    let bytes = 128, keepUntil = 0;
+    for (let i = 0; i < tree.length;) {
+      const item = tree[i++];
+      if (focused && i > keepUntil && !item.keep) {
+        i = item.end;
+        continue;
+      }
+      if (item.group && item.index >= examples) {
+        i = item.end;
+        continue;
+      }
+      if (focused && (item.example || item.control)) keepUntil = Math.max(keepUntil, item.end);
+      if (nodes.length >= 600) return null;
+      item.id = nodes.length;
+      const node = describe(item, item.id);
+      // Allow for the spaces in the worker's JSON serialization.
+      const attrCount = Object.keys(node.attrs).length;
+      bytes += encoder.encode(JSON.stringify(node)).length + 13 + Math.max(0, attrCount * 2 - 1);
+      if (item.group && item.index === 0) {
+        groups.push(item.group);
+        sampled_groups.push({parent: node.parent, tag: item.tag, count: item.group.length, shown: examples});
+        bytes += 96;
+      }
+      if (bytes > 65536) return null;
+      nodes.push(node);
+    }
+    if (focused && !groups.length) return null;
+    if (verify) {
+      // The proposal may arrive in another worker, on a newly loaded document.
+      // Check actual DOM membership, never trust counts supplied by the model.
+      const selected = new Set();
+      for (const row of input.rows) {
+        for (let p = row; p && !selected.has(p); p = p.parentElement) selected.add(p);
+      }
+      let covered = false;
+      for (const [index, group] of groups.entries()) {
+        const matches = group.filter(({element}) => selected.has(element));
+        if (!matches.length) continue;
+        if (matches.length !== group.length) return false;
+        const {parent, tag, count} = sampled_groups[index];
+        if (!input.groups.some(g => g.parent === parent && g.tag === tag && g.count === count))
+          return false;
+        covered = true;
+      }
+      return covered;
+    }
+    const result = {nodes, clipped: false, has_password};
+    if (sampled_groups.length) result.sampled_groups = sampled_groups;
+    if (focused) result.focused = true;
+    return result;
+  }
+
+  if (!inventory && !verify && tree.length <= 600) {
+    const complete = render(0);
+    if (complete) return complete;
+  }
+  groupCards();
+  for (const examples of [3, 1]) {
+    const result = render(examples);
+    if (result !== null) return result;
+  }
+  if (!inventory) {
+    focusListings();
+    for (const examples of [3, 1]) {
+      const result = render(examples, true);
+      if (result !== null) return result;
+    }
+  }
+  return tooLarge;
 }

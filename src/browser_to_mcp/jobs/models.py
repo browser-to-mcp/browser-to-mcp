@@ -108,7 +108,16 @@ MESSAGES = {
         "size, or raise the output-token limit within your budget, then start a new attempt."
     ),
     "page_too_large": (
-        "This page is too large to inspect within the supported limits. Choose a smaller listing."
+        "The page exceeds the inspection budget even after checking for repeated rows. "
+        "Choose a more specific listing."
+    ),
+    "listing_incomplete": (
+        "The proposed rows do not cover the sampled listing. Check the results area and row "
+        "selector, or inspect the page again if it changed. No partial result was accepted."
+    ),
+    "listing_row_limit": (
+        "The page has more matching rows than max_items. Increase the requested limit "
+        "or narrow the listing. No partial result was returned."
     ),
     "preview_failed": (
         "The proposed selectors could not read the requested fields on the starting page. "
@@ -229,7 +238,9 @@ class BuildReport(ClosedModel):
     input_microusd_per_million: int | None = Field(default=None, ge=0)
     output_microusd_per_million: int | None = Field(default=None, ge=0)
     cost_basis: Literal["local_no_api", "configured_rates", "external_client"] = "local_no_api"
-    checks: list[Literal["schema", "policy", "compiler", "first_page_preview"]]
+    checks: list[
+        Literal["schema", "policy", "compiler", "first_page_preview", "sampled_row_coverage"]
+    ]
 
 
 class JobSnapshot(ClosedModel):

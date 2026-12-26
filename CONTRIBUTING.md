@@ -35,10 +35,18 @@ and the package copies of the README and license are generated.
 
 ## Checks and releases
 
-[CI](.github/workflows/test.yml) checks examples without Chromium for PRs
-limited to Markdown directly in the root or `docs/`. Other changes and pushes
-to `main` run the npm check alongside six Python groups. Each Python group saves
-`browser-to-mcp-test-evidence-<group>` for 14 days. Keep the
+[CI](.github/workflows/test.yml) runs only the example checks in the Test
+workflow for PRs limited to the [documentation allowlist](scripts/ci_matrix.py).
+The root README ships with npm, so changing it runs the full suite. Mixed or
+unknown changes and pushes to `main` run all six Python groups, the npm package
+check and the clean Debian install. The final Pytest check rejects unexpected
+skips. Lint and reference workflow validation run on both paths.
+
+To rebalance tests, compare the JUnit times in several recent
+`browser-to-mcp-test-evidence-<group>` artifacts (retained for 14 days).
+Keep each measured journey together. Compare the combined test IDs from
+`uv run pytest --collect-only -q` for the groups with an unfiltered collection.
+Check both elapsed time and the sum of job durations. Keep the
 [verified catalog fixtures](tests/fixtures/catalogs/) intact. See the
 [archived pilot notes and reports](https://github.com/browser-to-mcp/browser-to-mcp/tree/ae4b092fc31408f4ead30b6411b838774e03d27f/docs)
 for earlier measurements.

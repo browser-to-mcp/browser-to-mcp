@@ -49,6 +49,13 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             "V0 accepts only read_only workflows.",
         )
 
+    if workflow.permissions.resource_hosts and not workflow.single_page_listing:
+        raise WorkflowValidationError(
+            FailureCategory.PERMISSION,
+            "permissions.resource_hosts",
+            "Extra resources require a single-page browser listing.",
+        )
+
     disallowed_capabilities = (
         "uploads",
         "submit_forms",

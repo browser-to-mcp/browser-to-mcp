@@ -36,6 +36,7 @@ from browser_to_mcp.models import (
     WorkflowInput,
     schema_field_name_error,
 )
+from browser_to_mcp.resources import ResourceHost
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_ROWS)]
 
@@ -65,6 +66,9 @@ class TaskRequest(ClosedModel):
     start_url: str = Field(min_length=1, max_length=4096)
     description: str = Field(min_length=1, max_length=4000)
     allowed_domains: list[str] = Field(min_length=1, max_length=16)
+    resource_hosts: list[ResourceHost] = Field(
+        default_factory=list, max_length=16, exclude_if=lambda value: not value
+    )
     inputs: dict[str, TaskInput] = Field(max_length=16)
     fields: dict[str, TaskField] = Field(min_length=1, max_length=16)
     inventory: InventoryScope | None = None
@@ -81,6 +85,8 @@ class TaskRequest(ClosedModel):
 
     @model_validator(mode="after")
     def boundaries(self):
+        if self.resource_hosts and (self.shape != "array" or self.max_pages != 1 or self.inventory):
+            raise ValueError("Extra resources require a single-page listing.")
         if self.paging_mode:
             if self.inventory or self.max_pages < 2 or not self.unique_by:
                 raise ValueError("In-place listings require a unique key and at least two batches.")
@@ -426,6 +432,7 @@ def make_candidate(task: TaskRequest, response: str):
             [_url_step(task, plan.bindings), extraction],
             inputs,
             outputs,
+            resource_hosts=task.resource_hosts,
         )
         # The same normalization and credential checks as manually supplied job drafts.
         return check_candidate(

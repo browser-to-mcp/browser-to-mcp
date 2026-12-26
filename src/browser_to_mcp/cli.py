@@ -255,6 +255,11 @@ def _dry_run(path: Path) -> int:
                 "workflow": loaded.workflow.name,
                 "manifest_digest": loaded.manifest_digest,
                 "allowed_domains": workflow_contract["permissions"]["allowed_domains"],
+                **(
+                    {"resource_hosts": workflow_contract["permissions"]["resource_hosts"]}
+                    if loaded.workflow.permissions.resource_hosts
+                    else {}
+                ),
                 "inputs": workflow_contract["inputs"],
                 **({"http": workflow_contract["http"]} if loaded.workflow.http else {}),
                 "steps": [

@@ -362,7 +362,10 @@ class PlaywrightReplayEngine:
                         self._evaluation_html,
                     )
                 boundary = BrowserBoundary(
-                    workflow.permissions.allowed_domains, evaluation_page=evaluation_page
+                    workflow.permissions.allowed_domains,
+                    evaluation_page=evaluation_page,
+                    listing=workflow.single_page_listing,
+                    resource_hosts=tuple(workflow.permissions.resource_hosts),
                 )
                 context = await boundary.create_context(browser)
                 try:

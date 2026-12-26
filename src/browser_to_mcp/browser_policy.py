@@ -12,6 +12,8 @@ from urllib.parse import parse_qsl, urlsplit
 from playwright.async_api import Browser, BrowserContext, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
+from browser_to_mcp.resources import BlockedResource, ResourceHost, listing_resource, note_block
+
 SECRET_NAME = re.compile(
     r"password|passwd|token|secret|credential|authorization|session|api.?key|^code$|^key$",
     re.IGNORECASE,
@@ -110,10 +112,15 @@ class BrowserBoundary:
         *,
         evaluation_page: tuple[str, str] | None = None,
         document_only: bool = False,
+        listing: bool = False,
+        resource_hosts: tuple[ResourceHost, ...] = (),
     ):
         self.domains = list(domains)
         self._evaluation_page = evaluation_page
         self._document_only = document_only
+        self._listing = listing and not document_only and evaluation_page is None
+        self._resource_hosts = frozenset(resource_hosts)
+        self.blocked_resources: list[BlockedResource] = []
         self._blocked_frames: set[Frame] = set()
         self.failure: BrowserViolation | None = None
         self.page: Page | None = None
@@ -240,6 +247,13 @@ class BrowserBoundary:
             if violation:
                 self.deny(violation.code)
 
+    def _note_block(self, resource: ResourceHost, method: str) -> None:
+        known = {"GET", "POST", "PUT", "PATCH", "DELETE"}
+        item = BlockedResource(
+            **resource.model_dump(), method=method if method in known else "other"
+        )
+        note_block(self.blocked_resources, item)
+
     async def _route(self, route) -> None:
         response = None
         try:
@@ -253,6 +267,25 @@ class BrowserBoundary:
                 self.domains,
                 navigation=request.is_navigation_request(),
             )
+            if (
+                self._listing
+                and violation
+                and violation.code == "blocked_request"
+                and self.page is not None
+                and request.frame == self.page.main_frame
+                and safe_url(request.url)
+            ):
+                resource = listing_resource(request.url, request.resource_type, self.page.url)
+                if resource is not None:
+                    if request.method != "GET" or resource not in self._resource_hosts:
+                        self._note_block(resource, request.method)
+                        if request.method != "GET":
+                            self.deny("write_request")
+                        await route.abort()
+                        return
+                    # Only a matching subresource GET may proceed to the normal
+                    # frame, redirect, download and response checks below.
+                    violation = None
             if violation:
                 self.deny(violation.code)
                 await route.abort()

@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      scope: ${{ steps.plan.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,7 +70,7 @@ jobs:
   npm:
     name: Tests / npm package
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.matrix).include[0].name != 'docs' }}
+    if: ${{ needs.plan.outputs.scope != 'docs' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -90,7 +91,7 @@ jobs:
   debian:
     name: Tests / clean Debian 13 x64 npm install
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.matrix).include[0].name != 'docs' }}
+    if: ${{ needs.plan.outputs.scope != 'docs' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     steps:
@@ -149,8 +150,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected group to pass
+        env:
+          SCOPE: ${{ needs.plan.outputs.scope }}
+          PLAN: ${{ needs.plan.result }}
+          TESTS: ${{ needs.tests.result }}
+          NPM: ${{ needs.npm.result }}
+          DEBIAN: ${{ needs.debian.result }}
         run: |
-          test "${{ needs.plan.result }}" = success
-          test "${{ needs.tests.result }}" = success
-          test "${{ needs.npm.result }}" = success || test "${{ needs.npm.result }}" = skipped
-          test "${{ needs.debian.result }}" = success || test "${{ needs.debian.result }}" = skipped
+          echo "scope=$SCOPE plan=$PLAN pytest=$TESTS npm=$NPM debian=$DEBIAN"
+          test "$PLAN" = success
+          test "$TESTS" = success
+          case "$SCOPE" in
+            full) expected=success ;;
+            docs) expected=skipped ;;
+            *) exit 1 ;;
+          esac
+          test "$NPM" = "$expected"
+          test "$DEBIAN" = "$expected"

@@ -1,16 +1,18 @@
 """Guard the narrow docs-only path and the full test matrix."""
 
 import runpy
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 PLAN = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "ci_matrix.py"))
 select_groups = PLAN["select_groups"]
 
 
 def test_markdown_only_pr_runs_documented_examples():
-    groups = select_groups(["README.md", "docs/WORKFLOWS.md"])
+    groups = select_groups(["docs/README.md", "docs/WORKFLOWS.md"])
     assert groups == {"docs": ["tests/test_demo_docs.py", "tests/test_outputs.py"]}
 
 
@@ -18,6 +20,10 @@ def test_markdown_only_pr_runs_documented_examples():
     "changes",
     [
         [],
+        ["README.md"],
+        ["docs/unknown.md"],
+        ["UNKNOWN.md"],
+        ["docs/README.md", "packages/cli/src/index.ts"],
         ["README.md", "src/browser_to_mcp/cli.py"],
         ["docs/nested/example.md"],
         [".github/workflows/test.yml"],
@@ -60,3 +66,42 @@ def test_session_reports_keep_their_artifact_groups():
     assert "tests/authoring" in groups["journey"]
     assert "tests/release" in groups["search"]
     assert "tests/release/test_catalog_journey.py" in groups["catalog"]
+
+
+@pytest.mark.parametrize(
+    ("returncode", "output"),
+    [(1, b"docs/README.md\0"), (0, b"docs/README.md\0partial"), (0, b"")],
+)
+def test_uncertain_diff_runs_all_tests(monkeypatch, returncode, output):
+    def diff(command, **kwargs):
+        assert "--no-renames" in command
+        return subprocess.CompletedProcess(command, returncode, stdout=output)
+
+    monkeypatch.setattr(subprocess, "run", diff)
+    assert PLAN["changed_files"]("base") == []
+
+
+@pytest.mark.parametrize(
+    ("scope", "plan", "tests", "npm", "debian", "passes"),
+    [
+        ("full", "success", "success", "success", "success", True),
+        ("docs", "success", "success", "skipped", "skipped", True),
+        ("full", "success", "success", "skipped", "success", False),
+        ("full", "success", "success", "success", "skipped", False),
+        ("full", "success", "failure", "success", "success", False),
+        ("full", "success", "success", "cancelled", "success", False),
+        ("docs", "failure", "skipped", "skipped", "skipped", False),
+        ("docs", "success", "skipped", "skipped", "skipped", False),
+        ("", "success", "success", "skipped", "skipped", False),
+    ],
+)
+def test_pytest_gate_requires_planned_results(scope, plan, tests, npm, debian, passes):
+    workflow = Path(__file__).parents[1] / ".github/workflows/test.yml"
+    gate = yaml.safe_load(workflow.read_text())["jobs"]["pytest"]
+    assert gate["name"] == "Pytest"
+    assert set(gate["needs"]) == {"plan", "tests", "npm", "debian"}
+    result = subprocess.run(
+        ["bash", "-e", "-c", gate["steps"][-1]["run"]],
+        env={"SCOPE": scope, "PLAN": plan, "TESTS": tests, "NPM": npm, "DEBIAN": debian},
+    )
+    assert (result.returncode == 0) is passes

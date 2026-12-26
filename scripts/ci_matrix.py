@@ -3,7 +3,20 @@
 import json
 import os
 import subprocess
-from pathlib import PurePosixPath
+
+# The root README is copied into the npm package. New paths require review
+# before they can skip any tests.
+DOCS_ONLY = {
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "docs/AUTHORING.md",
+    "docs/README.md",
+    "docs/TOOL_LIBRARY.md",
+    "docs/WORKFLOWS.md",
+}
 
 # Keep session-scoped measurements for each 90-call journey on a single runner.
 CATALOG = "tests/release/test_catalog_journey.py"
@@ -14,8 +27,7 @@ PARTITIONED = ("builder", "evaluation", "library", "authoring", "paging", "recor
 
 
 def select_groups(changes: list[str]) -> dict[str, list[str]]:
-    paths = [PurePosixPath(name) for name in changes]
-    if paths and all(path.suffix == ".md" and str(path.parent) in {".", "docs"} for path in paths):
+    if changes and DOCS_ONLY.issuperset(changes):
         return {"docs": ["tests/test_demo_docs.py", "tests/test_outputs.py"]}
 
     return {
@@ -36,7 +48,7 @@ def changed_files(base: str) -> list[str]:
         ["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"],
         capture_output=True,
     )
-    if diff.returncode:
+    if diff.returncode or not diff.stdout.endswith(b"\0"):
         return []  # Unknown changes must run the full suite.
     return os.fsdecode(diff.stdout).split("\0")[:-1]
 
@@ -44,4 +56,5 @@ def changed_files(base: str) -> list[str]:
 if __name__ == "__main__":
     groups = select_groups(changed_files(os.environ.get("PR_BASE", "")))
     matrix = [{"name": name, "args": " ".join(paths)} for name, paths in groups.items()]
+    print("scope=docs" if set(groups) == {"docs"} else "scope=full")
     print("matrix=" + json.dumps({"include": matrix}))

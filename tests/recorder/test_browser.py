@@ -271,7 +271,9 @@ def test_browser_start_failure_returns_partial_without_raw_error():
             draft = await session.finish()
         assert draft.status == "partial"
         assert any(getattr(e, "code", "") == "browser_error" for e in draft.events)
-        assert session.browser is None and session._playwright is None
+        assert session.browser is None and session.context is None
+        assert session.page.is_closed()
+        assert not session.page.context.browser.is_connected()
 
     asyncio.run(exercise())
 

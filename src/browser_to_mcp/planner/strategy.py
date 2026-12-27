@@ -88,7 +88,8 @@ def direct_proposal(task, view, *, selection=None):
         or task.inventory
         or task.frame_reads
         or task.read_profile
-        or task.resource_hosts
+        or (task.resource_hosts and not selection)
+        or any(rule.resource_type != "stylesheet" for rule in task.resource_hosts)
         or (not selection and view.get("sampled_groups"))
         or any(n.get("open_root") for n in view["nodes"])
     ):

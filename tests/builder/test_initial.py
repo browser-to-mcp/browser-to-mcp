@@ -3,11 +3,12 @@
 import asyncio
 
 import pytest
+from builder_site import serve
 from test_managed_mcp import call, managed, poll
 from test_planner import cards
 from test_retrieval import request, submit
 
-from browser_to_mcp.planner.initial import initial_titles
+from browser_to_mcp.planner.initial import InitialList, initial_titles
 
 WORKER = "<script>new Worker('/unrelated.js')</script>"
 LINKS = (
@@ -207,6 +208,129 @@ def linked_posts(layout="list"):
     elif layout == "nested":
         rows = f"<ul>{rows}</ul>"
     return f'<main id="roles" data-region="open">{rows}</main><script src="/app.js"></script>'
+
+
+@pytest.mark.parametrize("style", ["linked", "imported", "inline"])
+def test_initial_list_respects_hidden_rows(store, catalog_site, style):
+    site, base = catalog_site
+    css = ".archived { display: none }"
+    head = '<link rel="stylesheet" href="/jobs.css">'
+    site.styles["/jobs.css"] = css
+    if style == "imported":
+        site.styles["/jobs.css"] = '@import "/layout.css";'
+        site.styles["/layout.css"] = css
+    if style == "inline":
+        head = f"<style>{css}</style>"
+    site.markup = head + linked_posts().replace(
+        '<li><a href="/openings/technical-writer',
+        '<li class="archived"><a href="/openings/technical-writer',
+    )
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, mode=None, actions=5)
+            del payload["count"]
+            job = await call(client, "start_task_build_job", **payload)
+            done = await poll(client, job["id"])
+            assert done["state"] == "completed", done.get("error")
+            assert done["report"]["strategy"]["initial_html"]
+            assert done["execution"]["result"] == [
+                {"title": "Senior Engineer"},
+                {"title": "Art Director"},
+            ]
+            assert done["execution"]["verification"]["inspected"] == 3
+            assert "Technical Writer" not in str(done["preview"])
+        assert site.hits == ["/roles"] + ([] if style == "inline" else list(site.styles))
+        assert not store.directory.exists()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    "source", ["/missing.css", "/optional.js", "https://outside.test/jobs.css", "/denied.css"]
+)
+def test_unavailable_styles_never_verify_titles(store, catalog_site, source):
+    site, base = catalog_site
+    site.markup = f'<link rel="stylesheet" href="{source}">' + linked_posts()
+    if source == "/denied.css":
+        site.csp = "style-src 'none'"
+        site.styles[source] = "li {display:none}"
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, mode=None, count=2)
+            job = await call(client, "start_task_build_job", **payload)
+            done = await poll(client, job["id"])
+            assert done["state"] == "failed"
+            assert done["error"]["code"] == "page_listing_styles"
+            assert not done.get("preview") and not done.get("execution", {}).get("result")
+        fetched = source in ("/missing.css", "/optional.js")
+        assert site.hits == (["/roles", source] if fetched else ["/roles"])
+        assert not store.directory.exists()
+
+    asyncio.run(check())
+
+
+def test_visibility_changes_between_preview_and_execution_are_not_verified():
+    # Switching which duplicate is hidden leaves the exact same title text.
+    initial = InitialList("", 0, None, 3, _titles=["Author", "Author", "Editor"])
+    rows = [{"title": "Author"}, {"title": "Editor"}]
+    assert initial.matches(rows, [0])
+    assert not initial.matches(rows, [1])
+    assert not initial.matches(rows[::-1], [0])
+
+
+def test_reviewed_stylesheet_can_hide_rows_but_cannot_load_scripts(store, catalog_site):
+    site, base = catalog_site
+    with serve() as (other, origin):
+        cdn = origin.replace("127.0.0.1", "localhost")
+        other.styles["/jobs.css"] = "li:nth-child(2) {visibility: hidden}"
+        site.markup = f'<link rel="stylesheet" href="{cdn}/jobs.css">' + linked_posts().replace(
+            "/app.js", cdn + "/app.js"
+        )
+
+        async def check():
+            async with managed(store) as client:
+                payload = request(base, mode=None, count=3)
+                job = await call(client, "start_task_build_job", **payload)
+                denied = await poll(client, job["id"])
+                assert denied["error"]["code"] == "page_listing_styles"
+                assert other.hits == []
+
+                payload = request(base, mode=None, count=3)
+                payload["task"]["resource_hosts"] = [
+                    {"host": "localhost", "resource_type": "stylesheet"}
+                ]
+                job = await call(client, "start_task_build_job", **payload)
+                done = await poll(client, job["id"])
+                assert done["report"]["strategy"]["initial_html"]
+                assert done["execution"]["status"] == "partial"
+                assert done["execution"]["result"] == [
+                    {"title": "Senior Engineer"},
+                    {"title": "Art Director"},
+                ]
+                assert not done["execution"]["verification"]["request_satisfied"]
+            assert other.hits == ["/jobs.css"]
+            assert site.hits == ["/roles", "/roles"]
+            assert not store.directory.exists()
+
+        asyncio.run(check())
+
+
+def test_html_only_still_blocks_stylesheets(store, catalog_site):
+    site, base = catalog_site
+    site.markup = '<link rel="stylesheet" href="/jobs.css">' + LINKS
+    site.styles["/jobs.css"] = "article {display:none}"
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, mode=None, count=2, static_only=True)
+            job = await call(client, "start_task_build_job", **payload)
+            assert (await poll(client, job["id"]))["state"] == "waiting_for_input"
+            await call(client, "cancel_build_job", job_id=job["id"])
+        assert site.hits == ["/roles"]
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("layout", ["list", "nested", "headings"])

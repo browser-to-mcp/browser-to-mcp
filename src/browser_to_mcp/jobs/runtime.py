@@ -277,9 +277,14 @@ class JobBrowser:
             or (self._boundary.frames and self._boundary.frames.reader)
         ):
             self._boundary.expect_document(url)
-        response = await self._call(
-            lambda: self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        )
+
+        async def navigate():
+            response = await self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            if self.initial_list and not await self._boundary.initial_list.styles_ready(self._page):
+                self._boundary.deny("listing_styles")
+            return response
+
+        response = await self._call(navigate)
         if response is None or not 200 <= response.status < 300:
             raise JobError("page_http_error")
         if self.initial_list:
@@ -339,12 +344,15 @@ class JobBrowser:
             frames.stage = "preview"
         raw = await self._call(
             lambda: extract_records(
-                self._page, step, definition, sampled_groups=sampled_groups, frames=frames
+                self._page,
+                step,
+                definition,
+                sampled_groups=sampled_groups,
+                frames=frames,
+                initial=self._boundary.initial_list,
             )
         )
         reads = self._boundary.reads
-        if self.initial_list and not self._boundary.initial_list.matches(raw):
-            raise JobError("listing_incomplete")
         if reads and not reads.covers(
             raw, step.record.fields, prefix=bool(step.paging and len(raw) == definition.max_items)
         ):

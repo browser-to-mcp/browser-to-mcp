@@ -255,8 +255,9 @@ async def _check_plan(context, job, saved, proposal, *, browser=None):
         except RecordExtractionError as error:
             if error.code == "ambiguous_paging":
                 raise JobError("listing_ambiguous") from None
-            code = error.code if error.code in COMPONENT_MESSAGES else "execution_failed"
-            raise JobError(code) from None
+            if error.code == "listing_incomplete" or error.code in COMPONENT_MESSAGES:
+                raise JobError(error.code) from None
+            raise JobError("execution_failed") from None
         except (PlaywrightError, AuthoringError, OutputValidationError):
             raise JobError("execution_failed") from None
         return "execution", execution

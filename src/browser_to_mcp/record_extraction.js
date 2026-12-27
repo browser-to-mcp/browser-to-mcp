@@ -1,6 +1,6 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
 ({area, rows, fields, empty, limit, cellLimit, byteLimit,
-  readyOnly, paging, pageNumber = 1, branch, components}, checkRows) => {
+  readyOnly, paging, pageNumber = 1, branch, components, visibleTitles}, checkRows) => {
   const query = components ? composed.query : (root, css) => root.querySelectorAll(css);
   const closest = components ? composed.closest : (node, css) => node.closest(css);
   const contains = components ? composed.contains : (root, node) => root.contains(node);
@@ -106,9 +106,14 @@
     }
     let bytes = 0;
     const records = [];
+    const hidden = [];
     for (let i = 0; i < matches.length; i++) {
       const row = matches[i];
-      if (!container(row)) return failure('hidden_row', i);
+      if (!container(row)) {
+        if (!visibleTitles) return failure('hidden_row', i);
+        hidden.push(i);
+        continue;
+      }
       const record = {};
       for (const [name, spec] of Object.entries(fields)) {
         const cells = spec.selector === ':scope' ? [row] : query(row, spec.selector);
@@ -155,7 +160,7 @@
       }
       records.push(record);
     }
-    return {records, navigation};
+    return visibleTitles ? {records, navigation, hidden} : {records, navigation};
   } catch (error) {
     const known = ['component_unavailable', 'component_ambiguous', 'component_limit'];
     return readyOnly ? true : failure(known.includes(error.message) ? error.message : 'invalid_selector_or_link');

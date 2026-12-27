@@ -178,12 +178,19 @@ for one list whose titles also match words in their detail links. It never
 opens those links. Missing rows, signs of list updates or too few distinct
 titles keep the normal browser path. A refusal stops the read.
 
-When `report.strategy.initial_html` is true, Chromium checked the visible titles
-and their order against that first document before removing duplicates.
-This verifies the initial batch only. Later changes made by scripts and any
-additional pages are outside that result.
+When `report.strategy.initial_html` is true, Chromium applies the page's styles
+with site scripts blocked. It can load stylesheets from the same origin or an
+exact host already approved for `stylesheet` requests. If a required stylesheet
+is blocked or fails to load, the read stops with `page_listing_styles`. Check
+`blocked_resources` for the host and type. Never expand access automatically.
 
-Set `static_only=true` for HTML-only retrieval. Legacy `temporary=true`
+The reader checks the visible titles and their order before removing duplicates.
+Rows hidden by the stylesheet do not count toward the request. This verifies
+the initial batch only. Later script updates and additional pages are outside
+that result.
+
+Set `static_only=true` for HTML-only retrieval without external stylesheets.
+This cannot establish how the fully styled page looks. Legacy `temporary=true`
 without `retrieve` still gives a static single-page `preview.result`.
 Neither path grants extra hosts, arbitrary writes or access to personal profiles.
 Disposable jobs keep no draft. Private files are removed after completion,

@@ -3,7 +3,7 @@
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 from browser_to_mcp.models import MAX_LISTING_ROWS
@@ -14,6 +14,29 @@ VOID = set("area base br col embed hr img input link meta param source track wbr
 SKIP = {"nav", "aside", "header", "footer", "form", "template", "noscript", "style"}
 # Other executable scripts require stronger evidence from the detail links.
 DETACHED_WORKER = re.compile(r"""new\s+Worker\s*\(\s*(['"])[^'"\\\r\n]+\1\s*\)\s*;?""")
+
+# A browser can expose a stylesheet object even after CSP or integrity checks
+# blocked it. Observe actual load events without inspecting cross-origin rules.
+WATCH_STYLES = """(() => {
+    const loaded = new WeakSet();
+    let failedImport = false;
+    document.addEventListener('load', event => {
+        if (event.isTrusted && event.target instanceof HTMLLinkElement)
+            loaded.add(event.target);
+    }, true);
+    document.addEventListener('error', event => {
+        if (event.isTrusted && event.target instanceof HTMLStyleElement)
+            failedImport = true;
+    }, true);
+    Object.defineProperty(window, '__btmStylesReady', {value: () => {
+        if (failedImport) return false;
+        for (const link of document.querySelectorAll('link[rel~="stylesheet" i]')) {
+            if (link.disabled || (link.media && !matchMedia(link.media).matches)) continue;
+            if (!link.sheet || !loaded.has(link)) return false;
+        }
+        return true;
+    }});
+})()"""
 
 
 def fingerprint(titles):
@@ -188,6 +211,8 @@ class InitialList:
     max_items: int
     observed: str | None = None
     selection: tuple[str, str] | None = None
+    _titles: list[str] = field(default_factory=list, repr=False)
+    _hidden: list[int] | None = None
 
     @staticmethod
     def eligible(job, task):
@@ -197,7 +222,7 @@ class InitialList:
             or not job.get("temporary")
             or request["static_only"]
             or task.read_profile
-            or task.resource_hosts
+            or any(rule.resource_type != "stylesheet" for rule in task.resource_hosts)
             or task.frame_reads
             or task.shape != "array"
             or task.inputs
@@ -223,6 +248,7 @@ class InitialList:
         if (
             response.url != self.url
             or response.status != 200
+            or "stylesheet" in response.headers.get("link", "").lower()
             or response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/html"
         ):
             return
@@ -239,8 +265,22 @@ class InitialList:
         titles = initial_titles(html, self.count, self.url, initial=self)
         if titles and len(titles) <= self.max_items:
             self.observed = fingerprint(titles)
+            self._titles = titles
 
-    def matches(self, rows):
-        return all(isinstance(row.get("title"), str) for row in rows) and (
-            self.observed == fingerprint([" ".join(row["title"].split()) for row in rows])
+    async def styles_ready(self, page):
+        await page.wait_for_load_state("load")
+        return await page.evaluate("() => window.__btmStylesReady()")
+
+    def matches(self, rows, hidden):
+        # Only the engine's exact selector can account for hidden positions.
+        # The same rows must be visible at preview and at execution.
+        if self._hidden is not None and hidden != self._hidden:
+            return False
+        self._hidden = hidden
+        excluded = set(hidden)
+        expected = [title for i, title in enumerate(self._titles) if i not in excluded]
+        return (
+            bool(rows)
+            and all(isinstance(row.get("title"), str) for row in rows)
+            and (expected == [" ".join(row["title"].split()) for row in rows])
         )

@@ -15,7 +15,7 @@ from playwright.async_api import Error as PlaywrightError
 from browser_to_mcp.access.detection import RESTRICTED, Event, Navigation, safe_host
 from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
-from browser_to_mcp.planner.initial import InitialList
+from browser_to_mcp.planner.initial import WATCH_STYLES, InitialList
 from browser_to_mcp.resources import BlockedResource, ResourceHost, listing_resource, note_block
 
 SECRET_NAME = re.compile(
@@ -31,6 +31,7 @@ MESSAGES = {
     ),
     "listing_operation": "An unreviewed listing operation was blocked. Results are unverified.",
     "listing_response": "The script or data changed. Listing completeness is unverified.",
+    "listing_styles": "A stylesheet could not load. Listing visibility is unverified.",
     "blocked_navigation": "Navigation outside the declared HTTP(S) hosts was blocked.",
     "blocked_request": "A request outside the declared HTTP(S) hosts was blocked.",
     "unsafe_url": "A URL with credentials or sensitive parameters was refused.",
@@ -217,6 +218,8 @@ class BrowserBoundary:
             await context.route("**/*", self._route)
             await context.route_web_socket("**/*", self._socket)
             await context.expose_binding("__btmPolicy", self._capability)
+            if self.initial_list:
+                await context.add_init_script(script=WATCH_STYLES)
             if self.frames:
                 package = files("browser_to_mcp.observation")
                 isolate = package.joinpath("isolate.js").read_text("utf-8")
@@ -411,8 +414,20 @@ class BrowserBoundary:
                     await self.check_access()
                     await self.page.close()
                 return
+            initial_style = (
+                self.initial_list is not None
+                and self.initial_list.observed is not None
+                and request.resource_type == "stylesheet"
+            )
             if (
-                self._listing
+                initial_style
+                and not violation
+                and urlsplit(request.url)[:2] != urlsplit(self.initial_list.url)[:2]
+            ):
+                # A navigation grant is not an extra stylesheet grant.
+                violation = BrowserViolation("blocked_request")
+            if (
+                (self._listing or initial_style)
                 and violation
                 and violation.code == "blocked_request"
                 and safe_url(request.url)
@@ -423,6 +438,8 @@ class BrowserBoundary:
                         self.note_block(resource, request.method)
                         if request.method != "GET":
                             self.deny("write_request")
+                        elif initial_style:
+                            self.deny("listing_styles")
                         await route.abort()
                         return
                     # Only a matching subresource GET may proceed to the normal
@@ -452,9 +469,10 @@ class BrowserBoundary:
                         status=200, content_type="text/html; charset=utf-8", body=markup
                     )
                 return
+            # Explicit HTML-only reads still fetch exactly one document.
             if self._document_only and (
                 not self._pinned_url
-                or not request.is_navigation_request()
+                or not (request.is_navigation_request() or initial_style)
                 or request.method != "GET"
             ):
                 self.deny("blocked_request")
@@ -492,6 +510,12 @@ class BrowserBoundary:
                 await route.abort()
             elif self.failure or self.access_stop or self.closing:
                 await route.abort()
+            elif initial_style:
+                mime = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+                if response.status != 200 or mime != "text/css":
+                    self.deny("listing_styles")
+                    return await route.abort()
+                await route.fulfill(response=response)
             elif self._document_only or (self.frames and request.is_navigation_request()):
                 if self.initial_list and not self._has_document:
                     initial = self.initial_list
@@ -511,7 +535,11 @@ class BrowserBoundary:
                 policy = "frame-src 'none'; object-src 'none'"
                 if self._document_only:
                     headers.pop("link", None)
-                    policy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'"
+                    styles = "'unsafe-inline'"
+                    if self.initial_list and self.initial_list.observed:
+                        # The router enforces the task's host and resource rules.
+                        styles += " https: http:"
+                    policy = f"default-src 'none'; style-src {styles}; form-action 'none'"
                 existing = headers.get("content-security-policy")
                 headers["content-security-policy"] = f"{existing}, {policy}" if existing else policy
                 await route.fulfill(response=response, headers=headers)

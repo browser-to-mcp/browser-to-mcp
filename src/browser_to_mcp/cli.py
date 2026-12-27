@@ -15,6 +15,7 @@ from browser_to_mcp.connect import add_connect_parser, run_connect
 from browser_to_mcp.evaluation.command import add_evaluation_parsers, run_evaluation
 from browser_to_mcp.interface.command import add_interface_parser, run_interface
 from browser_to_mcp.jobs.command import add_jobs_parser, run_jobs
+from browser_to_mcp.knowledge import cli as profiles
 from browser_to_mcp.library.command import add_library_parser, run_library
 from browser_to_mcp.loader import load_workflow
 from browser_to_mcp.recorder.command import run_record
@@ -34,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "doctor", help="Check sandboxed Chromium startup locally without visiting a website."
     )
+    profiles.add_parser(subparsers)
     add_connect_parser(subparsers)
     add_jobs_parser(subparsers)
     add_evaluation_parsers(subparsers)
@@ -173,6 +175,8 @@ def run(arguments: list[str] | None = None) -> int:
     parser = build_parser()
     namespace = parser.parse_args(arguments)
 
+    if namespace.command == "profiles":
+        return profiles.run(namespace)
     if namespace.command == "doctor":
         try:
             version = asyncio.run(check_chromium())
@@ -270,7 +274,7 @@ def _dry_run(path: Path) -> int:
                 **(
                     {
                         "read_profile": listing_reads.describe(
-                            loaded.workflow.permissions.read_profile
+                            loaded.workflow.permissions.read_profile, loaded.workflow.steps[0].url
                         )
                     }
                     if loaded.workflow.permissions.read_profile

@@ -1,47 +1,36 @@
-"""Public reads reviewed with the engine. Changes invalidate affected drafts."""
+"""Resolve built-in and locally approved listings by exact page and content."""
+
+from importlib.resources import files
+
+from browser_to_mcp.knowledge.profiles import decode
+from browser_to_mcp.knowledge.registry import local
 
 from .contracts import Profile, Read, canonical
 
-# First-party source at the pinned revision, src/experts/opportunities.js,
-# requestJobs, fillStream and createJobEl. No user-controlled action or filters.
-_REVISION = "19cd2b3e2a877943d57b8d46988f8ddebe11f698"
-_MICRO1 = Profile(
-    name="micro1-expert-roles-v1",
-    page="https://www.micro1.ai/experts/opportunities",
-    scripts=(
-        (
-            f"https://cdn.jsdelivr.net/gh/sahil-micro1/static-website@{_REVISION}/dist/experts/opportunities.min.js",
-            "8b95d43e6e84d6e9cd19b87f68975d2948a074f7a10687c582d13dda35f4d838",
-        ),
-    ),
-    requests=tuple(
-        Read(
-            f"https://prod-api.micro1.ai/api/v1/job/portal?page={page}&limit=18&keyword=",
-            "fetch",
-            canonical({"action": "get_all_jobs", "filters": {"type": ["EXPERT"]}}),
-        )
-        for page in range(1, 29)
-    ),
-    batch_size=18,
-    records=("data",),
-    title="job_name",
-    title_selector=".jobs_name",
-    total="total",
-)
-PROFILES = (_MICRO1,)
+__all__ = ["Profile", "Read", "canonical", "describe", "lookup", "matches", "start_session"]
+
+PROFILES = (decode(files("browser_to_mcp.knowledge").joinpath("micro1.json").read_bytes()),)
 
 
 def lookup(page: str) -> Profile | None:
-    return next((rule for rule in PROFILES if rule.page == page), None)
+    if not isinstance(page, str):
+        return None
+    return local(page) or next((rule for rule in PROFILES if rule.page == page), None)
 
 
 def matches(key: str, page: str) -> bool:
-    profile = lookup(page)
+    try:
+        profile = lookup(page)
+    except ValueError:
+        return False
     return bool(profile and profile.key == key)
 
 
-def describe(key: str):
-    return next(rule.summary() for rule in PROFILES if rule.key == key)
+def describe(key: str, page: str):
+    rule = lookup(page)
+    if not rule or rule.key != key:
+        raise ValueError("Listing read profile changed.")
+    return rule.summary()
 
 
 def start_session(key, page, factory, batches):

@@ -302,6 +302,9 @@ class JobSnapshot(ClosedModel):
     read_profile: dict[str, str | list[str]] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    dependencies: list[dict[str, str | int]] = Field(
+        default_factory=list, max_length=16, exclude_if=lambda items: not items
+    )
     frames: list[FrameNotice] = Field(
         default_factory=list, max_length=MAX_FRAMES, exclude_if=lambda items: not items
     )

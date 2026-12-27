@@ -2,7 +2,6 @@
 
 from time import monotonic
 
-from browser_to_mcp import listing_reads
 from browser_to_mcp.builder.contracts import check_task
 from browser_to_mcp.paging import collect_pages
 from browser_to_mcp.records import extract_records
@@ -20,6 +19,7 @@ def prepare_listing(task, generation: str, request: Retrieval):
         fields = task.get("fields")
         if isinstance(fields, dict) and len(fields) == 1:
             task["unique_by"] = next(iter(fields))
+    checked, data = check_task(task, automatic=not request.static_only)
     # A reviewed batch feed has a known continuation mechanism. Never infer
     # an arbitrary button, change an explicit page bound or grant another host.
     if (
@@ -30,10 +30,11 @@ def prepare_listing(task, generation: str, request: Retrieval):
         and "max_pages" not in task
         and not task.get("resource_hosts")
         and not task.get("frame_reads")
-        and listing_reads.lookup(task.get("start_url"))
+        and checked.read_profile
     ):
         task["paging_mode"] = "scroll"
-    checked, data = check_task(task, automatic=not request.static_only)
+        task["read_profile"] = checked.read_profile
+        checked, data = check_task(task)
     if (
         checked.shape != "array"
         or checked.inventory

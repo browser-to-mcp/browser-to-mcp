@@ -248,7 +248,11 @@ class Library:
         loaded, _ = check_candidate(record.pop("source"))
         key = loaded.workflow.permissions.read_profile
         return {
-            **({"read_profile": listing_reads.describe(key)} if key else {}),
+            **(
+                {"read_profile": listing_reads.describe(key, loaded.workflow.steps[0].url)}
+                if key
+                else {}
+            ),
             "tool": meta,
             "version": record,
             "workflow": loaded.workflow.model_dump(mode="json"),

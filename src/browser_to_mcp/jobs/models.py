@@ -248,9 +248,41 @@ class Artifact(ClosedModel):
     manifest_digest: str
 
 
+ReadPath = Literal[
+    "listing_and_details",
+    "reviewed_search",
+    "reviewed_frames",
+    "open_shadow",
+    "rendered_dom",
+    "visible_html",
+    "structured_data",
+    "accessibility",
+]
+
+
+class Strategy(ClosedModel):
+    chosen: ReadPath
+    ranked: list[ReadPath] = Field(min_length=1, max_length=8)
+    rejected: dict[
+        ReadPath,
+        Literal[
+            "no_grant",
+            "no_reviewed_document",
+            "no_visible_root",
+            "static_only",
+            "no_rendering_needed",
+            "conflict",
+            "unverified",
+            "no_repeated_roles",
+        ],
+    ]
+    paging: Literal["numbered", "scroll", "load_more", "first_batch"]
+
+
 class BuildReport(ClosedModel):
     verification: dict[str, Verification] = Field(default_factory=dict, exclude_if=lambda v: not v)
-    provider: Literal["mcp_client", "openai", "llama_cpp", "controlled"]
+    strategy: Strategy | None = Field(default=None, exclude_if=lambda v: v is None)
+    provider: Literal["engine", "mcp_client", "openai", "llama_cpp", "controlled"]
     model: str | None = None
     prompt_tokens: int | None = Field(ge=0)
     completion_tokens: int | None = Field(ge=0)

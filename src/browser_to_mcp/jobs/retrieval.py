@@ -2,6 +2,7 @@
 
 from time import monotonic
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.builder.contracts import check_task
 from browser_to_mcp.paging import collect_pages
 from browser_to_mcp.records import extract_records
@@ -19,22 +20,26 @@ def prepare_listing(task, generation: str, request: Retrieval):
         fields = task.get("fields")
         if isinstance(fields, dict) and len(fields) == 1:
             task["unique_by"] = next(iter(fields))
-    checked, data = check_task(task, automatic=not request.static_only)
-    # A reviewed batch feed has a known continuation mechanism. Never infer
-    # an arbitrary button, change an explicit page bound or grant another host.
-    if (
+    infer = bool(
         request.count
         and task.get("unique_by")
         and not request.static_only
         and "paging_mode" not in task
         and "max_pages" not in task
-        and not task.get("resource_hosts")
         and not task.get("frame_reads")
-        and checked.read_profile
-    ):
-        task["paging_mode"] = "scroll"
-        task["read_profile"] = checked.read_profile
-        checked, data = check_task(task)
+        and not task.get("resource_hosts")
+    )
+    # Resolve the feed before validating filters, which require a paged contract.
+    if infer:
+        try:
+            profile = listing_reads.lookup(task.get("start_url"))
+        except ValueError:
+            raise JobError("invalid_task") from None
+        if profile:
+            task["paging_mode"] = "scroll"
+            task.setdefault("read_profile", profile.key)
+            infer = False
+    checked, data = check_task(task, automatic=not request.static_only)
     if (
         checked.shape != "array"
         or checked.inventory
@@ -51,7 +56,7 @@ def prepare_listing(task, generation: str, request: Retrieval):
         )
     ):
         raise JobError("invalid_retrieval")
-    return checked, data
+    return checked, data, infer
 
 
 def static_read(job):

@@ -12,6 +12,7 @@ from mcp.client.stdio import stdio_client
 from paging_site import contract, write_contract
 
 from browser_to_mcp.loader import Publication
+from browser_to_mcp.models import MAX_LISTING_SCAN_ROWS
 from browser_to_mcp.operations import continuation
 from browser_to_mcp.replay import WorkflowExecutionError, replay_workflow
 from browser_to_mcp.validation import WorkflowValidationError
@@ -108,6 +109,49 @@ def test_drift_in_the_same_batch_does_not_return_the_wrong_page(paging_site, tmp
     report = failure.value.verification["products"]
     assert report.stop_reason == "source_changed" and report.returned == 0
     assert not paging_site.hits[("full", 2)]
+
+
+@pytest.mark.parametrize(
+    "dynamic,new_rows",
+    [
+        pytest.param(False, "wxyz", id="numbered"),
+        pytest.param(True, "wxyz", id="load_more"),
+        pytest.param(True, "x" * MAX_LISTING_SCAN_ROWS, id="truncated_before_checkpoint"),
+    ],
+)
+def test_earlier_batch_cannot_finish_a_resumed_read(
+    paging_site, tmp_path, monkeypatch, dynamic, new_rows
+):
+    import paging_site as fixture
+
+    loaded = write_contract(tmp_path / "plan.yaml", resumable(paging_site, dynamic=dynamic))
+    args = ("case=changing", "count=2")
+    first = run(loaded, tmp_path, *args)
+    assert first.outputs["collection"]["pages_read"] == 2
+    token = first.outputs["collection"]["next_cursor"]
+    assert token
+
+    # New rows can fill another request, or hit the scan limit with only one unique row.
+    original = fixture.markup
+    extra = "".join(
+        f'<article class="product"><a class="title" title="{name}" href="/products/{name}">'
+        f'{name}</a><span class="price">£1.00</span></article>'
+        for name in new_rows
+    )
+
+    def expanded(query, number, port):
+        html = original(query, number, port)
+        if number == 1:
+            return html.replace('<section id="results">', '<section id="results">' + extra, 1)
+        return html
+
+    monkeypatch.setattr(fixture, "markup", expanded)
+    with pytest.raises(WorkflowExecutionError) as failure:
+        run(loaded, tmp_path, *args, "cursor=" + token)
+    report = failure.value.verification["products"]
+    assert report.stop_reason == "source_changed" and report.returned == 0
+    assert report.request_satisfied is None
+    assert failure.value.actions[-1].pages[-1].records_collected == 0
 
 
 def test_cursor_cannot_be_an_address_or_public_trace_field(paging_site, tmp_path):

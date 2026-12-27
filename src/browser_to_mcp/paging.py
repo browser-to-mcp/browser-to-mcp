@@ -243,10 +243,17 @@ async def collect_pages(
                 current_count = collection.inspected - prior_count
                 if in_place:
                     previous = raw
-                if resume and resume.offset:
-                    if page_number == resume.batch and len(collection.seen) < resume.offset:
+                before_checkpoint = resume is not None and page_number < resume.batch
+                if before_checkpoint:
+                    # Reaching the offset earlier means the original read would have
+                    # stopped in a different batch. Never collect rows from this prefix.
+                    if len(collection.seen) >= resume.offset:
                         collection.changed()
-                    additions = additions[max(0, resume.offset - prior_unique) :]
+                    additions = []
+                elif resume and page_number == resume.batch:
+                    if len(collection.seen) < resume.offset:
+                        collection.changed()
+                    additions = additions[resume.offset - prior_unique :]
                 room = target - len(rows)
                 rows.extend(additions[:room])
                 if len(_fingerprint(rows).encode()) > MAX_RECORD_BYTES:
@@ -269,6 +276,8 @@ async def collect_pages(
                     reason = "page_limit"
                 else:
                     reason = "next"
+                if before_checkpoint and reason != "next":
+                    collection.changed()
                 record(reason, current_count)
                 if reason != "next":
                     status = {

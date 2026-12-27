@@ -75,7 +75,7 @@ def request(base, *, mode="scroll", count=20, actions=9, **options):
     )
 
 
-async def submit(client, payload, *, inspect_paging=False):
+async def submit(client, payload, *, inspect_paging=False, revise=False):
     initial = await call(client, "start_task_build_job", **payload)
     job_id = initial["id"]
     waiting = await poll(client, job_id)
@@ -99,6 +99,20 @@ async def submit(client, payload, *, inspect_paging=False):
         plan["paging"] = {"end_selector": "#end"}
         if mode == "load_more":
             plan["paging"]["next_selector"] = "button"
+    if revise:
+        wrong = {**plan["record"], "fields": {"title": {"selector": ".old"}}}
+        await call(
+            client,
+            "submit_task_proposal",
+            job_id=job_id,
+            proposal={**plan, "record": wrong},
+            question_id=ctx["question_id"],
+            revision=ctx["revision"],
+        )
+        waiting = await poll(client, job_id)
+        assert waiting["state"] == "waiting_for_input", waiting
+        ctx = await call(client, "read_task_context", job_id=job_id)
+        assert ctx["context"]["previous_failure"] == "missing_field"
     await call(
         client,
         "submit_task_proposal",
@@ -118,7 +132,7 @@ def test_disposable_and_retained_share_bounded_execution(store, catalog_site, tm
     async def check():
         async with managed(store) as client:
             disposable, retained = await asyncio.gather(
-                submit(client, request(base, mode=mode)),
+                submit(client, request(base, mode=mode, actions=12), revise=mode == "scroll"),
                 submit(client, request(base, mode=mode, temporary=False)),
             )
             done, ready = await asyncio.gather(poll(client, disposable), poll(client, retained))
@@ -133,7 +147,13 @@ def test_disposable_and_retained_share_bounded_execution(store, catalog_site, tm
                 assert run["verification"]["source_exhausted"] is False
                 assert run["verification"]["requested_count"] == 20
                 assert job["elapsed_seconds"] >= run["verification"]["duration_seconds"] > 0
-                assert job["usage"]["browser_actions"] == 8
+                if job is done and mode == "scroll":
+                    assert job["usage"]["browser_actions"] == 12
+                    assert job["recovery"]["outcome"] == "completed"
+                    assert job["recovery"]["remaining"]["browser_actions"] == 0
+                else:
+                    assert job["usage"]["browser_actions"] == 8
+                    assert "recovery" not in job
             assert done["temporary"] and not done["artifact"]
             assert ready["state"] == "ready_for_review" and ready["artifact"]
             await call(

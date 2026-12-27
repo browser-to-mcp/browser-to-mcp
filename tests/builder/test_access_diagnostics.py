@@ -43,6 +43,7 @@ def test_access_failure_stops_build(store, catalog_site, mode, reason, code, sta
     assert f"[{reason}, inspection, 127.0.0.1, HTTP response {status}" in message
     assert "unverified" in message and "PRIVATE" not in json.dumps(job)
     assert job["usage"]["model_requests"] == 0
+    assert "recovery" not in job
     assert site.hits == ["/books/?q=notebook"]
 
 

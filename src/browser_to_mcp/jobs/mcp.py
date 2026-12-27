@@ -7,6 +7,8 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field, StrictBool
 
+from browser_to_mcp.runtime.budgets import ListingLimit
+
 from .api import dispatch
 from .models import JobError, Retrieval
 from .store import JobStore
@@ -100,7 +102,7 @@ def create_job_server(directory, *, managed=False):
         generation: Literal["client", "provider"] = "client",
         temporary: StrictBool | None = None,
         retrieve: StrictBool = False,
-        count: Annotated[int, Field(strict=True, ge=1, le=500)] | None = None,
+        count: ListingLimit | None = None,
         static_only: StrictBool = False,
     ) -> CallToolResult:
         """Read a public listing or create a draft. Explicitly grant resource budgets.
@@ -150,7 +152,8 @@ def create_job_server(directory, *, managed=False):
         ending in /). Grant browser_actions=14 and output_bytes=524288. The reviewed tool takes
         categories, max_price (GBP), min_rating and min_stock. Defaults to 10 pages, 100 items
         and 240 seconds per run. Use an appropriate evaluation timeout up to 300 seconds.
-        Drafts alone need browser_actions=6. Use read_task_context then submit_task_proposal.
+        Drafts alone need browser_actions=6. Allow four more actions for one correction.
+        If asked again, read the new context and revise the failed selectors once.
         Provider mode uses a worker-configured API or local model and may send public page data
         to the configured provider. Explicitly permit model requests, tokens and API cost there.
         Never supply credentials. This operation cannot publish or register tools.

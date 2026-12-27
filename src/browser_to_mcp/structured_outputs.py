@@ -37,6 +37,10 @@ class RecordConflict(OutputValidationError):
     """A single declared identity produced contradicting values."""
 
 
+class MissingField(OutputValidationError):
+    """A required cell was missing from a row."""
+
+
 def scalar_value(raw: object, kind: str, path: str, *, typed_json: bool = False) -> ScalarValue:
     try:
         if kind == "string":
@@ -116,9 +120,7 @@ def validate_record_output(
                 if schema.nullable:
                     row[field] = None
                     continue
-                raise OutputValidationError(
-                    field_path, "A required record field is missing or blank."
-                )
+                raise MissingField(field_path, "A required record field is missing or blank.")
             if isinstance(value, str) and len(value) > MAX_CELL_CHARS:
                 raise OutputValidationError(field_path, "Record field exceeds the text limit.")
             row[field] = scalar_value(value, schema.type, field_path, typed_json=typed_json)

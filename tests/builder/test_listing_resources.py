@@ -188,6 +188,21 @@ def test_delayed_rows_wait_for_visible_list_completion(store, catalog_site, tmp_
     check_titles(store, start(store, base), tmp_path)
 
 
+def test_slow_list_gets_one_more_observation_without_navigation(store, catalog_site):
+    site, base = catalog_site
+    site.markup = (
+        '<main id="roles" aria-busy="true">Loading</main>'
+        '<script>setTimeout(() => document.querySelector("main").outerHTML = '
+        f"'<main id=roles>{CARDS}</main>', 4500)</script>"
+    )
+    job = phase(store, store.start_task(str(uuid4()), request(base), Budgets(browser_actions=7)))
+    assert job["state"] == "waiting_for_input", job
+    assert job["recovery"]["reason"] == "loading"
+    assert job["usage"]["browser_actions"] == 4 and len(site.hits) == 1
+    page = store.read_context(job["id"])["context"]["untrusted_page"]
+    assert [n["text"] for n in page["nodes"] if n["tag"] == "article"] == TITLES
+
+
 def test_reported_partial_list_never_becomes_a_draft(store, catalog_site):
     site, base = catalog_site
     site.markup = '<main id="roles"><article aria-setsize="20">One pending role</article></main>'

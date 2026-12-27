@@ -1,4 +1,4 @@
-"""Bounded numbered links and append-only batches on a protected browser page."""
+"""Bounded numbered links and recycled batches on a protected browser page."""
 
 from __future__ import annotations
 
@@ -9,13 +9,15 @@ from importlib.resources import files
 from time import monotonic
 from urllib.parse import parse_qsl, urlsplit
 
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
 from browser_to_mcp.browser_policy import request_violation
 from browser_to_mcp.models import MAX_LISTING_SCAN_ROWS, MAX_RECORD_BYTES, MAX_RECORD_ROWS
 from browser_to_mcp.observation.shadow_dom import uses_components, with_components
+from browser_to_mcp.operations.collection import Collection, CollectionFailure
 from browser_to_mcp.records import cancellable_page_operation, extract_record_snapshot
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
-    RecordConflict,
     validate_record_output,
 )
 from browser_to_mcp.tracing import TracePage
@@ -89,25 +91,24 @@ def _raw_rows(rows):
     ]
 
 
-def _numbered_additions(step, converted, seen, seen_pages):
-    """Refuse loops even when the same records reappear in a different order."""
-    signature = tuple(sorted(_fingerprint(row) for row in converted))
-    if signature in seen_pages:
-        _fail(step, "A previously read result page appeared again.")
-    seen_pages.add(signature)
-    additions = []
-    for row in converted:
-        key = _fingerprint(row[step.record.unique_by])
-        fingerprint = _fingerprint(row)
-        if key in seen:
-            if seen[key] != fingerprint:
-                raise RecordConflict(
-                    f"steps.{step.id}.paging", "The same record identity has conflicting values."
-                )
-        else:
-            seen[key] = fingerprint
-            additions.append(row)
-    return additions
+async def _snapshot(page, step, output, previous, frames, groups, check_boundary, number):
+    """Wait for a new window or a verified end, even if the node count never changes."""
+    deadline = monotonic() + step.timeout_seconds
+    while True:
+        check_boundary()
+        raw, navigation = await extract_record_snapshot(
+            page,
+            step,
+            output,
+            frames=frames,
+            sampled_groups=groups,
+            page_number=number,
+        )
+        if not previous or raw != previous or navigation["end"]:
+            return raw, navigation
+        if (frames and frames.reader) or monotonic() + 0.1 >= deadline:
+            raise CollectionFailure(step, "stalled", "The listing did not advance.")
+        await asyncio.sleep(0.1)
 
 
 async def _advance_listing(page, step, previous_count, *, listing_edge=False, embedded=False):
@@ -115,7 +116,7 @@ async def _advance_listing(page, step, previous_count, *, listing_edge=False, em
     config = {
         "area": step.selector,
         "rows": step.record.rows,
-        "paging": step.paging.model_dump(),
+        "paging": step.paging.browser_config(),
         "previousCount": previous_count,
         "listingEdge": listing_edge,
         "components": uses_components(step),
@@ -124,6 +125,8 @@ async def _advance_listing(page, step, previous_count, *, listing_edge=False, em
     if config["components"]:
         script = with_components(script)
     error = await cancellable_page_operation(page, page.evaluate(script, config))
+    if error == "ambiguous_paging":
+        raise CollectionFailure(step, "ambiguous", "Multiple listing controls matched.")
     if error:
         _fail(step, "The reviewed listing could not advance safely.")
     if embedded:
@@ -157,6 +160,7 @@ async def collect_pages(
     reads=None,
     frames=None,
     before_advance=None,
+    expect_document=None,
     check_access=None,
     sampled_groups=None,
 ):
@@ -165,8 +169,7 @@ async def collect_pages(
     in_place = step.paging.mode is not None
     previous = []
     rows = []
-    seen = {}
-    seen_pages = set()
+    collection = Collection(step)
     page_number = 1
     current_count = 0
     page_started = monotonic()
@@ -176,12 +179,14 @@ async def collect_pages(
         update={"max_items": MAX_LISTING_SCAN_ROWS if in_place else MAX_RECORD_ROWS}
     )
 
-    def record(outcome, rows_read, unique_seen=None):
+    def record(outcome, rows_read, failure_reason=None):
         evidence.append(
             TracePage(
                 page_number=page_number,
                 rows_read=rows_read,
-                unique_seen=unique_seen,
+                unique_seen=len(collection.seen),
+                valid_matches=collection.matched,
+                failure_reason=failure_reason,
                 records_collected=len(rows),
                 outcome=outcome,
                 duration_seconds=max(0, monotonic() - page_started),
@@ -196,13 +201,15 @@ async def collect_pages(
                     await check_access()
                 check_boundary()
                 before = page.url
-                raw, navigation = await extract_record_snapshot(
+                raw, navigation = await _snapshot(
                     page,
                     step,
                     per_page,
-                    previous_count=len(previous),
-                    frames=frames,
-                    sampled_groups=sampled_groups if page_number == 1 else None,
+                    previous,
+                    frames,
+                    sampled_groups if page_number == 1 else None,
+                    check_boundary,
+                    page_number,
                 )
                 if check_access:
                     await check_access()
@@ -212,25 +219,14 @@ async def collect_pages(
                     _fail(step, "The page changed during collection.")
                 if reads and not reads.covers(raw, step.record.fields):
                     _fail(step, "Rendered rows do not match the reviewed listing response.")
-                if in_place and raw[: len(previous)] != previous:
-                    raise RecordConflict(
-                        f"steps.{step.id}.paging",
-                        "Earlier rows changed or disappeared during in-place collection.",
-                    )
-                current_count = len(raw) - len(previous)
-                if in_place:
-                    previous = raw
-                converted = validate_record_output(raw, per_page, step.record, f"outputs.{step.id}")
+                converted = validate_record_output(raw, per_page, None, f"outputs.{step.id}")
                 if not converted and (page_number != 1 or not navigation["end"]):
                     _fail(step, "An empty page cannot prove this collection is complete.")
+                prior_count = collection.inspected
+                additions = collection.consume(converted, navigation)
+                current_count = collection.inspected - prior_count
                 if in_place:
-                    # The unchanged prefix was already validated. The full snapshot has
-                    # been deduplicated in display order, including overlapping batches.
-                    additions = converted[len(rows) :]
-                    if not additions and not navigation["end"]:
-                        _fail(step, "The listing did not add any new records.")
-                else:
-                    additions = _numbered_additions(step, converted, seen, seen_pages)
+                    previous = raw
                 room = target - len(rows)
                 rows.extend(additions[:room])
                 if len(_fingerprint(rows).encode()) > MAX_RECORD_BYTES:
@@ -253,7 +249,7 @@ async def collect_pages(
                     reason = "page_limit"
                 else:
                     reason = "next"
-                record(reason, current_count, len(converted) if in_place else len(seen))
+                record(reason, current_count)
                 if reason != "next":
                     return _raw_rows(rows), {
                         "pages_read": str(page_number),
@@ -280,6 +276,8 @@ async def collect_pages(
                         embedded="parent_count" in navigation,
                     )
                     continue
+                if expect_document:
+                    expect_document(navigation["url"])
                 response = await cancellable_page_operation(
                     page,
                     page.goto(
@@ -293,7 +291,16 @@ async def collect_pages(
                     _fail(step, "The next page returned an unsuccessful response.")
     except BaseException as error:
         # Retain progress on timeout/cancellation too, without storing scraped values.
+        cause = getattr(error, "reason", None) if isinstance(error, CollectionFailure) else None
+        if isinstance(error, (TimeoutError, PlaywrightTimeoutError)):
+            cause = "deadline"
+        elif getattr(error, "code", "") == "ambiguous_paging":
+            cause = "ambiguous"
+        elif getattr(error, "code", "") == "inconsistent_positions":
+            cause = "source_changed"
         record(
-            "cancelled" if isinstance(error, asyncio.CancelledError) else "failed", current_count
+            "cancelled" if isinstance(error, asyncio.CancelledError) else "failed",
+            current_count,
+            cause,
         )
         raise

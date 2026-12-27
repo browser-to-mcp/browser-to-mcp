@@ -48,6 +48,7 @@ async def extract_record_snapshot(
     output: StructuredOutput,
     *,
     previous_count: int = 0,
+    page_number: int = 1,
     sampled_groups=None,
     frames=None,
     branch=False,
@@ -78,8 +79,9 @@ async def extract_record_snapshot(
         "limit": output.max_items if output.type == "array" else 1,
         "cellLimit": MAX_CELL_CHARS,
         "byteLimit": MAX_RECORD_BYTES,
-        "paging": step.paging.model_dump() if step.paging else None,
+        "paging": step.paging.browser_config() if step.paging else None,
         "previousCount": previous_count,
+        "pageNumber": page_number,
     }
     script = files("browser_to_mcp").joinpath("record_extraction.js").read_text("utf-8")
     deadline = monotonic() + step.timeout_seconds

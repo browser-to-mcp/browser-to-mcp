@@ -47,6 +47,8 @@ def uses_components(step: "WorkflowStep") -> bool:
         step.record.rows,
         step.record.empty_selector,
         *(field.selector for field in step.record.fields.values()),
+        step.paging.control_scope if step.paging else None,
+        step.paging.container_selector if step.paging else None,
         step.paging.next_selector if step.paging else None,
         step.paging.end_selector if step.paging else None,
     ]

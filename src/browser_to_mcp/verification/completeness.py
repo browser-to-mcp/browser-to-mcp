@@ -33,6 +33,10 @@ class Verification(BaseModel):
         "record_limit",
         "blocked",
         "failed",
+        "stalled",
+        "source_changed",
+        "ambiguous",
+        "deadline",
         "conflict",
         "cancelled",
         "item",
@@ -100,6 +104,7 @@ def listing_report(
     reason,
     seconds,
     unique=None,
+    matched=None,
     preview=False,
     method="playwright",
     item=False,
@@ -124,10 +129,10 @@ def listing_report(
     elif reason == "requested_count":
         evidence, satisfied = "reviewed_count", count is not None and returned == count
     elif exhausted:
-        evidence = "empty_marker" if not returned else "end_marker"
+        evidence = "empty_marker" if not inspected else "end_marker"
         satisfied = count is None or returned >= count
     else:
-        evidence = "validated_rows" if returned else "empty_marker"
+        evidence = "validated_rows" if inspected else "empty_marker"
         satisfied = scope in {"first_page", "item"}
         exhausted = False if step.paging else None
 
@@ -137,7 +142,7 @@ def listing_report(
         requested_count=count,
         page_limit=pages,
         inspected=inspected,
-        valid_matches=inspected,
+        valid_matches=inspected if matched is None else matched,
         unique_records=unique,
         returned=returned,
         conflicts=0 if unique is not None else None,
@@ -195,6 +200,7 @@ def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method
             reason=reason,
             seconds=seconds,
             unique=unique,
+            matched=action.pages[-1].valid_matches if step.paging else None,
             method=method,
             item=item,
         )
@@ -223,7 +229,11 @@ def failed_reports(workflow, inputs, error, seconds, *, preview=False, cancelled
         elif action:
             inspected = action.rows_read
         reason = "blocked" if error.category == "permission" else "failed"
-        if cancelled or (action and action.pages and action.pages[-1].outcome == "cancelled"):
+        if action and action.pages and action.pages[-1].failure_reason and reason != "blocked":
+            reason = action.pages[-1].failure_reason
+        if error.path == "replay" and "overall timeout" in error.message and step.paging:
+            reason = "deadline"
+        elif cancelled or (action and action.pages and action.pages[-1].outcome == "cancelled"):
             reason = "cancelled"
         reports["filtered" if workflow.inventory else step.id] = Verification(
             stage="preview" if preview else "execution",

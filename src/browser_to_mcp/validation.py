@@ -488,6 +488,14 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
                 path,
                 "Paging requires an array and deduplicate with an explicit stable unique_by key.",
             )
+        for condition in step.paging.filters:
+            field = output.record_fields.get(condition.field)
+            if field is None or field.sensitive or not condition.accepts(field.type):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    path,
+                    "Choose a public field and a compatible typed listing filter.",
+                )
         if step.paging.mode:
             count = workflow.inputs.get("count")
             if (

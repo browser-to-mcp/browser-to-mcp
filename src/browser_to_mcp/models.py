@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import keyword
+import math
 import re
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -284,8 +285,64 @@ class RecordExtraction(StrictModel):
 DynamicPagingMode = Literal["scroll", "load_more"]
 
 
+class ListingFilter(StrictModel):
+    """All declared conditions must match the same validated row."""
+
+    field: str = Field(min_length=1, max_length=64)
+    op: Literal["eq", "contains", "gte", "lte"]
+    value: ScalarValue
+
+    @model_validator(mode="after")
+    def check_value(self):
+        if isinstance(self.value, str) and not 0 < len(self.value) <= 256:
+            raise ValueError("Use a short, nonempty filter.")
+        if isinstance(self.value, float) and not math.isfinite(self.value):
+            raise ValueError("Use a finite filter.")
+        return self
+
+    def accepts(self, kind: str) -> bool:
+        if kind == "string":
+            return isinstance(self.value, str) and self.op in {"eq", "contains"}
+        if kind == "boolean":
+            return type(self.value) is bool and self.op == "eq"
+        return self.op != "contains" and (
+            type(self.value) is int or (kind == "number" and type(self.value) is float)
+        )
+
+    def matches(self, row: RecordValue) -> bool:
+        value = row[self.field]
+        if value is None:
+            return False
+        if self.op == "contains":
+            return self.value.casefold() in value.casefold()
+        if self.op == "gte":
+            return value >= self.value
+        if self.op == "lte":
+            return value <= self.value
+        return value == self.value
+
+
 class Paging(StrictModel):
-    """Read bounded numbered pages or batches appended to one document."""
+    """Read bounded numbered pages, appended batches or overlapping row windows."""
+
+    numbered: StrictBool = Field(default=False, exclude_if=lambda v: not v)
+    container_selector: str | None = Field(
+        default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None
+    )
+    control_scope: str | None = Field(
+        default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None
+    )
+    position_attribute: str | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        pattern=r"^(aria-posinset|aria-rowindex|data-[a-z][a-z0-9-]{0,47})$",
+    )
+    filters: list[ListingFilter] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda v: not v
+    )
+
+    def browser_config(self) -> dict:
+        return self.model_dump(exclude={"filters"})
 
     # Omit the default to preserve existing reviewed manifest digests.
     mode: DynamicPagingMode | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -302,6 +359,16 @@ class Paging(StrictModel):
 
     @model_validator(mode="after")
     def validate_paging(self):
+        for selector in (self.container_selector, self.control_scope):
+            validate_component_path(selector)
+            if selector and ("{{" in selector or "}}" in selector):
+                raise ValueError("Paging scopes must be fixed CSS.")
+        if self.numbered and self.mode:
+            raise ValueError("Numbered page controls require linked pagination.")
+        if self.container_selector and self.mode != "scroll":
+            raise ValueError("A scroll container requires scroll mode.")
+        if self.position_attribute and not self.mode:
+            raise ValueError("Row positions apply to in-place listings.")
         validate_component_path(self.next_selector)
         validate_component_path(self.end_selector)
         if not self.mode and not self.end_selector:

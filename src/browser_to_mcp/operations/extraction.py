@@ -42,6 +42,7 @@ async def records(
             evidence,
             inputs.get(paging.max_pages_input, paging.max_pages),
             count=inputs.get("count") if paging.mode else None,
+            expect_document=boundary.expect_document if boundary else None,
             reads=reads,
             frames=frames,
             check_access=boundary.check_access if boundary else None,

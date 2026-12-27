@@ -46,6 +46,10 @@ class JobContext:
                 "listing_not_ready",
                 "preview_failed",
                 "execution_failed",
+                "listing_source_changed",
+                "listing_stalled",
+                "listing_ambiguous",
+                "listing_record_limit",
             }:
                 error.diagnostic = self._browser.diagnostic()
         return await self.resources.__aexit__(exc_type, error, traceback)
@@ -292,7 +296,24 @@ class JobBrowser:
             raw, step.record.fields, prefix=bool(step.paging and len(raw) == definition.max_items)
         ):
             raise JobError("listing_incomplete")
-        checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
+        paging = workflow.steps[-1].paging
+        matched = None
+        if paging and paging.filters:
+            typed = validate_record_output(raw, definition, None, f"outputs.{step.id}")
+            sample = [
+                source
+                for source, row in zip(raw, typed, strict=True)
+                if all(rule.matches(row) for rule in paging.filters)
+            ]
+            matched = len(sample)
+            # A preview may have zero qualifying rows while later batches have matches.
+            checked = (
+                validate_record_output(sample, definition, step.record, f"outputs.{step.id}")
+                if sample
+                else []
+            )
+        else:
+            checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
         self._check_sample(checked)
         item = not isinstance(checked, list)
         size = 1 if item else len(checked)
@@ -300,6 +321,7 @@ class JobBrowser:
             step=workflow.steps[-1],
             inputs={},
             inspected=1 if item else len(raw),
+            matched=matched,
             returned=size,
             reason="preview",
             seconds=monotonic() - started,

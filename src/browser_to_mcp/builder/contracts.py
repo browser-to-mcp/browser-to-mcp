@@ -29,6 +29,7 @@ from browser_to_mcp.models import (
     MAX_LISTING_ROWS,
     MAX_RECORD_ROWS,
     DynamicPagingMode,
+    ListingFilter,
     Paging,
     Permissions,
     RecordExtraction,
@@ -80,6 +81,9 @@ class TaskRequest(ClosedModel):
     inventory: InventoryScope | None = None
     shape: Literal["object", "array"] | None = None
     max_items: Limit = 50
+    filters: list[ListingFilter] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda v: not v
+    )
     paging_mode: DynamicPagingMode | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -91,6 +95,8 @@ class TaskRequest(ClosedModel):
 
     @model_validator(mode="after")
     def boundaries(self):
+        if self.filters and (self.inventory or self.max_pages < 2):
+            raise ValueError("Listing filters require a paged listing.")
         if self.frame_reads:
             if (
                 self.shape != "array"
@@ -244,6 +250,10 @@ class Binding(ClosedModel):
 
 
 class PageLinks(ClosedModel):
+    numbered: StrictBool = Field(default=False, exclude_if=lambda v: not v)
+    container_selector: str | None = Field(default=None, min_length=1, max_length=512)
+    control_scope: str | None = Field(default=None, min_length=1, max_length=512)
+    position_attribute: str | None = Field(default=None, max_length=53)
     next_selector: str | None = Field(default=None, min_length=1, max_length=512)
     end_selector: str | None = Field(default=None, min_length=1, max_length=512)
     page_parameter: str | None = None
@@ -417,6 +427,7 @@ def make_candidate(task: TaskRequest, response: str):
             paging = Paging(
                 **plan.paging.model_dump(exclude_none=True),
                 mode=task.paging_mode,
+                filters=task.filters,
                 max_pages=task.max_pages,
                 max_pages_input=task.max_pages_input,
                 timeout_seconds=task.timeout_seconds,

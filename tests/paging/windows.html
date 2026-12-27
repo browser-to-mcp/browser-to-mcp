@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  article, li { display:block; height:65px }
+  #panel { max-height:270px; overflow:auto }
+  footer { height:350vh }
+</style>
+<aside><button type="button" class="more" onclick="location='/forbidden'">Buy</button></aside>
+<main><div id="panel"><section id="results"></section></div><div id="controls"></div></main>
+<footer>Long unrelated content</footer>
+<script>
+  const query = new URLSearchParams(location.search);
+  const mode = query.get('case').slice(7);
+  const cards = query.get('layout') === 'cards';
+  const parent = document.querySelector('#results');
+  const inner = mode.startsWith('inner');
+  if (!inner) panel.style.maxHeight = 'none';
+  for (let i=0;i<18;i++) {
+    const item = document.createElement(cards ? 'article' : 'li');
+    item.className = 'product';
+    item.innerHTML = '<a class="title"></a><span class="price"></span>';
+    parent.append(item);
+  }
+  function render(start) {
+    Array.from(parent.children).forEach((item,i) => {
+      const pos = start+i;
+      const id = pos === 18 ? 4 : pos > 18 ? pos-1 : pos;
+      if (!mode.endsWith('plain')) item.setAttribute('aria-posinset', pos);
+      const link = item.firstChild;
+      link.href = '/products/job-' + id;
+      link.title = link.textContent = 'Job ' + id;
+      item.lastChild.textContent = 'North';
+    });
+  }
+  render(1);
+  function advance() {
+    if (mode === 'stall') return;
+    // The very same 18 elements receive new fields after the user scrolls.
+    setTimeout(() => render(mode === 'skip' ? 20 : mode.endsWith('plain') ? 15 : 19), 110);
+  }
+  if (query.get('style') === 'load_more') {
+    controls.innerHTML = '<button type="button" class="more">Show more jobs</button>';
+    controls.firstChild.onclick = advance;
+    if (mode === 'duplicate') controls.append(controls.firstChild.cloneNode(true));
+  } else if (inner) panel.addEventListener('scroll', advance, {once:true});
+  else window.addEventListener('scroll', () => {
+    if (parent.getBoundingClientRect().bottom >= -10) advance();
+  }, {once:true});
+</script>

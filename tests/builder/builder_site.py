@@ -117,6 +117,8 @@ def serve(*, tls=None):
                 body, code = "PRIVATE", 429 if mode == "limited" else 401
             elif url.path == "/optional.js":
                 body, code = "PRIVATE", 403
+            elif url.path in self.server.documents:
+                body, code = self.server.documents[url.path], 200
             elif mode in self.server.documents:
                 body, code = self.server.documents[mode], 200
             elif self.server.markup is not None:

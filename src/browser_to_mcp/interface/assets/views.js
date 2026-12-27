@@ -201,6 +201,16 @@ export function renderVerification(parent, reports) {
   }
 }
 
+export function renderRecovery(parent, recovery) {
+  if (!recovery) return;
+  const steps = recovery.strategies.map(readable).join(' → ');
+  const left = recovery.remaining;
+  const budget = [Math.floor(left.wall_seconds) + ' s'];
+  if (left.browser_actions != null) budget.push(left.browser_actions + ' browser actions');
+  add(parent, 'p', [readable(recovery.original_failure), steps, readable(recovery.outcome),
+    budget.join(', ') + ' left'].join(' · '), 'summary');
+}
+
 export function renderResult(parent, op) {
   const result = op.result;
   if (op.error) add(parent, 'p', op.error, 'warning');
@@ -216,6 +226,7 @@ export function renderResult(parent, op) {
     add(parent, 'p', [method, outcome, attempt.duration_seconds.toFixed(2) + ' s'].join(' · '),
       'summary');
   }
+  renderRecovery(parent, result.recovery);
   renderVerification(parent, result.verification);
   if (result.report) {
     add(parent, 'p', result.report.eligible ? 'Evaluation passed. Review before publishing.' :

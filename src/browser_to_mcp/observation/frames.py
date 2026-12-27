@@ -155,17 +155,33 @@ class ListingFrames:
         return any(item.get("trigger") == "blank" for item in items)
 
     def guard_observation(self, script):
-        return f"""(input, track) => ({{
-            ...({script})(input, track),
-            embeddings: ({EMBEDDINGS})(null, {MAX_FRAMES}, null, [],
-                {str(self.allow_prefix).lower()})
-        }})"""
+        return f"""(input, track) => {{
+            const view = ({script})(input, track);
+            let elements;
+            if (view.evidence?.frames || {str(bool(self.active)).lower()}) {{
+                try {{ elements = composed.frames(); }}
+                catch {{ return {{...view, embeddings:[{{relationship:'limit'}}]}}; }}
+            }}
+            return {{...view, embeddings: ({EMBEDDINGS})(null, {MAX_FRAMES}, null, [],
+                {str(self.allow_prefix).lower()}, elements)}};
+        }}"""
 
     def guard(self, script):
         # Wake the readiness wait on a refusal, even if the results area is missing.
         return f"""config => {{
-            const frames = ({EMBEDDINGS})(config.area, {MAX_FRAMES}, config.rows, [],
-                {str(self.allow_prefix).lower()});
+            let frames, elements;
+            const inspect = ({EMBEDDINGS});
+            try {{
+                if (config.components || {str(bool(self.active)).lower()})
+                    elements = composed.frames();
+                frames = inspect(config.area, {MAX_FRAMES}, config.rows, [],
+                    {str(self.allow_prefix).lower()}, elements);
+            }} catch (error) {{
+                if (error.message === 'component_limit')
+                    return config.readyOnly ? true : {{error:'component_limit', frames:[]}};
+                // Classify remaining frames conservatively while the host upgrades.
+                frames = inspect(null, {MAX_FRAMES}, null, [], false, elements);
+            }}
             if (frames.some(f => !['hidden', 'peripheral', 'trailing'].includes(f.relationship)))
                 return config.readyOnly ? true : {{frames}};
             const result = ({script})(config);

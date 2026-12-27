@@ -457,3 +457,20 @@ def test_opaque_or_inline_document_gets_no_network_grant(sites, store, attribute
     job = begin(store, request)
     assert job["state"] == "failed" and job["error"]["code"] == "page_frame"
     assert not child.hits
+
+
+def test_exact_approved_frame_inside_an_open_component(sites, store, tmp_path):
+    parent, child, request = sites
+    frame = parent.markup.split('<main id="catalog">')[1].split("</main>")[0]
+    parent.markup = (
+        '<main id="catalog"><job-panel></job-panel></main>'
+        "<script>document.querySelector('job-panel').attachShadow({mode:'open'}).innerHTML = "
+        + json.dumps(frame)
+        + ";</script>"
+    )
+    job = finish(store, begin(store, request))
+    assert job["state"] == "ready_for_review", job
+    loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
+    run = asyncio.run(replay_workflow(loaded, [], trace_dir=tmp_path / "traces"))
+    assert [r["title"] for r in run.outputs["result"]] == ["Job 1", "Job 2"]
+    assert child.hits == ["/more"] * 3

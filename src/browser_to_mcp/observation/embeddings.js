@@ -1,18 +1,17 @@
 // Parent evidence only. No child document, contentWindow or network probes.
-(area, limit, rows, selectors = [], prefix = false) => {
-  const elements = document.querySelectorAll('iframe,frame');
+(area, limit, rows, selectors = [], prefix = false, elements = document.querySelectorAll('iframe,frame')) => {
   if (elements.length > limit) return [{relationship: 'limit'}];
   if (!elements.length) return [];
-  let root = area && document.querySelector(area);
+  let root = area && composed.query(document, area)[0];
   // body is often chosen for convenience. Narrow it only with positive row evidence.
   if (!root || root === document.body || root === document.documentElement) {
     const scopes = document.querySelectorAll('main,[role="main"]');
-    const candidates = rows && root ? [...root.querySelectorAll(rows)] : [];
-    root = scopes.length === 1 && candidates.every(row => scopes[0].contains(row))
+    const candidates = rows && root ? [...composed.query(root, rows)] : [];
+    root = scopes.length === 1 && candidates.every(row => composed.contains(scopes[0], row))
       ? scopes[0] : null;
     if (!root && candidates.length) {
-      let group = candidates[0].parentElement;
-      while (group && !candidates.every(row => group.contains(row))) group = group.parentElement;
+      let group = composed.parent(candidates[0]);
+      while (group && !candidates.every(row => composed.contains(group, row))) group = composed.parent(group);
       if (group && group !== document.body && group !== document.documentElement) root = group;
     }
   }
@@ -43,18 +42,18 @@
     }
     // Defer a visible unapproved listing slot during disposable inspection.
     // Extraction checks that all rows precede the frame in the DOM and on screen.
-    if (prefix && root?.contains(el) && !blank && visible && box.height && box.width &&
-        !el.closest(listing) && elements.length === 1) {
-      const found = rows ? [...root.querySelectorAll(rows)] : [];
+    if (prefix && root && composed.contains(root, el) && !blank && visible && box.height && box.width &&
+        !composed.closest(el, listing) && elements.length === 1) {
+      const found = rows ? [...composed.query(root, rows)] : [];
       if (!area || (found.length && found.every(row => {
         const r = row.getBoundingClientRect();
         return r.height > 0 && r.bottom <= box.top &&
-          !!(row.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+          composed.precedes(row, el);
       }))) return {relationship: 'trailing', host};
     }
-    if (root?.contains(el) || el.closest(listing))
+    if ((root && composed.contains(root, el)) || composed.closest(el, listing))
       return {relationship: 'listing', host, trigger};
-    const landmark = el.closest(landmarks);
+    const landmark = composed.closest(el, landmarks);
     if (visible && root) {
       // display:contents has no box. Use actual row rectangles in that case.
       const rects = root.getClientRects().length ? [root] : root.children;
@@ -64,11 +63,11 @@
           return {relationship: 'uncertain', host, trigger: 'overlap'};
       }
     }
-    if (landmark && (!root || !landmark.contains(root)) &&
-        !el.closest('[aria-busy],[aria-controls]') &&
+    if (landmark && (!root || !composed.contains(landmark, root)) &&
+        !composed.closest(el, '[aria-busy],[aria-controls]') &&
         !landmark.querySelector('[aria-controls],[aria-busy],[role="feed"],[role="list"]'))
       return {relationship: 'peripheral', host, trigger};
-    if (!visible && !blank && root && !el.closest('[aria-busy],[aria-controls]'))
+    if (!visible && !blank && root && !composed.closest(el, '[aria-busy],[aria-controls]'))
       return {relationship: 'hidden', host};
     return {relationship: 'uncertain', host, trigger};
   });

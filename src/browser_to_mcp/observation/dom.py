@@ -91,7 +91,9 @@ def observation_script(frames=None):
 
 async def observe(page, boundary, check_boundary, *, inventory, listing, static, frames=None):
     started = monotonic()
-    script = observation_script(frames)
+    reader = frames.reader if frames else None
+    # A reviewed traversal verifies all embeddings again, including unrelated ones.
+    script = observation_script(None if reader else frames)
     # Keep one bounded read for static previews and inventory samples. A listing
     # receives a second sample within the original half-second startup window.
     dynamic = listing and not static
@@ -111,8 +113,12 @@ async def observe(page, boundary, check_boundary, *, inventory, listing, static,
                 check_boundary()
                 if delta.get("stale"):
                     raise StaleObservation
-                if frames:
-                    frames.check(delta["metadata"].pop("embeddings"))
+                if frames and not reader:
+                    embeddings = delta["metadata"].pop("embeddings")
+                    # The next bounded sample may see the final src or a detached
+                    # widget. Preserve the revision chain even for an inert blank.
+                    if document.revision or not frames.settling(embeddings):
+                        frames.check(embeddings)
                 if delta["metadata"].get("clipped"):
                     raise JobError("page_too_large")
                 stable = document.apply(delta)
@@ -134,10 +140,14 @@ async def observe(page, boundary, check_boundary, *, inventory, listing, static,
                 retries += 1
                 continue
 
-            if not listing or ready_to_plan(
-                document.signals,
-                stable=static or stable,
-                network_pending=bool(reads and (not reads.pages or reads.pending)),
+            if (
+                not listing
+                or (reader and stable and document.signals.state != "busy")
+                or ready_to_plan(
+                    document.signals,
+                    stable=static or stable,
+                    network_pending=bool(reads and (not reads.pages or reads.pending)),
+                )
             ):
                 break
             if static or monotonic() >= deadline:
@@ -159,6 +169,8 @@ async def observe(page, boundary, check_boundary, *, inventory, listing, static,
         resource_types=sorted(boundary.observed_resource_types),
         blocked_types=sorted({r.resource_type for r in boundary.blocked_resources}),
     )
+    if reader:
+        result["frame_documents"] = await reader.inspect(page)
     result["observation"] = report
     # Refuse an oversized view even if the browser's estimate was wrong.
     if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_BYTES:

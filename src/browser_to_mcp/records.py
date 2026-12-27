@@ -41,7 +41,12 @@ async def extract_record_snapshot(
     previous_count: int = 0,
     sampled_groups=None,
     frames=None,
+    branch=False,
+    static_child=False,
 ):
+    if frames and frames.reader:
+        return await frames.reader.extract(page, step, output, sampled_groups)
+
     async def observe(operation):
         if step.paging:
             return await cancellable_page_operation(page, operation)
@@ -49,6 +54,7 @@ async def extract_record_snapshot(
 
     config = {
         "area": step.selector,
+        "branch": branch,
         "rows": step.record.rows,
         "fields": {name: field.model_dump() for name, field in step.record.fields.items()},
         "empty": step.record.empty_selector,
@@ -60,13 +66,14 @@ async def extract_record_snapshot(
     }
     script = files("browser_to_mcp").joinpath("record_extraction.js").read_text("utf-8")
     deadline = monotonic() + step.timeout_seconds
-    await observe(
-        page.wait_for_function(
-            frames.guard(script) if frames else script,
-            arg={**config, "readyOnly": True},
-            timeout=step.timeout_seconds * 1000,
+    if not static_child:
+        await observe(
+            page.wait_for_function(
+                frames.guard(script) if frames else script,
+                arg={**config, "readyOnly": True},
+                timeout=step.timeout_seconds * 1000,
+            )
         )
-    )
     if sampled_groups:
         # Validate exactly the nodes being extracted in the same synchronous DOM read.
         # Both functions are packaged code. All page and proposal data stay in config.
@@ -84,6 +91,9 @@ async def extract_record_snapshot(
     for attempt in range(5):
         result = await observe(page.evaluate(script, {**config, "readyOnly": False}))
         if frames:
+            if attempt == 0 and frames.settling(result["frames"]) and monotonic() + 0.2 < deadline:
+                await asyncio.sleep(0.2)
+                continue
             frames.check(result["frames"])
         if "error" in result or not pending_fields(result["records"], required):
             break

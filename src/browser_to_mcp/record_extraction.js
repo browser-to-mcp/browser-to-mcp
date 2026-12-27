@@ -1,6 +1,6 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
 ({area, rows, fields, empty, limit, cellLimit, byteLimit,
-  readyOnly, paging, previousCount}, checkRows) => {
+  readyOnly, paging, previousCount, branch}, checkRows) => {
   const visible = el => !el.closest('[hidden]') &&
     el.checkVisibility({opacityProperty: true, visibilityProperty: true});
   // A display:contents container has no box. Its rows and field elements
@@ -60,11 +60,12 @@
         }
       }
     }
-    if (readyOnly) return foundRows.length > 0 || markers.length > 0;
+    if (branch && markers.length) return readyOnly ? true : failure('mixed_empty_state');
+    if (readyOnly) return branch || foundRows.length > 0 || markers.length > 0;
     if (foundRows.length > limit && !paging?.mode) return failure('row_limit');
     if (checkRows && checkRows(foundRows) !== true) return failure('listing_incomplete');
     if (!foundRows.length)
-      return markers.length === 1 ? {records: [], navigation} : failure('unconfirmed_empty');
+      return branch || markers.length === 1 ? {records: [], navigation} : failure('unconfirmed_empty');
     if (markers.length) return failure('mixed_empty_state');
     const matches = [];
     for (const row of foundRows) {

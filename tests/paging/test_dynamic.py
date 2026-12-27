@@ -363,3 +363,10 @@ def test_scroll_rechecks_replaced_embeds_at_every_batch(paging_site, tmp_path):
     assert report.frames[-1].action == "blocked"
     assert report.returned == 0 and report.request_satisfied is None
     assert not paging_site.hits["forbidden"]
+
+
+def test_recheck_blank_widget_before_accepting_count(paging_site, tmp_path):
+    with pytest.raises(WorkflowExecutionError) as caught:
+        run_listing(paging_site, tmp_path, "scroll", "blank_moves", 1)
+    assert caught.value.frames[-1].relationship == "listing"
+    assert caught.value.frames[-1].action == "blocked"

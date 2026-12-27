@@ -131,3 +131,13 @@
     }
   }
 </script>
+<script>
+  if (scenario === 'blank_moves') {
+    const frame = document.createElement('iframe');
+    footer.append(frame);
+    setTimeout(() => {
+      frame.src = '/forbidden';
+      results.prepend(frame);
+    }, 60);
+  }
+</script>

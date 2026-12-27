@@ -109,7 +109,7 @@ def _numbered_additions(step, converted, seen, seen_pages):
     return additions
 
 
-async def _advance_listing(page, step, previous_count, *, listing_edge=False):
+async def _advance_listing(page, step, previous_count, *, listing_edge=False, embedded=False):
     """Recheck the control and advance once without accepting workflow JavaScript."""
     config = {
         "area": step.selector,
@@ -122,6 +122,22 @@ async def _advance_listing(page, step, previous_count, *, listing_edge=False):
     error = await cancellable_page_operation(page, page.evaluate(script, config))
     if error:
         _fail(step, "The reviewed listing could not advance safely.")
+    if embedded:
+        # Capture new frame identities only after the parent advances. Child rows
+        # are never injected into the page, so they cannot signal DOM growth.
+        await cancellable_page_operation(
+            page,
+            page.wait_for_function(
+                """({area, rows, paging, previousCount}) => {
+                const root = document.querySelector(area);
+                return root && (root.querySelectorAll(rows).length !== previousCount ||
+                    (paging.end_selector && [...document.querySelectorAll(paging.end_selector)]
+                        .some(el => el.checkVisibility({opacityProperty:true}))));
+            }""",
+                arg=config,
+                timeout=step.timeout_seconds * 1000,
+            ),
+        )
 
 
 async def collect_pages(
@@ -253,7 +269,11 @@ async def collect_pages(
                     if reads:
                         reads.advance()
                     await _advance_listing(
-                        page, step, len(previous), listing_edge=reads is not None
+                        page,
+                        step,
+                        navigation.get("parent_count", len(previous)),
+                        listing_edge=reads is not None,
+                        embedded="parent_count" in navigation,
                     )
                     continue
                 response = await cancellable_page_operation(

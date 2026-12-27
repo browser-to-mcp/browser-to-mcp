@@ -383,3 +383,48 @@ def test_tracker_does_not_authorize_a_login_page(store, catalog_site):
     job = start(store, base)
     assert job["error"]["code"] == "task_login"
     assert site.hits == ["/books/?q=notebook"]
+
+
+@pytest.mark.parametrize(
+    "widget",
+    [
+        "",
+        '<iframe hidden src="/tracker"></iframe>',
+        '<footer><iframe src="about:blank"></iframe></footer>',
+        '<footer><iframe src="/stall"></iframe></footer>',
+        "<footer><iframe></iframe><script>setTimeout(() => "
+        'document.querySelector("iframe").src="/tracker", 100)</script></footer>',
+        '<iframe></iframe><script>document.querySelector("iframe").remove()</script>',
+    ],
+)
+def test_body_scope_uses_actual_rows_and_ignores_isolated_widgets(
+    store, catalog_site, tmp_path, widget
+):
+    site, base = catalog_site
+    site.markup = listing(2) + widget
+    job = start(store, base)
+    assert job["state"] == "waiting_for_input", job
+    ctx = store.read_context(job["id"])
+    plan = proposal(paged=False) | {"area": "body"}
+    store.submit_proposal(job["id"], ctx["question_id"], ctx["revision"], plan)
+    store.claim()
+    asyncio.run(execute_phase(store, job["id"]))
+    result = store.read(job["id"])
+    assert [r["title"] for r in replay(store, result, tmp_path)] == ["Shirt 0", "Shirt 1"]
+    assert site.hits == ["/books/?q=notebook"] * 3
+
+
+@pytest.mark.parametrize(
+    "embed",
+    [
+        '<iframe hidden src="/tracker"></iframe>',
+        '<iframe src="/checkout"></iframe>',
+        '<iframe src="about:blank"></iframe>',
+    ],
+)
+def test_hidden_and_blank_inside_listing_are_not_widget_evidence(store, catalog_site, embed):
+    site, base = catalog_site
+    site.markup = listing(2).replace("</main>", embed + "</main>")
+    job = start(store, base)
+    assert job["error"]["code"] == "page_frame"
+    assert site.hits == ["/books/?q=notebook"]

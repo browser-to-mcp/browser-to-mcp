@@ -26,7 +26,33 @@ class FrameNotice(BaseModel):
         "limit",
     ]
     host: str | None = Field(default=None, pattern=HOST, max_length=253, exclude_if=lambda v: not v)
-    action: Literal["skipped", "blocked"]
+    action: Literal["skipped", "blocked", "read"]
+    coverage: Literal["pending", "prefix"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    trigger: (
+        Literal[
+            "blank",
+            "navigation",
+            "overlap",
+            "changed",
+            "order",
+            "timeout",
+            "budget",
+            "denied",
+            "rate_limited",
+            "sign_in_required",
+            "verification_required",
+            "payment",
+            "redirect",
+            "content",
+            "network",
+            "missing",
+            "identity",
+            "unapproved",
+        ]
+        | None
+    ) = Field(default=None, exclude_if=lambda v: v is None)
 
 
 def note_frame(notices: list[FrameNotice], notice: FrameNotice):
@@ -43,29 +69,55 @@ class FrameBlocked(Exception):
     """Stop extraction before returning any data from an uncertain listing."""
 
 
+def _host(value):
+    if isinstance(value, str) and len(value) <= 253 and re.fullmatch(HOST, value):
+        return value
+    return None
+
+
 class ListingFrames:
-    def __init__(self, stage, deny):
+    def __init__(self, stage, deny, rules=(), charge=None, check_access=None, stopped=None):
+        self.allow_prefix = False
+        self.partial = False
+        self.reader = None
+        if rules:
+            from .children import FrameReader
+
+            self.reader = FrameReader(self, rules, charge, check_access, stopped)
         self.stage = stage
         self.deny = deny
         self.notices: list[FrameNotice] = []
         self.attached = 0
         self.active = set()
 
-    def record(self, relationship, host=None):
-        if not isinstance(host, str) or len(host) > 253 or not re.fullmatch(HOST, host):
-            host = None
+    def record(self, relationship, host=None, *, trigger=None, read=False):
         optional = relationship in {"hidden", "peripheral", "detached"}
         note_frame(
             self.notices,
             FrameNotice(
                 stage=self.stage,
                 relationship=relationship,
-                host=host,
-                action="skipped" if optional else "blocked",
+                host=_host(host),
+                trigger=trigger,
+                action="read" if read else "skipped" if optional else "blocked",
             ),
         )
-        if not optional:
+        if not optional and not read:
             self.deny("frame")
+
+    def truncated(self, host, trigger):
+        self.partial = True
+        note_frame(
+            self.notices,
+            FrameNotice(
+                stage=self.stage,
+                relationship="listing",
+                host=_host(host),
+                action="blocked",
+                trigger=trigger,
+                coverage="pending" if self.stage == "inspection" else "prefix",
+            ),
+        )
 
     def attach(self, frame):
         if frame.parent_frame != frame.page.main_frame:
@@ -81,29 +133,40 @@ class ListingFrames:
             self.active.remove(frame)
             self.record("detached")
 
-    def check(self, observations):
+    def check(self, observations, *, child=False):
         # Shadow trees and disappearing handles may prevent mapping an attachment
         # to a reviewed parent element. Never infer that such a frame is optional.
-        if len(observations) < len(self.active):
+        if not child and len(observations) < len(self.active):
             self.record("uncertain")
+        pending = False
         for item in observations[:MAX_FRAMES]:
-            self.record(item["relationship"], item.get("host"))
-        if any(item.action == "blocked" for item in self.notices):
+            if self.allow_prefix and not self.reader and item["relationship"] == "trailing":
+                self.truncated(item.get("host"), "unapproved")
+                pending = True
+            elif item["relationship"] != "approved":
+                self.record(item["relationship"], item.get("host"), trigger=item.get("trigger"))
+        if self.partial and not self.reader and not pending:
+            self.record("uncertain", trigger="missing")
+        if any(item.action == "blocked" and not item.coverage for item in self.notices):
             raise FrameBlocked
 
     @staticmethod
-    def guard_observation(script):
+    def settling(items):
+        return any(item.get("trigger") == "blank" for item in items)
+
+    def guard_observation(self, script):
         return f"""(input, track) => ({{
             ...({script})(input, track),
-            embeddings: ({EMBEDDINGS})(null, {MAX_FRAMES})
+            embeddings: ({EMBEDDINGS})(null, {MAX_FRAMES}, null, [],
+                {str(self.allow_prefix).lower()})
         }})"""
 
-    @staticmethod
-    def guard(script):
+    def guard(self, script):
         # Wake the readiness wait on a refusal, even if the results area is missing.
         return f"""config => {{
-            const frames = ({EMBEDDINGS})(config.area, {MAX_FRAMES});
-            if (frames.some(f => !['hidden', 'peripheral'].includes(f.relationship)))
+            const frames = ({EMBEDDINGS})(config.area, {MAX_FRAMES}, config.rows, [],
+                {str(self.allow_prefix).lower()});
+            if (frames.some(f => !['hidden', 'peripheral', 'trailing'].includes(f.relationship)))
                 return config.readyOnly ? true : {{frames}};
             const result = ({script})(config);
             return config.readyOnly ? result : {{...result, frames}};

@@ -217,7 +217,11 @@ def serve(*, tls=None):
             content_type = "text/html"
             if url.path.endswith(".js") and self.server.script is not None:
                 data, content_type = self.server.script.encode(), "application/javascript"
+            if url.path in self.server.styles:
+                data, content_type = self.server.styles[url.path].encode(), "text/css"
             self.send_response(code)
+            if self.server.csp:
+                self.send_header("Content-Security-Policy", self.server.csp)
             if mode == "download":
                 self.send_header("Content-Disposition", "attachment")
             self.send_header("Content-Type", content_type + "; charset=utf-8")
@@ -230,6 +234,8 @@ def serve(*, tls=None):
         server.socket = tls.wrap_socket(server.socket, server_side=True)
     server.headers_seen = []
     server.documents = {}
+    server.styles = {}
+    server.csp = None
     server.hits, server.mode, server.scenarios = [], "normal", []
     server.markup = server.script = None
     server.release = threading.Event()

@@ -18,11 +18,12 @@ from time import monotonic
 from pydantic import ValidationError
 
 from browser_to_mcp.compiler import compile_workflow
-from browser_to_mcp.jobs.candidate import check_candidate
+from browser_to_mcp.jobs.candidate import MAX_SOURCE_BYTES, check_candidate
 from browser_to_mcp.models import StructuredOutput
 from browser_to_mcp.replay import WorkflowExecutionError, render_input_pairs, replay_workflow
 from browser_to_mcp.tracing import TraceStorageError, WorkflowTrace, has_sensitive_outputs
 from browser_to_mcp.verification.accuracy import difference as _difference
+from browser_to_mcp.verification.assertions import origin, propose_tests
 
 from .models import (
     COVERAGE,
@@ -74,22 +75,78 @@ def read_json(path: Path):
     return _json(read_bytes(path))
 
 
-def prepare_evaluation(candidate: Path, suite_path: Path, expected_suite_sha256: str):
-    candidate_data = read_bytes(candidate, 262144)
+class ReviewRequired(ValueError):
+    """Safe diagnostics for unfinished or changed independent evidence."""
+
+
+def _public_candidate(candidate_data):
     loaded, _ = check_candidate(candidate_data.decode("utf-8"))
     if any(item.sensitive for item in loaded.workflow.inputs.values()) or has_sensitive_outputs(
         loaded.workflow
     ):
         raise ValueError("This evaluator accepts public inputs and outputs only.")
-    compiled = compile_workflow(loaded)
-    suite_data = read_bytes(suite_path)
+    return loaded, compile_workflow(loaded)
+
+
+def suggest_tests(candidate_data: bytes):
+    _, compiled = _public_candidate(candidate_data)
+    return propose_tests(compiled, digest(candidate_data))
+
+
+def reviewed_suite(raw, candidate_sha256):
+    if isinstance(raw, dict) and raw.get("proposed_for") is not None:
+        cases = raw.get("cases")
+        if isinstance(cases, list):
+            missing = [
+                str(index)
+                for index, case in enumerate(cases, 1)
+                if isinstance(case, dict) and case.get("expected") is None
+            ]
+            if missing:
+                raise ReviewRequired(
+                    "Inconclusive. Supply independent answers for case numbers "
+                    + ", ".join(missing[:100])
+                    + " and review the plan again."
+                )
+        if not all(raw.get(key) for key in ("requirements_source", "expectations_source", "mode")):
+            raise ReviewRequired("Inconclusive. Provide the request, answer source and test mode.")
+    suite = Suite.model_validate(raw)
+    if suite.proposed_for and suite.proposed_for.candidate_sha256 != candidate_sha256:
+        raise ReviewRequired("Inconclusive. The draft changed. Review a fresh test plan.")
+    return suite
+
+
+def prepare_evaluation(candidate: Path, suite_path: Path, expected_suite_sha256: str):
+    candidate_data = read_bytes(candidate, MAX_SOURCE_BYTES)
+    loaded, compiled = _public_candidate(candidate_data)
+    try:
+        suite_data = read_bytes(suite_path)
+    except FileNotFoundError:
+        raise ReviewRequired("Inconclusive. The approved test plan is missing.") from None
     if digest(suite_data) != expected_suite_sha256:
-        raise ValueError("The test plan differs from the independently approved plan hash.")
+        raise ReviewRequired("Inconclusive. The test plan differs from the approved plan hash.")
     # Parse the same bytes whose hash was checked, even if the path changes later.
-    suite = Suite.model_validate(_json(suite_data))
+    suite = reviewed_suite(_json(suite_data), digest(candidate_data))
+    if suite.proposed_for and suite.proposed_for != origin(loaded, digest(candidate_data)):
+        raise ReviewRequired("Inconclusive. The workflow contract changed. Review a fresh plan.")
     if not loaded.workflow.inventory and suite.timeout_seconds > 120:
         raise ValueError("Only inventory evaluations may exceed 120 seconds per case.")
+    examples = [c for c in suite.cases if "demonstration" in c.covers]
     for case in suite.cases:
+        if suite.proposed_for:
+            invalid = "invalid_input" in case.covers
+            if invalid != (_inputs(compiled, case) is None) or any(
+                value is None for value in case.inputs.values()
+            ):
+                raise ReviewRequired("Inconclusive. Check the inputs for " + case.id + ".")
+            if (
+                "changed_page" in case.covers
+                and not case.fixture_html
+                and any(_exact(case.inputs, demo.inputs) for demo in examples)
+            ):
+                raise ReviewRequired(
+                    f"Inconclusive. Provide a separate example or fixture for {case.id}."
+                )
         if case.fixture_html is not None:
             # Offline HTML can prove a missing category, never a multi-document success.
             if loaded.workflow.permissions.frame_reads:
@@ -153,6 +210,16 @@ def _score(case, trace, mode):
     ):
         return "passed", "The exact required refusal matched; no successful data was returned."
     return "failed", "The run failed instead of returning the required outcome."
+
+
+def _methods(trace):
+    if trace.attempts:
+        return [attempt.method for attempt in trace.attempts]
+    if trace.final_method:
+        return [trace.final_method]
+    if trace.actions:
+        return ["playwright"]
+    return []
 
 
 def _coverage_blockers(workflow, suite, observations):
@@ -320,11 +387,13 @@ def _save_report(report, directory):
         "Tested files: [draft](draft.candidate) and [test plan](plan.json)",
         "Details and runtime versions: [report.json](report.json)",
         "",
-        "| Case | Check | Observed outcome | Reason | Trace |",
-        "| --- | --- | --- | --- | --- |",
+        "| Case | Check | Observed outcome | Method | Reason | Trace |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     lines += [
         f"| {o.case_id} | {o.status} | {o.outcome} | "
+        + (" → ".join(o.methods) or "—")
+        + " | "
         + html.escape(o.reason).replace("|", "&#124;").replace("\n", " ")
         + (f" | [trace]({o.trace_file}) |" if o.trace_file else " | — |")
         for o in report.observations
@@ -364,9 +433,24 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
     observations = []
     source = _source_version()
     trace_storage_failed = False
+
+    def still_approved():
+        # The plan includes the independent answer snapshot. Never adopt edits mid-run.
+        try:
+            return (
+                read_bytes(suite_path) == suite_data
+                and read_bytes(candidate, MAX_SOURCE_BYTES) == candidate_data
+            )
+        except (OSError, ValueError):
+            return False
+
+    changed = False
     try:
         async with asyncio.timeout(suite.wall_seconds):
             for case in suite.cases:
+                if suite.proposed_for and not still_approved():
+                    changed = True
+                    break
                 if case.skip_reason or case.blocked_reason:
                     observations.append(
                         Observation(
@@ -439,6 +523,7 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                 observations.append(
                     Observation(
                         case_id=case.id,
+                        methods=_methods(trace),
                         status=status,
                         reason=reason,
                         outcome="outputs" if trace.status == "completed" else "error",
@@ -460,6 +545,10 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
             for c in suite.cases
             if c.id not in completed
         ]
+        if changed or (suite.proposed_for and not still_approved()):
+            for observation in observations:
+                observation.status = "inconclusive"
+                observation.reason = "The draft or approved answers changed. Review and recheck."
         blockers = _coverage_blockers(loaded.workflow, suite, observations)
         report = Report(
             candidate_sha256=candidate_hash,
@@ -524,17 +613,25 @@ def verify_evaluation(candidate, suite_path, directory, expected_suite_sha256):
                 and observation.outcome == "error"
                 and observation.trace_file is None
                 and observation.trace_sha256 is None
+                and not observation.methods
             ):
                 raise ValueError("The input-refusal evidence does not match the test plan.")
             continue
         if not observation.trace_file or not observation.trace_sha256:
-            raise ValueError("A browser result requires a retained trace and its hash.")
-        data = read_bytes(directory / observation.trace_file)
+            raise ReviewRequired(f"Inconclusive. Missing trace evidence for {case.id}.")
+        try:
+            data = read_bytes(directory / observation.trace_file)
+        except FileNotFoundError:
+            raise ReviewRequired(f"Inconclusive. Missing trace for {case.id}.") from None
         if digest(data) != observation.trace_sha256:
-            raise ValueError("A saved trace has changed.")
+            raise ReviewRequired(f"Inconclusive. The saved trace for {case.id} changed.")
         trace = WorkflowTrace.model_validate(_json(data))
         if (
             trace.metadata.manifest_digest != loaded.manifest_digest
+            or (
+                bool(suite.proposed_for or observation.methods)
+                and observation.methods != _methods(trace)
+            )
             or trace.metadata.workflow_name != loaded.workflow.name
             or trace.metadata.workflow_version != loaded.workflow.version
             or trace.metadata.run_id != Path(observation.trace_file).stem

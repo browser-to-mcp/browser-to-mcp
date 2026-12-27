@@ -145,6 +145,12 @@ async def observe(page, boundary, check_boundary, *, inventory, listing, static,
             if (
                 not listing
                 or (reader and stable and document.signals.state != "busy")
+                or (
+                    static
+                    and document.signals.state == "pending"
+                    and boundary.initial_list
+                    and await boundary.initial_list.visible_group(page)
+                )
                 or ready_to_plan(
                     document.signals,
                     stable=static or stable,

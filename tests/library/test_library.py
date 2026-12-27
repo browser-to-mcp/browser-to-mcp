@@ -7,7 +7,7 @@ import pytest
 from evaluation_site import candidate, serve, suite, write_candidate
 
 from browser_to_mcp.cli import run
-from browser_to_mcp.evaluation.service import digest, evaluate
+from browser_to_mcp.evaluation.service import digest, evaluate, suggest_tests, verify_evaluation
 from browser_to_mcp.library.store import Library, LibraryError
 from browser_to_mcp.server import create_server
 
@@ -44,6 +44,40 @@ def activate(library, review, **kwargs):
         candidate_sha256=review["version"]["sha"],
         **kwargs,
     )
+
+
+def test_reviewed_suggestions_cannot_approve_changed_mappings(tmp_path, tested):
+    library, tool, _ = imported(tmp_path, tested)
+    path, _, _, site = tested
+    plan = tmp_path / "plan.json"
+    suggestion = suggest_tests(path.read_bytes())
+    plan.write_text(json.dumps(suite(site.base) | {"proposed_for": suggestion["proposed_for"]}))
+    pin = digest(plan.read_bytes())
+    evidence = tmp_path / "attempt"
+    report = asyncio.run(evaluate(path, plan, evidence, pin))
+    assert report.eligible and report.replay_model_requests == 0
+    assert report.observations[0].methods == ["playwright"]
+    assert report.observations[-2].methods == []
+    first = library.attach_tests(tool, 1, evidence, pin)
+    activate(library, first, approve=True)
+    changed = tmp_path / "changed.yaml"
+    changed.write_text(path.read_text().replace(".price", ".cost"))
+    library.import_draft(changed, tool_id=tool, origin="new price selector")
+    rejected = library.attach_tests(tool, 2, evidence, pin)
+    assert rejected["version"]["state"] == "failed"
+    with pytest.raises(LibraryError, match="passing evidence"):
+        activate(library, rejected, approve=True)
+    assert library.published()[0].publication.version == 1
+    saved = evidence / "report.json"
+    record = json.loads(saved.read_text())
+    record["observations"][0]["methods"] = ["http"]
+    saved.write_text(json.dumps(record))
+    with pytest.raises(ValueError):
+        verify_evaluation(path, plan, evidence, pin)
+    saved.write_text(report.model_dump_json())
+    (evidence / report.observations[0].trace_file).unlink()
+    with pytest.raises(ValueError, match="Inconclusive. Missing trace for shown"):
+        verify_evaluation(path, plan, evidence, pin)
 
 
 def test_lifecycle_pinning_rollback_retire_and_evidence(tmp_path, tested):

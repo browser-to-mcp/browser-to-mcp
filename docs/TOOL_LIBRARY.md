@@ -10,6 +10,26 @@ The commands below walk through the same process for a YAML file.
 
 ## Test a draft
 
+For a new draft, choose **Suggest test cases** in the dashboard or run
+`browser-to-mcp suggest-tests draft.yaml > proposed.json`. This reads the
+workflow offline. It leaves the answers blank and keeps your existing plan separate.
+
+1. Fill in `requirements_source` with the original request and `expectations_source`
+   with the independent source you checked. Keep the `proposed_for` details intact.
+2. Review the cases. Replace blank inputs or omit unused optional ones. Include
+   a new search with a different answer, and use a separate example for broken pages.
+   Supply exact `expected` outputs or refusals like those in the catalog plan below.
+   Never copy a preview as proof.
+3. Choose `controlled` for a test site, `live` for an approved website or `mixed`
+   for live checks with inline HTML fixtures. Check the destinations, time limits
+   and expected answers before approving. Only evaluation runs the workflow.
+
+The report shows which checks used HTTP, Chromium (`playwright`) or both.
+If the draft or answers change during testing, review the changes and run
+again with a fresh plan hash. Inconclusive results cannot approve a draft.
+
+### Local example
+
 Start the [local catalog](WORKFLOWS.md#local-catalog) and leave it running.
 Review the [plan](../examples/evaluation/catalog.json) against the expected
 rows and errors. For your own tool, write expected answers independently of

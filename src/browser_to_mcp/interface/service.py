@@ -16,8 +16,14 @@ from uuid import uuid4
 from browser_to_mcp.builder.provider import provider_from_environment
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.connect import mcp_servers
-from browser_to_mcp.evaluation.models import Suite
-from browser_to_mcp.evaluation.service import digest, evaluate, read_bytes
+from browser_to_mcp.evaluation.service import (
+    ReviewRequired,
+    digest,
+    evaluate,
+    read_bytes,
+    reviewed_suite,
+    suggest_tests,
+)
 from browser_to_mcp.jobs.api import dispatch
 from browser_to_mcp.jobs.candidate import MAX_SOURCE_BYTES, check_candidate
 from browser_to_mcp.jobs.models import JobError, State
@@ -356,6 +362,12 @@ class Interface:
                 return self._import(args)
         if operation == "review":
             return self.library.review(args["tool_id"], args["version"])
+        if operation == "suggest-tests":
+            with self.library.connection() as db:
+                row = self.library._version(db, args["tool_id"], args["version"])
+            if row["state"] != "draft" or row["sha"] != args.get("candidate_sha256"):
+                raise InterfaceError("Load the current draft before suggesting tests.")
+            return suggest_tests(row["source"].encode())
         if operation in {"publish", "rollback"}:
             return self.library.activate(
                 args["tool_id"],
@@ -388,7 +400,11 @@ class Interface:
                 raise InterfaceError(
                     "Review and explicitly approve the independently written expected answers."
                 )
-            suite = Suite.model_validate(args["suite"])
+            review = self.library.review(args["tool_id"], args["version"])
+            try:
+                suite = reviewed_suite(args["suite"], review["version"]["sha"])
+            except ReviewRequired as error:
+                raise InterfaceError(str(error)) from None
             raw = suite.model_dump_json(indent=2).encode()
             pin = digest(raw)
 

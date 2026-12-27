@@ -408,7 +408,7 @@ class JobStore:
             job["report"] = BuildReport.model_validate(report).model_dump()
             self._save(db, job)
 
-    def save_context(self, job_id, context):
+    def save_context(self, job_id, context, *, initial_list=None):
         data = json.dumps(context, ensure_ascii=False, allow_nan=False).encode()
         if len(data) > 131072:
             raise JobError("page_too_large")
@@ -417,6 +417,8 @@ class JobStore:
             self._charge(job, output_bytes=len(data))
             self._write_artifact(self.artifact_path(job_id, "context"), data)
             job["context_sha256"] = _digest(data)
+            if initial_list:
+                job["initial_list"] = initial_list
             self._save(db, job)
 
     def note_requests(self, job_id, left, dependencies):

@@ -34,10 +34,16 @@ class RecordExtractionError(OutputValidationError):
 
 
 async def extract_records(
-    page, step: WorkflowStep, output: StructuredOutput, *, sampled_groups=None, frames=None
+    page,
+    step: WorkflowStep,
+    output: StructuredOutput,
+    *,
+    sampled_groups=None,
+    frames=None,
+    initial=None,
 ):
     rows, _ = await extract_record_snapshot(
-        page, step, output, sampled_groups=sampled_groups, frames=frames
+        page, step, output, sampled_groups=sampled_groups, frames=frames, initial=initial
     )
     return rows
 
@@ -50,6 +56,7 @@ async def extract_record_snapshot(
     page_number: int = 1,
     sampled_groups=None,
     frames=None,
+    initial=None,
     branch=False,
     static_child=False,
 ):
@@ -81,6 +88,11 @@ async def extract_record_snapshot(
         "paging": step.paging.browser_config() if step.paging else None,
         "pageNumber": page_number,
     }
+    if initial and initial.observed and initial.selection and not initial.expected:
+        config["visibleTitles"] = initial.selection == (
+            step.record.rows,
+            step.record.fields["title"].selector,
+        )
     script = files("browser_to_mcp").joinpath("record_extraction.js").read_text("utf-8")
     deadline = monotonic() + step.timeout_seconds
     if not static_child:
@@ -130,6 +142,8 @@ async def extract_record_snapshot(
             path += f".{result['field']}"
         raise RecordExtractionError(path, result["error"])
     rows = result["records"]
+    if initial and initial.observed and not initial.matches(rows, result.get("hidden", [])):
+        raise RecordExtractionError(f"outputs.{step.id}", "listing_incomplete")
     page_host = urlsplit(page.url).hostname
     for index, row in enumerate(rows):
         for name, spec in step.record.fields.items():

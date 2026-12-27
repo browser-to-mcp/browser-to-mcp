@@ -14,6 +14,7 @@ from browser_to_mcp.jobs.retrieval import static_read
 from browser_to_mcp.observation.shadow_dom import COMPONENT_MESSAGES
 from browser_to_mcp.operations.collection import CollectionFailure
 from browser_to_mcp.planner.generation import proposal_context, propose, safe_observation
+from browser_to_mcp.planner.initial import InitialList
 from browser_to_mcp.planner.strategy import direct_proposal, infer_paging
 from browser_to_mcp.records import RecordExtractionError
 from browser_to_mcp.runtime.budgets import MAX_ATTEMPTS
@@ -70,10 +71,16 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         if error.code == "worker_failed":
             raise JobError("page_unavailable") from None
         raise
-    task = infer_paging(task, observation, job)
-    task_context = proposal_context(task, observation, static=static_read(job))
+    initial = browser.initial_list if job.get("retrieval") else None
+    if not initial:
+        task = infer_paging(task, observation, job)
+    task_context = proposal_context(task, observation, static=static_read(job) or bool(initial))
+    if initial:
+        task_context["strategy"]["initial_html"] = True
     if client and job.get("retrieval") and not job.get("recovery"):
-        direct = direct_proposal(task, observation)
+        direct = direct_proposal(
+            task, observation, selection=browser.initial_selection if initial else None
+        )
         if direct:
             task_context["browser_seconds"] = monotonic() - browser_started
             return await _check_plan(
@@ -86,6 +93,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
                 **task_context,
                 "browser_seconds": monotonic() - browser_started,
             },
+            initial_list=initial,
         )
         return "proposal"
     provider_seconds = 0
@@ -101,7 +109,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
             raise JobError("repeated_proposal")
         try:
             checks, _, verification = await _check_draft(
-                context, task, loaded, data, observation, browser=browser
+                context, job, task, loaded, data, observation, browser=browser
             )
             break
         except JobError as error:
@@ -139,7 +147,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
     return "review"
 
 
-async def _check_draft(context, task, loaded, data, observation, *, browser=None, temporary=False):
+async def _check_draft(context, job, task, loaded, data, observation, *, browser=None):
     if browser is None or task.inventory:
         try:
             browser = await context.browser()
@@ -147,6 +155,10 @@ async def _check_draft(context, task, loaded, data, observation, *, browser=None
                 await browser.goto(task.start_url, pinned=True)
             else:
                 await browser.goto(task.start_url)
+                # A client proposal opens a fresh page. Let dynamic titles settle
+                # under the same metered readiness check as discovery.
+                if InitialList.eligible(job, task) and not job.get("initial_list"):
+                    await _inspect(browser, task)
         except PlaywrightTimeoutError:
             raise JobError("page_timeout") from None
         except PlaywrightError:
@@ -172,7 +184,7 @@ async def _check_draft(context, task, loaded, data, observation, *, browser=None
         raise JobError("preview_failed", reason=error.code) from None
     except (PlaywrightError, AuthoringError, OutputValidationError):
         raise JobError("preview_failed") from None
-    if not temporary:
+    if not job.get("temporary"):
         context.store.save_draft(context.job_id, data, loaded.manifest_digest)
     checks = ["schema", "policy", "compiler", "first_page_preview"]
     if groups:
@@ -200,11 +212,11 @@ async def _check_plan(context, job, saved, proposal, *, browser=None):
     try:
         checks, preview, verification = await _check_draft(
             context,
+            job,
             task,
             loaded,
             data,
             saved["untrusted_page"],
-            temporary=temporary,
             browser=browser,
         )
     except JobError as error:
@@ -243,8 +255,9 @@ async def _check_plan(context, job, saved, proposal, *, browser=None):
         except RecordExtractionError as error:
             if error.code == "ambiguous_paging":
                 raise JobError("listing_ambiguous") from None
-            code = error.code if error.code in COMPONENT_MESSAGES else "execution_failed"
-            raise JobError(code) from None
+            if error.code == "listing_incomplete" or error.code in COMPONENT_MESSAGES:
+                raise JobError(error.code) from None
+            raise JobError("execution_failed") from None
         except (PlaywrightError, AuthoringError, OutputValidationError):
             raise JobError("execution_failed") from None
         return "execution", execution

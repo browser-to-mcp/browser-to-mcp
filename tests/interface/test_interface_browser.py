@@ -339,7 +339,25 @@ def test_browser_creates_previews_tests_publishes_and_runs_with_real_mcp(tmp_pat
             await until(lambda: service.jobs.read(job["id"])["state"] == "completed")
             await page.get_by_role("button", name="Keep in library for independent tests").click()
             await expect(page.locator("#review-data")).to_contain_text("book_lookup")
-            await page.get_by_label("JSON test plan", exact=True).fill(json.dumps(plan()))
+            editor = page.get_by_label("JSON test plan", exact=True)
+            suggest = page.get_by_role("button", name="Suggest test cases")
+            await suggest.click()
+            await expect(page.locator("#plan-help")).to_contain_text("No website was opened")
+            proposed = json.loads(await editor.input_value())
+            assert proposed["proposed_for"]["generator"] == "workflow-v1"
+            assert all(case["expected"] is None for case in proposed["cases"])
+            await expect(suggest).to_be_disabled()
+            await page.locator("#plan-approved").check()
+            reviewed = proposed | plan()
+            selected = {case["id"]: case for case in proposed["cases"]}
+            reviewed["cases"] = [
+                selected[name] | answer
+                for name, answer in zip(
+                    ("example", "unseen_1", "invalid", "changed"), reviewed["cases"], strict=True
+                )
+            ]
+            await editor.fill(json.dumps(reviewed))
+            await expect(page.locator("#plan-approved")).not_to_be_checked()
             await page.get_by_label(
                 "I reviewed the plan and its expected answers independently."
             ).check()

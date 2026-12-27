@@ -73,10 +73,11 @@ def rank(task, view, *, static):
     }
 
 
-def direct_proposal(task, view):
+def direct_proposal(task, view, *, selection=None):
     """Use a fixed selector only for one complete, corroborated list of visible titles."""
     if (
-        view.get("structured") != "matched"
+        (not selection and view.get("structured") != "matched")
+        or view.get("structured") == "conflict"
         or task.shape != "array"
         or set(task.fields) != {"title"}
         or task.fields["title"].type != "string"
@@ -87,12 +88,15 @@ def direct_proposal(task, view):
         or task.inventory
         or task.frame_reads
         or task.read_profile
-        or task.resource_hosts
-        or view.get("sampled_groups")
+        or (task.resource_hosts and not selection)
+        or any(rule.resource_type != "stylesheet" for rule in task.resource_hosts)
+        or (not selection and view.get("sampled_groups"))
         or any(n.get("open_root") for n in view["nodes"])
     ):
         return None
     nodes = view["nodes"]
+    if selection:
+        return _title_plan(task, "body", *selection)
     row = next((n for n in nodes if n["tag"] in {"article", "li"}), None)
     if not row or row["parent"] is None:
         return None
@@ -109,12 +113,16 @@ def direct_proposal(task, view):
         or any(n["text"] == "[omitted]" for n in nodes)
     ):
         return None
+    return _title_plan(task, area, row["tag"], headings[0]["tag"])
+
+
+def _title_plan(task, area, rows, selector):
     return dict(
         status="draft",
         area=area,
         record=dict(
-            rows=row["tag"],
-            fields={"title": {"selector": headings[0]["tag"]}},
+            rows=rows,
+            fields={"title": {"selector": selector}},
             unique_by=task.unique_by,
             duplicates="deduplicate" if task.unique_by else "reject",
         ),

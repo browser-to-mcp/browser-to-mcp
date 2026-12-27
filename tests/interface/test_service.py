@@ -136,6 +136,22 @@ def test_concurrent_library_imports_share_one_job_version(completed_build):
     assert len(app.library.history(first["tool"]["id"])) == 1
 
 
+def test_suggestions_are_offline_and_cannot_approve_themselves(completed_build):
+    app, job_id = completed_build
+    review = app.dispatch("import", {"job_id": job_id})
+    args = dict(tool_id=review["tool"]["id"], version=1, candidate_sha256=review["version"]["sha"])
+    with pytest.raises(InterfaceError, match="current draft"):
+        app.dispatch("suggest-tests", args | {"candidate_sha256": "old"})
+    plan = app.dispatch("suggest-tests", args)
+    assert plan["proposed_for"]["candidate_sha256"] == args["candidate_sha256"]
+    assert all(case["expected"] is None for case in plan["cases"])
+    with pytest.raises(InterfaceError, match="explicitly approve"):
+        app.dispatch("evaluate", args | {"suite": plan})
+    with pytest.raises(InterfaceError, match="Inconclusive"):
+        app.dispatch("evaluate", args | {"suite": plan, "approved_plan": True})
+    assert not app.status()["operations"] and not app.library.published()
+
+
 def test_publish_rejects_untested_and_failed_versions(tmp_path):
     with serve() as site:
         source = tmp_path / "input.candidate"

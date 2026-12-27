@@ -30,6 +30,7 @@ from browser_to_mcp.models import (
     WorkflowOutput,
     schema_field_name_error,
 )
+from browser_to_mcp.validation import validate_operation_policy
 
 _TYPE_MAP: dict[str, type[Any]] = {
     "string": StrictStr,
@@ -80,13 +81,10 @@ def compile_workflow(loaded: LoadedWorkflow) -> CompiledWorkflow:
     """Compile one validated workflow into input and output MCP schemas."""
 
     workflow = loaded.workflow
-    if any(step.search or step.action == "select" for step in workflow.steps):
-        from browser_to_mcp.validation import validate_workflow_policy
-
-        validate_workflow_policy(workflow)
     name = _tool_name(workflow)
     input_model = compile_input_model(workflow)
     output_model = _output_model(loaded)
+    validate_operation_policy(workflow)
     return CompiledWorkflow(
         loaded=loaded,
         name=name,

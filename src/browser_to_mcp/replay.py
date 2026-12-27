@@ -48,7 +48,7 @@ from browser_to_mcp.models import (
     WorkflowInput,
 )
 from browser_to_mcp.observation.frames import FrameNotice
-from browser_to_mcp.operations import extraction, interaction, navigation
+from browser_to_mcp.operations import collection, extraction, interaction, navigation
 from browser_to_mcp.operations.continuation import Continuation
 from browser_to_mcp.paging import PagingPermissionError
 from browser_to_mcp.structured_outputs import (
@@ -225,6 +225,7 @@ class PlaywrightReplayEngine:
         """Bound the complete run while allowing cancellation to clean up normally."""
 
         validate_workflow_policy(workflow)
+        inputs = _checked_limits(workflow, inputs)
         resume = None
         if workflow.resumable:
             try:
@@ -560,6 +561,13 @@ def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, o
         except ValidationError as error:
             path, message = input_error(error)
             raise WorkflowExecutionError(ExecutionFailureCategory.INPUT, path, message) from None
+    _check_search_values(workflow, parsed_inputs)
+    return _checked_limits(workflow, parsed_inputs)
+
+
+def _checked_limits(workflow: Workflow, inputs: dict[str, object]) -> dict[str, object]:
+    """CLI, MCP and direct replay can only lower a reviewed budget."""
+    parsed_inputs = inputs.copy()
     if workflow.listing_limit and "count" in parsed_inputs:
         count = parsed_inputs["count"]
         if type(count) is not int or not 1 <= count <= workflow.listing_limit:
@@ -578,7 +586,6 @@ def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, o
                     f"inputs.{name}",
                     f"Choose a whole page limit from 1 to {step.paging.max_pages}.",
                 )
-    _check_search_values(workflow, parsed_inputs)
     return parsed_inputs
 
 
@@ -977,17 +984,17 @@ async def execute_steps(
                     )
                 )
             elif step.action is StepAction.FOR_EACH:
-                from browser_to_mcp.inventory.traversal import Traversal
-
-                traversal = Traversal(
-                    page,
-                    workflow,
-                    boundary,
-                    lambda: _check_boundary(boundary, step.id),
-                    page_evidence,
-                    outputs[step.for_each.source],
+                outputs.update(
+                    await collection.visit_details(
+                        page,
+                        workflow,
+                        boundary,
+                        lambda: _check_boundary(boundary, step.id),
+                        page_evidence,
+                        outputs[step.for_each.source],
+                        inputs,
+                    )
                 )
-                outputs.update(await traversal.run(inputs))
             elif step.action is StepAction.DOWNLOAD:
                 async with page.expect_download(
                     timeout=step.timeout_seconds * 1000

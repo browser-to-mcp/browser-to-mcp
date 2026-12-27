@@ -41,8 +41,8 @@ class WorkflowValidationError(Exception):
         return f"{self.category}: {self.path}: {self.message}"
 
 
-def validate_workflow_policy(workflow: Workflow) -> None:
-    """Reject incomplete or non-read-only contracts before execution exists."""
+def validate_operation_policy(workflow: Workflow) -> set[str]:
+    """Check every capability and budget, including at schema compilation."""
 
     if workflow.risk is not Risk.READ_ONLY:
         raise WorkflowValidationError(
@@ -51,6 +51,18 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             "V0 accepts only read_only workflows.",
         )
 
+    for step in workflow.steps:
+        if not isinstance(step.action, StepAction):
+            raise WorkflowValidationError(
+                FailureCategory.POLICY, f"steps.{step.id}", "Unsupported action."
+            )
+        if step.search or step.action == StepAction.SELECT:
+            try:
+                step.validate_action_fields()
+            except ValueError as error:
+                raise WorkflowValidationError(
+                    FailureCategory.POLICY, f"steps.{step.id}.search", str(error)
+                ) from error
     if any(s.search or s.action == StepAction.SELECT for s in workflow.steps):
         _validate_search(workflow)
     if rules := workflow.permissions.frame_reads:
@@ -173,7 +185,14 @@ def validate_workflow_policy(workflow: Workflow) -> None:
         )
 
     producers = {step.id: step for step in workflow.steps}
-    paging_status = _validate_paging_outputs(workflow, producers)
+    return _validate_paging_outputs(workflow, producers)
+
+
+def validate_workflow_policy(workflow: Workflow) -> None:
+    """Match outputs and assertions to the reviewed operations before dispatch."""
+    paging_status = validate_operation_policy(workflow)
+    producers = {step.id: step for step in workflow.steps}
+    inventory = workflow.inventory
     for name, definition in workflow.outputs.items():
         name_error = schema_field_name_error(name)
         if name_error:

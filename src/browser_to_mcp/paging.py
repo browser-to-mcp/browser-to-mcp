@@ -176,6 +176,15 @@ async def collect_pages(
     page_started = monotonic()
     batch_limit = step.paging.max_pages if limit is None else limit
     target = output.max_items if count is None else count
+    if (
+        type(batch_limit) is not int
+        or not 1 <= batch_limit <= step.paging.max_pages
+        or type(target) is not int
+        or not 1 <= target <= output.max_items
+    ):
+        _fail(step, "The requested amount exceeds the reviewed limits.")
+    if step.paging.continuation != (resume is not None):
+        _fail(step, "Continuation requires a verified replay scope.")
     per_page = output.model_copy(
         update={"max_items": MAX_LISTING_SCAN_ROWS if in_place else MAX_RECORD_ROWS}
     )

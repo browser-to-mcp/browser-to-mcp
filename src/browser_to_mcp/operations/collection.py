@@ -3,11 +3,38 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
 
-from browser_to_mcp.models import MAX_LISTING_SCAN_ROWS, RecordValue, WorkflowStep
+from playwright.async_api import Page
+
+from browser_to_mcp.browser_policy import BrowserBoundary
+from browser_to_mcp.models import (
+    MAX_LISTING_SCAN_ROWS,
+    OutputValue,
+    RecordValue,
+    Workflow,
+    WorkflowStep,
+)
 from browser_to_mcp.structured_outputs import OutputValidationError, RecordConflict
+from browser_to_mcp.tracing import TracePage
+
+
+async def visit_details(
+    page: Page,
+    workflow: Workflow,
+    boundary: BrowserBoundary,
+    check: Callable[[], None],
+    evidence: list[TracePage],
+    categories: list[RecordValue],
+    inputs: dict[str, object],
+) -> dict[str, OutputValue]:
+    """One traversal owns action, item and page limits across all reviewed categories."""
+    from browser_to_mcp.inventory.traversal import Traversal
+
+    traversal = Traversal(page, workflow, boundary, check, evidence, categories)
+    return await traversal.run(inputs)
 
 
 class CollectionFailure(OutputValidationError):

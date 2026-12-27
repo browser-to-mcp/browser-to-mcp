@@ -925,9 +925,36 @@ def test_replay_boundaries_refuse_retries_before_browser_start(
     browser_start.assert_not_called()
 
 
+@pytest.mark.parametrize("failure_type", [PlaywrightError, PlaywrightTimeoutError])
+def test_reviewed_select_fails_once_and_stops_the_run(failure_type):
+    workflow = load_workflow(WORKFLOW_PATH).workflow
+    page = FakePage()
+    page.url = "https://hn.algolia.com/"
+    page.evaluate = AsyncMock(side_effect=failure_type("Controlled action failure."))
+    workflow.steps = [
+        read_only_step(
+            id="failing",
+            action="select",
+            selector="#region",
+            value="North",
+            search=dict(url=page.url, values=["North"]),
+        ),
+        workflow.steps[-1],
+    ]
+    with pytest.raises(WorkflowExecutionError) as error:
+        asyncio.run(execute_steps(page, workflow, {}, boundary=BrowserBoundary(["hn.algolia.com"])))
+    page.evaluate.assert_awaited_once()
+    assert error.value.category is ExecutionFailureCategory.RUNTIME
+    assert error.value.path == "steps.failing"
+    assert len(error.value.actions) == 1 and not page.selectors
+
+
+# A reviewed select needs a pinned page and has its own failure test above.
 # A for_each loop requires an entire inventory contract. Its child failures are tested
 # with the real multi-page browser fixture in tests/release/test_inventory_failures.py.
-@pytest.mark.parametrize("action", [a for a in StepAction if a != StepAction.FOR_EACH])
+@pytest.mark.parametrize(
+    "action", [a for a in StepAction if a not in {StepAction.FOR_EACH, StepAction.SELECT}]
+)
 @pytest.mark.parametrize("failure_type", [PlaywrightError, PlaywrightTimeoutError])
 def test_failed_actions_are_attempted_once_and_stop_the_run(
     monkeypatch, action: StepAction, failure_type: type[Exception]

@@ -21,6 +21,8 @@ from browser_to_mcp.models import (
     StructuredOutput,
     Workflow,
 )
+from browser_to_mcp.planner.recovery import classify
+from browser_to_mcp.runtime.budgets import MAX_ATTEMPTS
 from browser_to_mcp.verification.completeness import Verification
 
 TRACE_STORAGE_MESSAGE = (
@@ -141,6 +143,7 @@ class TraceAttempt(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     method: Literal["http", "playwright"]
     duration_seconds: float = Field(ge=0)
+    remaining_seconds: float | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
     outcome: str
     path: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -149,6 +152,17 @@ def attempt_summary(attempts: tuple[TraceAttempt, ...]) -> dict:
     if not attempts:
         return {}
     summary = {"attempts": [attempt.model_dump(mode="json") for attempt in attempts]}
+    if attempts[0].outcome != "completed":
+        summary["recovery"] = {
+            "original_failure": attempts[0].outcome,
+            "reason": classify(attempts[0].outcome),
+            "strategies": [a.method for a in attempts],
+            "remaining": {
+                "attempts": MAX_ATTEMPTS - len(attempts),
+                "wall_seconds": attempts[-1].remaining_seconds,
+            },
+            "outcome": attempts[-1].outcome,
+        }
     if attempts[-1].outcome == "completed":
         summary["final_method"] = attempts[-1].method
     return summary

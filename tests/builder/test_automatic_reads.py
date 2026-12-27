@@ -363,9 +363,11 @@ def test_creation_and_repeated_mcp_reads_without_permission_questions(
         async def interrupted():
             return await asyncio.wait_for(server.call_tool("list_roles", {"count": 20}), timeout=8)
 
+        before = len(site.calls)
         failed = asyncio.run(interrupted())
         assert failed.isError and "listing_response" in str(failed)
         assert "Role 0" not in str(failed)
+        assert [(method, path) for method, path, *_ in site.calls[before:]] == visit + second
     # A reviewed draft cannot silently pick up a revised profile.
     monkeypatch.setattr(listing_reads, "PROFILES", (replace(site.rule, batch_size=26),))
     with pytest.raises(WorkflowValidationError):

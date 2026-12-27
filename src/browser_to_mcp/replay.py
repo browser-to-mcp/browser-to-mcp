@@ -51,7 +51,8 @@ from browser_to_mcp.observation.frames import FrameNotice
 from browser_to_mcp.operations import collection, extraction, interaction, navigation
 from browser_to_mcp.operations.continuation import Continuation
 from browser_to_mcp.paging import PagingPermissionError
-from browser_to_mcp.runtime.budgets import input_limits
+from browser_to_mcp.planner.recovery import HTTP_FALLBACK
+from browser_to_mcp.runtime.budgets import MAX_ATTEMPTS, MAX_WEB_REQUESTS, input_limits
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
     RecordConflict,
@@ -314,6 +315,7 @@ class PlaywrightReplayEngine:
                     duration_seconds=monotonic() - started,
                     outcome=outcome,
                     path=path,
+                    remaining_seconds=max(0, deadline.when() - asyncio.get_running_loop().time()),
                 )
             )
 
@@ -324,11 +326,17 @@ class PlaywrightReplayEngine:
             record("http", "deadline" if deadline.expired() else "cancelled")
             raise
         except (OutputValidationError, WorkflowExecutionError) as error:
+            if (
+                isinstance(error, WorkflowExecutionError)
+                and error.category != ExecutionFailureCategory.ASSERTION
+            ):
+                record("http", str(error.category))
+                raise
             record("http", "invalid_output", error.path)
             reason = f"HTTP failed at {error.path}. {error.message}"
         except LookupError as error:
             record("http", error.code)
-            if not error.recoverable:
+            if not error.recoverable or error.code not in HTTP_FALLBACK:
                 category = (
                     ExecutionFailureCategory.PERMISSION
                     if error.code in {"restricted", "redirect", "blocked_destination"}
@@ -349,7 +357,7 @@ class PlaywrightReplayEngine:
 
         # Yield to pending cancellation before starting Playwright. Never merge attempts.
         await asyncio.sleep(0)
-        if asyncio.get_running_loop().time() >= deadline.when():
+        if len(attempts) >= MAX_ATTEMPTS or asyncio.get_running_loop().time() >= deadline.when():
             raise TimeoutError
         started = monotonic()
         try:
@@ -422,6 +430,7 @@ class PlaywrightReplayEngine:
             boundary = BrowserBoundary(
                 workflow.permissions.allowed_domains,
                 evaluation_page=evaluation_page,
+                requests_left=MAX_WEB_REQUESTS - 1 if workflow.http else None,
                 reads=reads,
                 listing=workflow.single_page_listing,
                 frame_stage=self._stage if workflow.listing else None,

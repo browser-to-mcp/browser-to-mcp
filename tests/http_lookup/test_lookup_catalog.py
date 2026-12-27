@@ -62,6 +62,17 @@ def test_cli_and_mcp(tmp_path, site, launches, capsys, item, source, monkeypatch
     mcp = asyncio.run(call(tmp_path, item))
     assert mcp.isError == (source is None), mcp
     assert mcp.meta.get("final_method") == source
+    for summary in (cli, mcp.meta):
+        if source == "http":
+            assert "recovery" not in summary
+        else:
+            recovery = summary["recovery"]
+            assert recovery["reason"] == "malformed_response"
+            assert recovery["strategies"] == ["http", "playwright"]
+            assert recovery["remaining"]["attempts"] == 0
+            assert recovery["remaining"]["wall_seconds"] >= 0
+            assert recovery["outcome"] == ("completed" if source else "failed")
+            assert "private-response-data" not in str(recovery)
     for result in (cli, mcp.structuredContent):
         text = Path(result["trace_path"]).read_text()
         assert "private-response-data" not in text
@@ -103,17 +114,21 @@ def test_cli_and_mcp(tmp_path, site, launches, capsys, item, source, monkeypatch
         "302",
         "401",
         "403",
+        "407",
         "429",
         "500",
         "login",
         "challenge",
         "slow",
+        "stalled",
         "oversize",
         "api-error",
         "server-error",
     ],
 )
 def test_stops_before_browser(loaded, launches, site, item, tmp_path):
+    if item == "stalled":
+        loaded.workflow.http.timeout_seconds = 0.5
     with pytest.raises(WorkflowExecutionError) as failure:
         asyncio.run(replay_workflow(loaded, [f"item={item}"], tmp_path))
     launches.assert_not_called()
@@ -123,6 +138,8 @@ def test_stops_before_browser(loaded, launches, site, item, tmp_path):
     trace = json.loads(text)
     assert "final_method" not in trace and not trace["outputs"]
     assert len(trace["attempts"]) == 1
+    if item == "stalled":
+        assert trace["attempts"][0]["outcome"] == "restricted"
     assert trace["attempts"][0]["outcome"] in {
         "restricted",
         "redirect",

@@ -26,12 +26,14 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
 from browser_to_mcp import listing_reads
+from browser_to_mcp.browser.manager import open_browser
+from browser_to_mcp.browser.providers.local import LocalChromium
 from browser_to_mcp.browser_policy import (
     BrowserBoundary,
     BrowserViolation,
     request_violation,
 )
-from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
+from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.http_lookup.client import LookupError
 from browser_to_mcp.http_lookup.lookup import lookup
@@ -363,108 +365,101 @@ class PlaywrightReplayEngine:
         inputs: dict[str, object],
         failure_screenshot_path: Path | None,
     ) -> EngineResult:
-        async with self._playwright_factory() as playwright:
-            browser = await launch_chromium(playwright, headless=True, install_missing=True)
-            browser_version = getattr(browser, "version", "unknown")
-            try:
-                evaluation_page = None
-                if self._evaluation_html is not None:
-                    if (
-                        (len(workflow.steps) != 2 and not workflow.inventory)
-                        or workflow.steps[0].action != StepAction.GOTO
-                        or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
-                    ):
-                        raise ValueError(
-                            "Evaluation fixtures support one navigation and extraction only."
-                        )
-                    evaluation_page = (
-                        render_url_template(workflow.steps[0].url, inputs),
-                        self._evaluation_html,
+        async with open_browser(
+            provider=LocalChromium(install_missing=True),
+            playwright_factory=self._playwright_factory,
+        ) as session:
+            browser_version = getattr(session.browser, "version", "unknown")
+            evaluation_page = None
+            if self._evaluation_html is not None:
+                if (
+                    (len(workflow.steps) != 2 and not workflow.inventory)
+                    or workflow.steps[0].action != StepAction.GOTO
+                    or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
+                ):
+                    raise ValueError(
+                        "Evaluation fixtures support one navigation and extraction only."
                     )
-                reads = None
-                if workflow.permissions.read_profile and evaluation_page is None:
-                    paging = workflow.steps[-1].paging
-                    batches = (
-                        inputs.get(paging.max_pages_input, paging.max_pages)
-                        if paging and "count" in inputs
-                        else 1
-                    )
-                    reads = listing_reads.start_session(
-                        workflow.permissions.read_profile,
-                        workflow.steps[0].url,
-                        playwright.request,
-                        batches,
-                    )
-                boundary = BrowserBoundary(
-                    workflow.permissions.allowed_domains,
-                    evaluation_page=evaluation_page,
-                    reads=reads,
-                    listing=workflow.single_page_listing,
-                    frame_stage="execution" if workflow.listing else None,
-                    resource_hosts=tuple(workflow.permissions.resource_hosts),
+                evaluation_page = (
+                    render_url_template(workflow.steps[0].url, inputs),
+                    self._evaluation_html,
                 )
-                context = await boundary.create_context(browser)
-                try:
-                    page = await context.new_page()
+            reads = None
+            if workflow.permissions.read_profile and evaluation_page is None:
+                paging = workflow.steps[-1].paging
+                batches = (
+                    inputs.get(paging.max_pages_input, paging.max_pages)
+                    if paging and "count" in inputs
+                    else 1
+                )
+                reads = listing_reads.start_session(
+                    workflow.permissions.read_profile,
+                    workflow.steps[0].url,
+                    session.playwright.request,
+                    batches,
+                )
+            boundary = BrowserBoundary(
+                workflow.permissions.allowed_domains,
+                evaluation_page=evaluation_page,
+                reads=reads,
+                listing=workflow.single_page_listing,
+                frame_stage="execution" if workflow.listing else None,
+                resource_hosts=tuple(workflow.permissions.resource_hosts),
+            )
+            context = await session.context(boundary)
+            page = await context.new_page()
+            try:
+                execution = await execute_steps(
+                    page,
+                    workflow,
+                    inputs,
+                    allowed_domains=workflow.permissions.allowed_domains,
+                    boundary=boundary,
+                )
+                execution = StepExecution(
+                    process_outputs(workflow, execution.outputs), execution.actions
+                )
+                if workflow.inventory:
                     try:
-                        execution = await execute_steps(
-                            page,
-                            workflow,
-                            inputs,
-                            allowed_domains=workflow.permissions.allowed_domains,
-                            boundary=boundary,
-                        )
-                        execution = StepExecution(
-                            process_outputs(workflow, execution.outputs), execution.actions
-                        )
-                        if workflow.inventory:
-                            try:
-                                verify_inventory(execution.outputs, inputs)
-                            except OutputValidationError as error:
-                                raise WorkflowExecutionError(
-                                    ExecutionFailureCategory.ASSERTION, error.path, error.message
-                                ) from None
-                        assertions = evaluate_success_assertions(
-                            workflow.success, execution.outputs
-                        )
-                    except asyncio.CancelledError as error:
-                        if boundary.frames:
-                            error.frames = tuple(boundary.frames.notices)
-                        error.browser_version = browser_version
-                        raise
-                    except WorkflowExecutionError as error:
-                        if boundary.frames:
-                            error.frames = tuple(boundary.frames.notices)
-                        error.message = redact_text(error.message, workflow, inputs)
-                        error.browser_version = browser_version
-                        if not error.actions and "execution" in locals():
-                            error.actions = execution.actions
-                        # Screenshots cannot use structured-text redaction safely.
-                        has_sensitive_input = any(
-                            definition.sensitive and name in inputs
-                            for name, definition in workflow.inputs.items()
-                        )
-                        if (
-                            not has_sensitive_input
-                            and not has_sensitive_outputs(workflow)
-                            and boundary.failure is None
-                            and error.category is not ExecutionFailureCategory.PERMISSION
-                        ):
-                            error.screenshot_path = await _capture_failure_screenshot(
-                                page, failure_screenshot_path
-                            )
-                        raise
-                    return EngineResult(
-                        execution,
-                        assertions,
-                        browser_version,
-                        frames=tuple(boundary.frames.notices) if boundary.frames else (),
+                        verify_inventory(execution.outputs, inputs)
+                    except OutputValidationError as error:
+                        raise WorkflowExecutionError(
+                            ExecutionFailureCategory.ASSERTION, error.path, error.message
+                        ) from None
+                assertions = evaluate_success_assertions(workflow.success, execution.outputs)
+            except asyncio.CancelledError as error:
+                if boundary.frames:
+                    error.frames = tuple(boundary.frames.notices)
+                error.browser_version = browser_version
+                raise
+            except WorkflowExecutionError as error:
+                if boundary.frames:
+                    error.frames = tuple(boundary.frames.notices)
+                error.message = redact_text(error.message, workflow, inputs)
+                error.browser_version = browser_version
+                if not error.actions and "execution" in locals():
+                    error.actions = execution.actions
+                # Screenshots cannot use structured-text redaction safely.
+                has_sensitive_input = any(
+                    definition.sensitive and name in inputs
+                    for name, definition in workflow.inputs.items()
+                )
+                if (
+                    not has_sensitive_input
+                    and not has_sensitive_outputs(workflow)
+                    and boundary.failure is None
+                    and error.category is not ExecutionFailureCategory.PERMISSION
+                ):
+                    error.screenshot_path = await _capture_failure_screenshot(
+                        page, failure_screenshot_path
                     )
-                finally:
-                    boundary.close()
-                    await context.close()
-            finally:
-                await browser.close()
+                raise
+            return EngineResult(
+                execution,
+                assertions,
+                browser_version,
+                frames=tuple(boundary.frames.notices) if boundary.frames else (),
+            )
 
 
 def render_input_pairs(workflow: Workflow, values: dict[str, object]) -> list[str]:

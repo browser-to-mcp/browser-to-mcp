@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import yaml
 
-from browser_to_mcp import replay
+from browser_to_mcp.browser.providers import local
 
 EXPECTED = {
     "book-42": dict(title="The Green Notebook", price=12.5, stock_count=0, available=False),
@@ -87,7 +87,9 @@ def local_only():
     # The production resolver refuses loopback. Substitute only in this test process.
     with (
         patch("browser_to_mcp.http_lookup.client.resolve_address", fixture_address),
-        patch("browser_to_mcp.replay.launch_chromium", wraps=replay.launch_chromium) as launches,
+        patch(
+            "browser_to_mcp.browser.providers.local.launch_chromium", wraps=local.launch_chromium
+        ) as launches,
     ):
         yield launches
 

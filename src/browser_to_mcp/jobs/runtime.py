@@ -12,8 +12,10 @@ from playwright.async_api import async_playwright
 
 from browser_to_mcp import listing_reads
 from browser_to_mcp.authoring.records import check_record_preview
+from browser_to_mcp.browser.manager import open_browser
+from browser_to_mcp.browser.providers.local import LocalChromium
 from browser_to_mcp.browser_policy import BrowserBoundary
-from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
+from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.observation.frames import FrameBlocked
@@ -63,20 +65,27 @@ class JobContext:
             source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
             loaded, _ = check_candidate(source)
             domains = loaded.workflow.permissions.allowed_domains
-        playwright = await self.resources.enter_async_context(async_playwright())
         try:
-            browser = await launch_chromium(playwright, headless=True, install_missing=True)
+            remaining = job["deadline"] - self.store.clock()
+            session = await self.resources.enter_async_context(
+                open_browser(
+                    provider=LocalChromium(install_missing=True),
+                    playwright_factory=async_playwright,
+                    deadline=asyncio.get_running_loop().time() + remaining,
+                )
+            )
+        except TimeoutError:
+            raise JobError("budget_wall_seconds") from None
         except ChromiumInstallError:
             raise JobError("chromium_missing") from None
         except ChromiumLaunchError as error:
             raise JobError(error.code) from None
-        self.resources.push_async_callback(browser.close)
         if job["kind"] == "generate_workflow" and task.read_profile:
             batches = 1
             if job["phase"] == "check_proposal" and job.get("retrieval", {}).get("count"):
                 batches = task.max_pages
             reads = listing_reads.start_session(
-                task.read_profile, task.start_url, playwright.request, batches
+                task.read_profile, task.start_url, session.playwright.request, batches
             )
             listing = True
         stage = "preview" if job["phase"] == "check_proposal" else "inspection"
@@ -90,13 +99,7 @@ class JobContext:
         )
         if document:
             boundary.expect_document(document)
-        context = await boundary.create_context(browser)
-
-        async def close():
-            boundary.close()
-            await context.close()
-
-        self.resources.push_async_callback(close)
+        context = await session.context(boundary)
         page = await context.new_page()
         self._browser = JobBrowser(
             self, page, boundary, listing=observe_listing, static=document is not None

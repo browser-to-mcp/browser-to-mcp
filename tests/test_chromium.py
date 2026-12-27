@@ -41,7 +41,9 @@ def test_recorder_explains_startup_failure_and_closes_playwright(monkeypatch):
     launch = AsyncMock(side_effect=PlaywrightError("Raw Chromium startup logs"))
     stop = AsyncMock()
     playwright = SimpleNamespace(chromium=SimpleNamespace(launch=launch), stop=stop)
-    manager = SimpleNamespace(start=AsyncMock(return_value=playwright))
+    monkeypatch.setenv("DISPLAY", ":1")
+    manager = AsyncMock()
+    manager.__aenter__.return_value = playwright
     monkeypatch.setattr(recorder, "async_playwright", lambda: manager)
 
     messages = []
@@ -62,7 +64,7 @@ def test_recorder_explains_startup_failure_and_closes_playwright(monkeypatch):
     assert "sandboxed Chromium" in messages[0]
     assert "Raw Chromium" not in messages[0]
     launch.assert_awaited_once_with(headless=False, chromium_sandbox=True, channel=None, args=None)
-    stop.assert_awaited_once()
+    manager.__aexit__.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

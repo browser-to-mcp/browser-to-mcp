@@ -156,3 +156,50 @@ def test_live_stdio_session_resumes_with_the_same_server_key(paging_site, tmp_pa
             assert second.meta["verification"]["products"]["stop_reason"] == "requested_count"
 
     asyncio.run(exercise())
+
+
+def test_cli_resumes_across_processes_with_a_private_key(paging_site, tmp_path):
+    import json
+    import secrets
+    import subprocess
+
+    directory = tmp_path / "cli"
+    directory.mkdir()
+    path = directory / "listing.yaml"
+    write_contract(path, resumable(paging_site))
+    key = secrets.token_hex(32)
+
+    def invoke(*args):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from browser_to_mcp.cli import main; main()",
+                "replay",
+                str(path),
+                "--input",
+                "case=full",
+                "--input",
+                "count=1",
+                "--trace-dir",
+                str(directory / "traces"),
+                *args,
+            ],
+            env={**os.environ, "BROWSER_TO_MCP_CURSOR_KEY": key},
+            check=True,
+            timeout=25,
+            capture_output=True,
+            text=True,
+        )
+        assert key not in result.stdout and key not in result.stderr
+        return json.loads(result.stdout)["outputs"]
+
+    first = invoke()
+    token = first["collection"]["next_cursor"]
+    second = invoke("--input", "cursor=" + token)
+    assert first["products"][0]["title"] == "Blue Notebook"
+    assert second["products"][0]["title"] == "Green Notebook"
+    assert all(
+        token not in t.read_text() and key not in t.read_text()
+        for t in (directory / "traces").rglob("*.json")
+    )

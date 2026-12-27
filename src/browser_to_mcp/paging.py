@@ -94,6 +94,7 @@ def _raw_rows(rows):
 async def _snapshot(page, step, output, previous, frames, groups, check_boundary, number):
     """Wait for a new window or a verified end, even if the node count never changes."""
     deadline = monotonic() + step.timeout_seconds
+    delay = 0.1
     while True:
         check_boundary()
         raw, navigation = await extract_record_snapshot(
@@ -108,7 +109,9 @@ async def _snapshot(page, step, output, previous, frames, groups, check_boundary
             return raw, navigation
         if (frames and frames.reader) or monotonic() + 0.1 >= deadline:
             raise CollectionFailure(step, "stalled", "The listing did not advance.")
-        await asyncio.sleep(0.1)
+        # Allow fast updates to settle, then reduce full DOM reads on a slow feed.
+        await asyncio.sleep(min(delay, max(0, deadline - monotonic())))
+        delay = min(delay * 1.5, 0.8)
 
 
 async def _advance_listing(page, step, previous_count, *, listing_edge=False, embedded=False):

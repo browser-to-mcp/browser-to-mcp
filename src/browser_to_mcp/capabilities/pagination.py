@@ -12,6 +12,7 @@ def _control(node: dict) -> str | None:
     if (
         node["tag"] == "button"
         and node.get("load_button")
+        and (not node["text"] or label == node["text"].strip().casefold())
         and re.fullmatch(r"(load|show|view) more( (results|jobs|items|products))?", label)
     ):
         return "load_more"

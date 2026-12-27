@@ -87,6 +87,11 @@ class Collection:
             if self.previous[-length:] == current[:length]:
                 if length == len(current) and current != self.previous:
                     self.changed()
+                # A displaced prefix returning behind the overlap could be a re-sort.
+                # Without absolute positions we cannot distinguish it from new rows.
+                displaced = set(self.previous[:-length])
+                if displaced.intersection(current[length:]):
+                    self.changed()
                 return length
         self.changed()
 

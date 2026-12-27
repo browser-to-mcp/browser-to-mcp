@@ -87,3 +87,10 @@ def test_reordered_missing_or_repeated_positions_are_refused(order):
             [dict(title=i) for i in order],
             {"positions": list(range(1, len(order) + 1)), "end": True},
         )
+
+
+def test_reordered_window_without_positions_needs_a_new_read():
+    acc = collection()
+    acc.consume([dict(title=i) for i in "ABC"], {"end": False})
+    with pytest.raises(CollectionFailure, match="changed"):
+        acc.consume([dict(title=i) for i in "BCAD"], {"end": True})

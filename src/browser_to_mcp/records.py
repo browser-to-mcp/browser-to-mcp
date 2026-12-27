@@ -47,7 +47,6 @@ async def extract_record_snapshot(
     step: WorkflowStep,
     output: StructuredOutput,
     *,
-    previous_count: int = 0,
     page_number: int = 1,
     sampled_groups=None,
     frames=None,
@@ -80,7 +79,6 @@ async def extract_record_snapshot(
         "cellLimit": MAX_CELL_CHARS,
         "byteLimit": MAX_RECORD_BYTES,
         "paging": step.paging.browser_config() if step.paging else None,
-        "previousCount": previous_count,
         "pageNumber": page_number,
     }
     script = files("browser_to_mcp").joinpath("record_extraction.js").read_text("utf-8")

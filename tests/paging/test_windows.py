@@ -88,3 +88,29 @@ def test_filtered_window_reports_matches_separately(paging_site, tmp_path):
     report = result.verification["products"]
     assert (report.inspected, report.valid_matches, report.returned) == (4, 1, 1)
     assert result.outputs["products"][0]["title"] == "Red Notebook"
+
+
+def test_disagreeing_button_labels_cannot_trigger_navigation(paging_site, tmp_path):
+    with pytest.raises(WorkflowExecutionError, match="could not advance safely"):
+        read(paging_site, tmp_path, "mismatch", mode="load_more")
+    assert not paging_site.hits["forbidden"]
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        dict(field="unknown", op="eq", value="north"),
+        dict(field="title", op="gte", value=1),
+        dict(field="title", op="contains", value=1),
+        dict(field="title", op="eq", value=" "),
+        dict(field="title", op="eval", value="x"),
+    ],
+)
+def test_invalid_filters_are_rejected_before_navigation(paging_site, tmp_path, condition):
+    from browser_to_mcp.validation import WorkflowValidationError
+
+    data = contract(paging_site.base)
+    data["steps"][1]["paging"]["filters"] = [condition]
+    with pytest.raises(WorkflowValidationError):
+        write_contract(tmp_path / "bad.yaml", data)
+    assert not paging_site.hits

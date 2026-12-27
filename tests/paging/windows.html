@@ -42,6 +42,10 @@
     controls.innerHTML = '<button type="button" class="more">Show more jobs</button>';
     controls.firstChild.onclick = advance;
     if (mode === 'duplicate') controls.append(controls.firstChild.cloneNode(true));
+    if (mode === 'mismatch') {
+      controls.firstChild.setAttribute('aria-label', 'Buy');
+      controls.firstChild.onclick = () => location.assign('/forbidden');
+    }
   } else if (inner) panel.addEventListener('scroll', advance, {once:true});
   else window.addEventListener('scroll', () => {
     if (parent.getBoundingClientRect().bottom >= -10) advance();

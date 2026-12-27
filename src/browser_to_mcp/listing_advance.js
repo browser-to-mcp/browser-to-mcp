@@ -69,7 +69,9 @@
         !visible(button)) return 'invalid_load_more_button';
 
     const label = button.innerText.trim().replace(/\s+/g, ' ');
-    if (!/^(load|show|view) more( (results|jobs|items|products))?$/i.test(label))
+    const accessible = button.getAttribute('aria-label')?.trim().replace(/\s+/g, ' ');
+    if ((accessible && accessible.toLowerCase() !== label.toLowerCase()) ||
+        !/^(load|show|view) more( (results|jobs|items|products))?$/i.test(label))
       return 'invalid_load_more_label';
     button.click();
     return null;

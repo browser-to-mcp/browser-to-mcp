@@ -1,6 +1,6 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
 ({area, rows, fields, empty, limit, cellLimit, byteLimit,
-  readyOnly, paging, previousCount, pageNumber = 1, branch, components}, checkRows) => {
+  readyOnly, paging, pageNumber = 1, branch, components}, checkRows) => {
   const query = components ? composed.query : (root, css) => root.querySelectorAll(css);
   const closest = components ? composed.closest : (node, css) => node.closest(css);
   const contains = components ? composed.contains : (root, node) => root.contains(node);
@@ -49,9 +49,6 @@
         if (end.length > 1) break;
       }
       if (paging.mode) {
-        // A stalled list cannot prove completion. Readiness never triggers a click.
-        if (readyOnly && previousCount && foundRows.length === previousCount && !end.length)
-          return false;
         if (end.length > 1 || (end.length && [...next].some(el => visible(el) && !el.disabled)))
           return readyOnly ? true : failure('ambiguous_paging');
         navigation = {end: end.length === 1, truncated: foundRows.length > limit};

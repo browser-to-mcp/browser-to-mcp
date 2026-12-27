@@ -75,12 +75,15 @@ def request(base, *, mode="scroll", count=20, actions=9, **options):
     )
 
 
-async def submit(client, payload):
+async def submit(client, payload, *, inspect_paging=False):
     initial = await call(client, "start_task_build_job", **payload)
     job_id = initial["id"]
     waiting = await poll(client, job_id)
     assert waiting["state"] == "waiting_for_input", waiting
     ctx = await call(client, "read_task_context", job_id=job_id)
+    if inspect_paging:
+        hints = ctx["context"]["untrusted_page"]["observation"]["pagination"]
+        assert any(hint["mode"] == "load_more" for hint in hints)
     plan = dict(
         status="draft",
         area="#roles",
@@ -256,7 +259,7 @@ def test_numbered_listing_reads_only_requested_scope(store, count):
             job = await poll(client, job_id)
             run = job["execution"]
             assert run["status"] == "completed", job
-            assert run["result"] == expected(base)[:count or 2]
+            assert run["result"] == expected(base)[: count or 2]
             assert run["batches_read"] == (2 if count else 1)
             assert run["verification"]["scope"] == ("count" if count else "first_page")
 
@@ -290,6 +293,26 @@ def test_verification_during_execution_keeps_preview_partial(store, catalog_site
             assert not job["execution"]["verified_count"]
             assert "result" not in job["execution"]
         assert not any(isinstance(hit, tuple) for hit in site.hits)
+        assert not store.directory.exists()
+
+    asyncio.run(check())
+
+
+def test_first_match_is_in_second_batch_and_disposable_read_has_no_cursor(store, catalog_site):
+    site, base = catalog_site
+    site.markup = listing("load_more", second="append")
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, mode="load_more", count=1)
+            payload["task"]["filters"] = [dict(field="title", op="eq", value="Role 20")]
+            job = await poll(client, await submit(client, payload, inspect_paging=True))
+            assert job["state"] == "completed", job["error"]
+            run = job["execution"]
+            assert run["result"] == [{"title": "Role 20"}]
+            assert run["verification"]["valid_matches"] == 1
+            assert run["batches_read"] == 2 and "next_cursor" not in run
+            assert job["report"]["verification"]["result"]["returned"] == 0
         assert not store.directory.exists()
 
     asyncio.run(check())

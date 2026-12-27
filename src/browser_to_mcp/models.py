@@ -342,9 +342,6 @@ class Paging(StrictModel):
         default_factory=list, max_length=8, exclude_if=lambda v: not v
     )
 
-    def browser_config(self) -> dict:
-        return self.model_dump(exclude={"filters", "continuation"})
-
     # Omit the default to preserve existing reviewed manifest digests.
     mode: DynamicPagingMode | None = Field(default=None, exclude_if=lambda value: value is None)
     next_selector: str | None = Field(default=None, min_length=1, max_length=512)
@@ -357,6 +354,20 @@ class Paging(StrictModel):
     max_pages_input: str | None = Field(default=None, min_length=1, max_length=64)
     timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=300)]
     status_output: str = Field(min_length=1, max_length=64)
+
+    def browser_config(self) -> dict:
+        """Only pass DOM selectors and limits to the browser."""
+        return self.model_dump(
+            include={
+                "mode",
+                "next_selector",
+                "end_selector",
+                "position_attribute",
+                "control_scope",
+                "container_selector",
+                "numbered",
+            }
+        )
 
     @model_validator(mode="after")
     def validate_paging(self):

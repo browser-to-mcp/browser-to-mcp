@@ -253,6 +253,7 @@ def test_deadlines_preserve_progress_and_return_no_data(paging_site, tmp_path, b
     pages = trace["actions"][-1]["pages"]
     assert pages[0]["outcome"] == "next" and pages[0]["records_collected"] == 2
     assert pages[-1]["outcome"] in {"failed", "cancelled"}
+    assert caught.value.verification["products"].stop_reason == "deadline"
     assert paging_site.hits[("slow", 3)] == 0
 
 

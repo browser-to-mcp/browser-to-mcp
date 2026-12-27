@@ -105,7 +105,19 @@
       if (value) attrs[key] = value.slice(0, 512).toWellFormed();
     }
     if (composed.slot(element) && element.name) attrs.name = element.name.slice(0, 128);
-    return {id, ...(element.shadowRoot ? {open_root: true} : {}), parent: parent ? parent.id : null, nth, tag,
+    const hints = {};
+    if (item.list) hints.listing_area = true;
+    if (tag !== 'body' && /^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY) &&
+        element.scrollHeight > element.clientHeight) hints.inner_scroll = true;
+    if (element.matches('[class*="pagin" i]')) hints.pagination_group = true;
+    if (tag === 'a' || tag === 'button') {
+      if (element.form || composed.closest(element, 'form,[inert],[contenteditable],[aria-hidden=true],[aria-disabled=true]') ||
+          element.matches(':disabled,[disabled],[form],[formaction],[download],[target]:not([target="_self"]),[popovertarget],[commandfor]'))
+        hints.unsafe_control = true;
+      else if (tag === 'button' && element.type === 'button') hints.load_button = true;
+      else if (element.matches('a[rel~="next"]')) hints.next_link = true;
+    }
+    return {id, ...hints, ...(element.shadowRoot ? {open_root: true} : {}), parent: parent ? parent.id : null, nth, tag,
       text: text.replace(/\s+/g, ' ').trim().slice(0, 512).toWellFormed(), attrs};
   }
 

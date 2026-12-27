@@ -157,9 +157,7 @@ def test_compiled_input_model_rejects_non_finite_numbers(
     with pytest.raises(ValidationError) as error:
         numeric_contract.input_model.model_validate({"ratio": 1, field: value})
 
-    assert [(e["loc"], e["type"]) for e in error.value.errors()] == [
-        ((field,), "finite_number")
-    ]
+    assert [(e["loc"], e["type"]) for e in error.value.errors()] == [((field,), "finite_number")]
 
 
 @pytest.mark.parametrize("value", ["1e999", "-1e999"])
@@ -224,3 +222,39 @@ def test_input_schema_preserves_its_additional_model_api_name_restriction() -> N
     )
     with pytest.raises(SchemaCompilationError, match="conflicts with the schema model API"):
         compile_workflow(LoadedWorkflow(workflow, source.manifest_digest))
+
+
+def test_search_control_compiles_only_the_reviewed_values():
+    from browser_to_mcp.models import WorkflowStep
+    from browser_to_mcp.validation import WorkflowValidationError
+
+    loaded = load_workflow(WORKFLOW_PATH)
+    workflow = loaded.workflow
+    page = "https://hn.algolia.com/"
+    workflow.steps[0].url = page
+    fields = workflow.steps[0].model_dump(exclude_none=True)
+    fields.pop("url")
+    fields.update(
+        action="select",
+        id="choose",
+        selector="#term",
+        value="{{query}}",
+        search={"url": page, "values": ["cats", "dogs"]},
+    )
+    workflow.steps.insert(1, WorkflowStep(**fields))
+    compiled = compile_workflow(loaded)
+    assert compiled.input_schema["properties"]["query"]["enum"] == ["cats", "dogs"]
+    with pytest.raises(ValidationError):
+        compiled.input_model(query="other")
+    for patch in (
+        {"search": None},
+        {"selector": "{{query}}"},
+        {"action": "evaluate"},
+        {"selector": "#first, #second"},
+        {"action": "press", "key": "Enter"},
+    ):
+        with pytest.raises(ValidationError):
+            WorkflowStep(**(fields | patch))
+    workflow.steps[1].search.url = page + "other"
+    with pytest.raises(WorkflowValidationError, match="approved document"):
+        compile_workflow(loaded)

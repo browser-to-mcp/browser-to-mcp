@@ -41,8 +41,8 @@ class WorkflowValidationError(Exception):
         return f"{self.category}: {self.path}: {self.message}"
 
 
-def validate_workflow_policy(workflow: Workflow) -> None:
-    """Reject incomplete or non-read-only contracts before execution exists."""
+def validate_operation_policy(workflow: Workflow) -> set[str]:
+    """Check every capability and budget, including at schema compilation."""
 
     if workflow.risk is not Risk.READ_ONLY:
         raise WorkflowValidationError(
@@ -51,6 +51,20 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             "V0 accepts only read_only workflows.",
         )
 
+    for step in workflow.steps:
+        if not isinstance(step.action, StepAction):
+            raise WorkflowValidationError(
+                FailureCategory.POLICY, f"steps.{step.id}", "Unsupported action."
+            )
+        if step.search or step.action == StepAction.SELECT:
+            try:
+                step.validate_action_fields()
+            except ValueError as error:
+                raise WorkflowValidationError(
+                    FailureCategory.POLICY, f"steps.{step.id}.search", str(error)
+                ) from error
+    if any(s.search or s.action == StepAction.SELECT for s in workflow.steps):
+        _validate_search(workflow)
     if rules := workflow.permissions.frame_reads:
         try:
             if (
@@ -171,7 +185,14 @@ def validate_workflow_policy(workflow: Workflow) -> None:
         )
 
     producers = {step.id: step for step in workflow.steps}
-    paging_status = _validate_paging_outputs(workflow, producers)
+    return _validate_paging_outputs(workflow, producers)
+
+
+def validate_workflow_policy(workflow: Workflow) -> None:
+    """Match outputs and assertions to the reviewed operations before dispatch."""
+    paging_status = validate_operation_policy(workflow)
+    producers = {step.id: step for step in workflow.steps}
+    inventory = workflow.inventory
     for name, definition in workflow.outputs.items():
         name_error = schema_field_name_error(name)
         if name_error:
@@ -321,6 +342,70 @@ def _validate_http(workflow: Workflow) -> None:
             )
 
 
+def _validate_search(workflow: Workflow) -> None:
+    first = workflow.steps[0]
+    if (
+        first.action != StepAction.GOTO
+        or not first.url
+        or "{{" in first.url
+        or "#" in first.url
+        or workflow.http
+        or workflow.permissions.downloads
+        or workflow.permissions.frame_reads
+        or workflow.permissions.read_profile
+        or len(workflow.steps) > 20
+    ):
+        raise WorkflowValidationError(
+            FailureCategory.POLICY,
+            "steps",
+            "Search requires one fixed public document without other capabilities.",
+        )
+    used = set()
+    for step in workflow.steps[1:]:
+        path = f"steps.{step.id}.search"
+        if not step.search:
+            if (
+                step.action
+                not in {
+                    StepAction.WAIT_FOR_TEXT,
+                    StepAction.EXTRACT_TEXT,
+                    StepAction.EXTRACT_RECORDS,
+                }
+                or step.paging
+                or (step.selector and "{{" in step.selector)
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.POLICY,
+                    path,
+                    "Only reviewed search controls, waits and fixed reads are allowed.",
+                )
+            continue
+        if first.url != step.search.url:
+            raise WorkflowValidationError(
+                FailureCategory.PERMISSION, path, "Search must stay on the approved document."
+            )
+        if match := TEMPLATE_PATTERN.fullmatch(step.value or ""):
+            name = match.group(1)
+            definition = workflow.inputs.get(name)
+            if (
+                not definition
+                or not definition.required
+                or definition.sensitive
+                or definition.type != "string"
+                or name in used
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    path,
+                    "Bind each search input once as a required public string.",
+                )
+            used.add(name)
+        elif step.value is not None and step.value not in step.search.values:
+            raise WorkflowValidationError(
+                FailureCategory.POLICY, path, "Choose a reviewed search value."
+            )
+
+
 def _validate_navigation(step_id: str, url: str | None, workflow: Workflow) -> None:
     if not url:
         raise WorkflowValidationError(
@@ -368,7 +453,7 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
         if step.paging is None:
             continue
         path = f"steps.{step.id}.paging"
-        if step.paging.mode and (
+        if (step.paging.mode or step.paging.continuation) and (
             [s.action for s in workflow.steps] != [StepAction.GOTO, StepAction.EXTRACT_RECORDS]
             or workflow.permissions.downloads
         ):
@@ -422,7 +507,15 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
                 path,
                 "Paging requires an array and deduplicate with an explicit stable unique_by key.",
             )
-        if step.paging.mode:
+        for condition in step.paging.filters:
+            field = output.record_fields.get(condition.field)
+            if field is None or field.sensitive or not condition.accepts(field.type):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    path,
+                    "Choose a public field and a compatible typed listing filter.",
+                )
+        if step.paging.mode or step.paging.continuation:
             count = workflow.inputs.get("count")
             if (
                 count is None
@@ -443,11 +536,38 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
             raise WorkflowValidationError(
                 FailureCategory.SCHEMA, path, "Paging status outputs must have one unique owner."
             )
+        fields = expected
+        if step.paging.continuation:
+            fields = {**expected, "next_cursor": "string"}
+            cursor = workflow.inputs.get("cursor")
+            token = (
+                status.record_fields.get("next_cursor")
+                if isinstance(status, StructuredOutput)
+                else None
+            )
+            if (
+                not cursor
+                or cursor.type != "string"
+                or cursor.required
+                or not cursor.sensitive
+                or cursor.min_length
+                or "cursor" in TEMPLATE_PATTERN.findall(workflow.steps[0].url or "")
+                or not token
+                or not token.sensitive
+                or not token.nullable
+                or (workflow.permissions.frame_reads and not step.paging.mode)
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    path,
+                    "Continuation needs an optional sensitive cursor string and a nullable "
+                    "sensitive next_cursor string, both reserved for paging.",
+                )
         if (
             not isinstance(status, StructuredOutput)
             or status.type != "object"
-            or {k: v.type for k, v in status.record_fields.items()} != expected
-            or any(v.nullable for v in status.record_fields.values())
+            or {k: v.type for k, v in status.record_fields.items()} != fields
+            or any(v.nullable for k, v in status.record_fields.items() if k in expected)
         ):
             raise WorkflowValidationError(
                 FailureCategory.SCHEMA,

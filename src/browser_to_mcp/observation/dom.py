@@ -12,6 +12,7 @@ from uuid import uuid4
 from playwright.async_api import Error as PlaywrightError
 
 from browser_to_mcp.capabilities.detection import ListingSignals, detect
+from browser_to_mcp.capabilities.pagination import detect_paging
 from browser_to_mcp.capabilities.readiness import ready_to_plan
 from browser_to_mcp.jobs.models import JobError
 from browser_to_mcp.observation.accessibility import describe
@@ -172,6 +173,10 @@ async def observe(page, boundary, check_boundary, *, inventory, listing, static,
     )
     if reader:
         result["frame_documents"] = await reader.inspect(page)
+    if listing and not static:
+        hints = detect_paging(document.nodes, scrollable=bool(document.signals.scrollable))
+        if hints:
+            report["pagination"] = hints
     result["observation"] = report
     # Refuse an oversized view even if the browser's estimate was wrong.
     if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_BYTES:

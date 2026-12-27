@@ -63,6 +63,10 @@ class TracePage(BaseModel):
     row_index: int | None = Field(default=None, ge=0, le=99, exclude_if=lambda v: v is None)
     page_number: int = Field(ge=1, le=MAX_LISTING_BATCHES)
     rows_read: int = Field(ge=0, le=MAX_LISTING_SCAN_ROWS)
+    valid_matches: int | None = Field(default=None, ge=0, exclude=True)
+    failure_reason: (
+        Literal["stalled", "source_changed", "ambiguous", "deadline", "record_limit"] | None
+    ) = Field(default=None, exclude=True)
     unique_seen: int | None = Field(default=None, ge=0, exclude=True)
     records_collected: int = Field(ge=0, le=MAX_LISTING_ROWS)
     outcome: Literal[

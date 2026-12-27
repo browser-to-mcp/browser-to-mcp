@@ -38,7 +38,7 @@ from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.http_lookup.client import LookupError
 from browser_to_mcp.http_lookup.lookup import lookup
-from browser_to_mcp.loader import LoadedWorkflow
+from browser_to_mcp.loader import LoadedWorkflow, Publication
 from browser_to_mcp.models import (
     OutputValue,
     StepAction,
@@ -48,8 +48,10 @@ from browser_to_mcp.models import (
     WorkflowInput,
 )
 from browser_to_mcp.observation.frames import FrameNotice
-from browser_to_mcp.paging import PagingPermissionError, collect_pages
-from browser_to_mcp.records import extract_records
+from browser_to_mcp.operations import collection, extraction, interaction, navigation
+from browser_to_mcp.operations.continuation import Continuation
+from browser_to_mcp.paging import PagingPermissionError
+from browser_to_mcp.runtime.budgets import input_limits
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
     RecordConflict,
@@ -205,7 +207,9 @@ class PlaywrightReplayEngine:
         playwright_factory: Callable[[], object] | None = None,
         evaluation_html: str | None = None,
         draft_preview: bool = False,
+        publication: Publication | None = None,
     ) -> None:
+        self._publication = publication
         if overall_timeout_seconds <= 0:
             raise ValueError("overall_timeout_seconds must be positive.")
         self._evaluation_html = evaluation_html
@@ -222,6 +226,16 @@ class PlaywrightReplayEngine:
         """Bound the complete run while allowing cancellation to clean up normally."""
 
         validate_workflow_policy(workflow)
+        inputs = _checked_limits(workflow, inputs)
+        resume = None
+        if workflow.resumable:
+            try:
+                resume = Continuation.start(workflow, inputs, self._publication)
+            except ValueError as error:
+                raise WorkflowExecutionError(
+                    ExecutionFailureCategory.INPUT, "inputs.cursor", str(error)
+                ) from None
+        _check_search_values(workflow, inputs)
         # Preflight every navigation, including later steps, before launching Chromium.
         for step in workflow.steps:
             if step.action is StepAction.GOTO:
@@ -254,6 +268,8 @@ class PlaywrightReplayEngine:
                 # An evaluation fixture is offline and can only exercise the browser path.
                 if workflow.http and self._evaluation_html is None:
                     return await self._run_lookup(workflow, inputs, deadline, attempts)
+                if resume:
+                    return await self._run(workflow, inputs, failure_screenshot_path, resume)
                 return await self._run(workflow, inputs, failure_screenshot_path)
         except (asyncio.CancelledError, WorkflowExecutionError) as error:
             error.attempts = tuple(attempts)
@@ -367,6 +383,7 @@ class PlaywrightReplayEngine:
         workflow: Workflow,
         inputs: dict[str, object],
         failure_screenshot_path: Path | None,
+        resume: Continuation | None = None,
     ) -> EngineResult:
         async with open_browser(
             provider=LocalChromium(install_missing=True),
@@ -421,6 +438,7 @@ class PlaywrightReplayEngine:
                     inputs,
                     allowed_domains=workflow.permissions.allowed_domains,
                     boundary=boundary,
+                    resume=resume,
                 )
                 execution = StepExecution(
                     process_outputs(workflow, execution.outputs), execution.actions
@@ -544,25 +562,35 @@ def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, o
         except ValidationError as error:
             path, message = input_error(error)
             raise WorkflowExecutionError(ExecutionFailureCategory.INPUT, path, message) from None
-    if workflow.listing_limit and "count" in parsed_inputs:
-        count = parsed_inputs["count"]
-        if type(count) is not int or not 1 <= count <= workflow.listing_limit:
+    _check_search_values(workflow, parsed_inputs)
+    return _checked_limits(workflow, parsed_inputs)
+
+
+def _checked_limits(workflow: Workflow, inputs: dict[str, object]) -> dict[str, object]:
+    """CLI, MCP and direct replay can only lower a reviewed budget."""
+    parsed_inputs = inputs.copy()
+    for name, limit in input_limits(workflow).items():
+        if name not in parsed_inputs and limit.default is None:
+            continue
+        if not limit.accepts(parsed_inputs.setdefault(name, limit.default)):
             raise WorkflowExecutionError(
                 ExecutionFailureCategory.INPUT,
-                "inputs.count",
-                f"Choose a whole result count from 1 to {workflow.listing_limit}.",
+                f"inputs.{name}",
+                f"Choose a whole {limit.label} from 1 to {limit.maximum}.",
             )
+    return parsed_inputs
+
+
+def _check_search_values(workflow: Workflow, inputs: dict[str, object]) -> None:
     for step in workflow.steps:
-        if step.paging and step.paging.max_pages_input:
-            name = step.paging.max_pages_input
-            value = parsed_inputs.setdefault(name, step.paging.max_pages)
-            if type(value) is not int or not 1 <= value <= step.paging.max_pages:
+        if step.search and (match := TEMPLATE_PATTERN.fullmatch(step.value or "")):
+            name = match.group(1)
+            if inputs.get(name) not in step.search.values:
                 raise WorkflowExecutionError(
                     ExecutionFailureCategory.INPUT,
                     f"inputs.{name}",
-                    f"Choose a whole page limit from 1 to {step.paging.max_pages}.",
+                    "Choose a reviewed search value.",
                 )
-    return parsed_inputs
 
 
 def _parse_input_value(name: str, value: str, definition: WorkflowInput) -> object:
@@ -663,6 +691,7 @@ async def replay_workflow(
         inputs = parse_input_pairs(input_pairs, loaded.workflow)
         engine = PlaywrightReplayEngine(
             overall_timeout_seconds=timeout_seconds,
+            **({"publication": loaded.publication} if loaded.workflow.resumable else {}),
             **({"draft_preview": True} if draft_preview else {}),
             **({"evaluation_html": evaluation_html} if evaluation_html is not None else {}),
         )
@@ -889,6 +918,7 @@ async def execute_steps(
     *,
     allowed_domains: list[str] | None = None,
     boundary: BrowserBoundary | None = None,
+    resume: Continuation | None = None,
 ) -> StepExecution:
     """Execute the declared read-only steps in their authored order."""
 
@@ -907,32 +937,8 @@ async def execute_steps(
                 )
             if step.action is StepAction.GOTO:
                 url = render_url_template(step.url or "", inputs)
-                violation = (
-                    request_violation(url, "GET", allowed_domains, navigation=True)
-                    if allowed_domains is not None
-                    else None
-                )
-                if violation:
-                    raise WorkflowExecutionError(
-                        ExecutionFailureCategory.PERMISSION,
-                        f"steps.{step.id}.url",
-                        violation.message,
-                    )
-                if (
-                    plan
-                    or workflow.listing_limit
-                    or workflow.permissions.read_profile
-                    or workflow.permissions.frame_reads
-                ):
-                    if boundary is None:
-                        raise PagingPermissionError(
-                            f"steps.{step.id}", "Collection needs a protected browser."
-                        )
-                    boundary.expect_document(url)
-                response = await page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=step.timeout_seconds * 1000,
+                response = await navigation.navigate(
+                    page, workflow, step, url, allowed_domains, boundary
                 )
                 if (workflow.http or any(s.paging or s.for_each for s in workflow.steps)) and (
                     response is None or not 200 <= response.status < 300
@@ -944,82 +950,43 @@ async def execute_steps(
                         "The page returned an unsuccessful response."
                         + ("" if workflow.http else " Collection is incomplete."),
                     )
-            elif step.action is StepAction.FILL:
-                await page.locator(render_template(step.selector or "", inputs)).fill(
-                    render_template(step.value or "", inputs),
-                    timeout=step.timeout_seconds * 1000,
-                )
-            elif step.action is StepAction.PRESS:
-                key = render_template(step.key or "", inputs)
-                if step.selector is not None:
-                    await page.locator(render_template(step.selector, inputs)).press(
-                        key,
-                        timeout=step.timeout_seconds * 1000,
+            elif step.action in interaction.CONTROLS:
+                if step.search and boundary is None:
+                    raise PagingPermissionError(
+                        f"steps.{step.id}", "Search needs a protected browser."
                     )
-                else:
-                    await asyncio.wait_for(
-                        page.keyboard.press(key),
-                        timeout=step.timeout_seconds,
-                    )
-            elif step.action is StepAction.CLICK:
-                await page.locator(render_template(step.selector or "", inputs)).click(
-                    timeout=step.timeout_seconds * 1000,
-                )
-            elif step.action is StepAction.WAIT_FOR_TEXT:
-                await page.get_by_text(render_template(step.text or "", inputs)).first.wait_for(
-                    state="visible",
-                    timeout=step.timeout_seconds * 1000,
-                )
+                await interaction.interact(page, step, lambda value: render_template(value, inputs))
             elif step.action is StepAction.EXTRACT_TEXT:
-                extracted = await page.locator(
-                    render_template(step.selector or "", inputs)
-                ).inner_text(timeout=step.timeout_seconds * 1000)
+                selector = render_template(step.selector or "", inputs)
+                value = await extraction.text(page, step, selector)
                 if output_key is not None:
-                    outputs[output_key] = extracted
+                    outputs[output_key] = value
             elif step.action is StepAction.EXTRACT_RECORDS:
-                if plan:
-                    from browser_to_mcp.inventory.readers import read_categories
-
-                    outputs[step.id] = await read_categories(page, workflow, inputs["categories"])
-                elif step.paging:
-                    outputs[step.id], outputs[step.paging.status_output] = await collect_pages(
+                outputs.update(
+                    await extraction.records(
                         page,
+                        workflow,
                         step,
-                        workflow.outputs[step.id],
-                        allowed_domains or workflow.permissions.allowed_domains,
+                        inputs,
+                        boundary,
                         lambda: _check_boundary(boundary, step.id),
                         page_evidence,
-                        inputs.get(step.paging.max_pages_input, step.paging.max_pages),
-                        count=inputs.get("count") if step.paging.mode else None,
-                        reads=boundary.reads if boundary else None,
-                        frames=boundary.frames if boundary else None,
-                        check_access=boundary.check_access if boundary else None,
+                        allowed_domains,
+                        resume,
                     )
-                else:
-                    outputs[step.id] = await extract_records(
-                        page,
-                        step,
-                        workflow.outputs[step.id],
-                        frames=boundary.frames if boundary else None,
-                    )
-                    if (
-                        boundary
-                        and boundary.reads
-                        and not boundary.reads.covers(outputs[step.id], step.record.fields)
-                    ):
-                        boundary.deny("listing_response")
-            elif step.action is StepAction.FOR_EACH:
-                from browser_to_mcp.inventory.traversal import Traversal
-
-                traversal = Traversal(
-                    page,
-                    workflow,
-                    boundary,
-                    lambda: _check_boundary(boundary, step.id),
-                    page_evidence,
-                    outputs[step.for_each.source],
                 )
-                outputs.update(await traversal.run(inputs))
+            elif step.action is StepAction.FOR_EACH:
+                outputs.update(
+                    await collection.visit_details(
+                        page,
+                        workflow,
+                        boundary,
+                        lambda: _check_boundary(boundary, step.id),
+                        page_evidence,
+                        outputs[step.for_each.source],
+                        inputs,
+                    )
+                )
             elif step.action is StepAction.DOWNLOAD:
                 async with page.expect_download(
                     timeout=step.timeout_seconds * 1000

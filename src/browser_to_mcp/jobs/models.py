@@ -95,6 +95,10 @@ MESSAGES = {
         "URL and no inputs. Count must fit the row limit. Static-only reads cannot page "
         "or grant scripts or reviewed requests."
     ),
+    "listing_source_changed": "The list changed order or skipped rows. Start a fresh read.",
+    "listing_stalled": "The list stopped advancing without a verified end.",
+    "listing_ambiguous": "Multiple paging controls matched. Narrow their scope.",
+    "listing_record_limit": "The listing exceeded its scan limit before it could be verified.",
     "execution_failed": (
         "Listing execution could not be verified. Any preview is partial. "
         "No additional access was granted."

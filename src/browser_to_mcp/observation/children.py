@@ -99,7 +99,6 @@ class FrameReader:
                 document,
                 local,
                 output,
-                previous_count=0,
                 sampled_groups=groups,
                 branch=bool(config["rules"]),
                 static_child=not main,

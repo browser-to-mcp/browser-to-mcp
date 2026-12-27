@@ -30,6 +30,9 @@ from browser_to_mcp.models import (
     WorkflowOutput,
     schema_field_name_error,
 )
+from browser_to_mcp.runtime.budgets import input_limits
+from browser_to_mcp.url_templates import TEMPLATE_PATTERN
+from browser_to_mcp.validation import validate_operation_policy
 
 _TYPE_MAP: dict[str, type[Any]] = {
     "string": StrictStr,
@@ -83,6 +86,7 @@ def compile_workflow(loaded: LoadedWorkflow) -> CompiledWorkflow:
     name = _tool_name(workflow)
     input_model = compile_input_model(workflow)
     output_model = _output_model(loaded)
+    validate_operation_policy(workflow)
     return CompiledWorkflow(
         loaded=loaded,
         name=name,
@@ -130,10 +134,12 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         from browser_to_mcp.inventory.schema import input_types
 
         inventory_types = input_types(workflow.inventory)
-    limits = {
-        s.paging.max_pages_input: s.paging.max_pages
+    limits = input_limits(workflow)
+
+    choices = {
+        match.group(1): tuple(s.search.values)
         for s in workflow.steps
-        if s.paging and s.paging.max_pages_input
+        if s.search and (match := TEMPLATE_PATTERN.fullmatch(s.value or ""))
     }
     for name, definition in workflow.inputs.items():
         _validate_field_name(name, f"inputs.{name}")
@@ -144,12 +150,11 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         if definition.type == "number":
             annotation = Annotated[annotation, Field(allow_inf_nan=False)]
         default: Any = ...
-        if name == "count" and workflow.listing_limit:
-            annotation = Annotated[StrictInt, Field(ge=1, le=workflow.listing_limit)]
-            default = None
-        elif name in limits:
-            annotation = Annotated[annotation, Field(ge=1, le=limits[name])]
-            default = limits[name]
+        if name in choices:
+            annotation = Literal[choices[name]]
+        elif limit := limits.get(name):
+            annotation = Annotated[StrictInt, Field(ge=1, le=limit.maximum)]
+            default = limit.default
         elif not definition.required:
             annotation = annotation | None
             default = None

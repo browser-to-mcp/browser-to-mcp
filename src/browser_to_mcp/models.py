@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import keyword
+import math
 import re
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -63,6 +64,7 @@ class Risk(StrEnum):
 class StepAction(StrEnum):
     GOTO = "goto"
     FILL = "fill"
+    SELECT = "select"
     PRESS = "press"
     CLICK = "click"
     WAIT_FOR_TEXT = "wait_for_text"
@@ -283,8 +285,62 @@ class RecordExtraction(StrictModel):
 DynamicPagingMode = Literal["scroll", "load_more"]
 
 
+class ListingFilter(StrictModel):
+    """All declared conditions must match the same validated row."""
+
+    field: str = Field(min_length=1, max_length=64)
+    op: Literal["eq", "contains", "gte", "lte"]
+    value: ScalarValue
+
+    @model_validator(mode="after")
+    def check_value(self):
+        if isinstance(self.value, str) and not 0 < len(self.value) <= 256:
+            raise ValueError("Use a short, nonempty filter.")
+        if isinstance(self.value, float) and not math.isfinite(self.value):
+            raise ValueError("Use a finite filter.")
+        return self
+
+    def accepts(self, kind: str) -> bool:
+        if kind == "string":
+            return isinstance(self.value, str) and self.op in {"eq", "contains"}
+        if kind == "boolean":
+            return type(self.value) is bool and self.op == "eq"
+        return self.op != "contains" and (
+            type(self.value) is int or (kind == "number" and type(self.value) is float)
+        )
+
+    def matches(self, row: RecordValue) -> bool:
+        value = row[self.field]
+        if value is None:
+            return False
+        if self.op == "contains":
+            return self.value.casefold() in value.casefold()
+        if self.op == "gte":
+            return value >= self.value
+        if self.op == "lte":
+            return value <= self.value
+        return value == self.value
+
+
 class Paging(StrictModel):
-    """Read bounded numbered pages or batches appended to one document."""
+    """Read bounded numbered pages, appended batches or overlapping row windows."""
+
+    continuation: StrictBool = Field(default=False, exclude_if=lambda v: not v)
+    numbered: StrictBool = Field(default=False, exclude_if=lambda v: not v)
+    container_selector: str | None = Field(
+        default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None
+    )
+    control_scope: str | None = Field(
+        default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None
+    )
+    position_attribute: str | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        pattern=r"^(aria-posinset|aria-rowindex|data-[a-z][a-z0-9-]{0,47})$",
+    )
+    filters: list[ListingFilter] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda v: not v
+    )
 
     # Omit the default to preserve existing reviewed manifest digests.
     mode: DynamicPagingMode | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -299,8 +355,32 @@ class Paging(StrictModel):
     timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=300)]
     status_output: str = Field(min_length=1, max_length=64)
 
+    def browser_config(self) -> dict:
+        """Only pass DOM selectors and limits to the browser."""
+        return self.model_dump(
+            include={
+                "mode",
+                "next_selector",
+                "end_selector",
+                "position_attribute",
+                "control_scope",
+                "container_selector",
+                "numbered",
+            }
+        )
+
     @model_validator(mode="after")
     def validate_paging(self):
+        for selector in (self.container_selector, self.control_scope):
+            validate_component_path(selector)
+            if selector and ("{{" in selector or "}}" in selector):
+                raise ValueError("Paging scopes must be fixed CSS.")
+        if self.numbered and self.mode:
+            raise ValueError("Numbered page controls require linked pagination.")
+        if self.container_selector and self.mode != "scroll":
+            raise ValueError("A scroll container requires scroll mode.")
+        if self.position_attribute and not self.mode:
+            raise ValueError("Row positions apply to in-place listings.")
         validate_component_path(self.next_selector)
         validate_component_path(self.end_selector)
         if not self.mode and not self.end_selector:
@@ -331,6 +411,24 @@ class Paging(StrictModel):
         return self
 
 
+class SearchControl(StrictModel):
+    """The approved document, values or exact label for a fixed search target."""
+
+    url: str = Field(min_length=1, max_length=2048)
+    values: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, max_length=50
+    )
+    label: Literal["Search", "Find", "Filter", "Apply filters", "Show results"] | None = None
+
+    @model_validator(mode="after")
+    def check_values(self):
+        if bool(self.values) == bool(self.label) or len(set(self.values)) != len(self.values):
+            raise ValueError("Choose unique search values or one approved button label.")
+        if any(not value.strip() or not value.isprintable() for value in self.values):
+            raise ValueError("Choose visible search values.")
+        return self
+
+
 class WorkflowStep(StrictModel):
     """One declared browser operation supported by the V0 contract."""
 
@@ -343,6 +441,7 @@ class WorkflowStep(StrictModel):
     text: str | None = None
     record: RecordExtraction | None = None
     paging: Paging | None = None
+    search: SearchControl | None = Field(default=None, exclude_if=lambda value: value is None)
     for_each: ForEach | None = None
     timeout_seconds: PositiveInt
     risk: Risk
@@ -356,6 +455,7 @@ class WorkflowStep(StrictModel):
 
         requirements = {
             StepAction.GOTO: ("url",),
+            StepAction.SELECT: ("selector", "value", "search"),
             StepAction.FILL: ("selector", "value"),
             StepAction.PRESS: ("key",),
             StepAction.CLICK: ("selector",),
@@ -365,6 +465,15 @@ class WorkflowStep(StrictModel):
             StepAction.DOWNLOAD: ("selector",),
             StepAction.FOR_EACH: ("for_each",),
         }
+        if self.search:
+            if (
+                self.action not in {StepAction.FILL, StepAction.SELECT, StepAction.CLICK}
+                or not re.fullmatch(r"#[a-zA-Z][a-zA-Z0-9_-]{0,95}", self.selector or "")
+                or (self.action == StepAction.CLICK) != bool(self.search.label)
+                or (self.action == StepAction.CLICK and self.value is not None)
+                or any(item is not None for item in (self.key, self.text, self.url))
+            ):
+                raise ValueError("Bind a fixed search control ID and its values or button label.")
         if self.for_each and self.action is not StepAction.FOR_EACH:
             raise ValueError("Only for_each accepts a collection plan.")
         missing = [field for field in requirements[self.action] if not getattr(self, field)]
@@ -454,9 +563,17 @@ class Workflow(StrictModel):
         return self.listing and not self.steps[1].paging
 
     @property
+    def resumable(self) -> bool:
+        return bool(self.steps and self.steps[-1].paging and self.steps[-1].paging.continuation)
+
+    @property
     def listing_limit(self) -> int | None:
         """Upper bound on the optional count argument of an in-place listing."""
-        if self.steps and (paging := self.steps[-1].paging) and paging.mode:
+        if (
+            self.steps
+            and (paging := self.steps[-1].paging)
+            and (paging.mode or paging.continuation)
+        ):
             return self.outputs[self.steps[-1].id].max_items
         return None
 

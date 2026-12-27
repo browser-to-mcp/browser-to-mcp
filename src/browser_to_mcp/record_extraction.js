@@ -1,6 +1,6 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
 ({area, rows, fields, empty, limit, cellLimit, byteLimit,
-  readyOnly, paging, previousCount, branch, components}, checkRows) => {
+  readyOnly, paging, pageNumber = 1, branch, components}, checkRows) => {
   const query = components ? composed.query : (root, css) => root.querySelectorAll(css);
   const closest = components ? composed.closest : (node, css) => node.closest(css);
   const contains = components ? composed.contains : (root, node) => root.contains(node);
@@ -31,21 +31,44 @@
     }
     let navigation;
     if (paging) {
-      const next = paging.next_selector ? query(document, paging.next_selector) : [];
+      const scopes = paging.control_scope ? query(document, paging.control_scope) : [document];
+      if (scopes.length !== 1 || (paging.control_scope &&
+          (!contains(scopes[0], root) || !container(scopes[0]))))
+        return readyOnly ? true : failure('ambiguous_paging');
+      const scope = scopes[0];
+      let next = paging.next_selector ? query(scope, paging.next_selector) : [];
+      if (paging.numbered) {
+        // Ignore prior and later page numbers. The URL is independently checked in Python.
+        next = Array.from(next).filter(link => link.innerText?.trim() === String(pageNumber + 1));
+      }
       const end = [];
-      const endMarkers = paging.end_selector ? query(document, paging.end_selector) : [];
+      const endMarkers = paging.end_selector ? query(scope, paging.end_selector) : [];
       for (const marker of endMarkers) {
         if (visible(marker) && (!paging.mode || marker.checkVisibility({opacityProperty: true})))
           end.push(marker);
         if (end.length > 1) break;
       }
       if (paging.mode) {
-        // A stalled list cannot prove completion. Readiness never triggers a click.
-        if (readyOnly && previousCount && foundRows.length === previousCount && !end.length)
-          return false;
         if (end.length > 1 || (end.length && [...next].some(el => visible(el) && !el.disabled)))
           return readyOnly ? true : failure('ambiguous_paging');
         navigation = {end: end.length === 1, truncated: foundRows.length > limit};
+        if (!readyOnly && foundRows.length) {
+          const items = Array.from(foundRows).slice(0, limit);
+          const attr = paging.position_attribute ||
+            (items.some(el => el.hasAttribute('aria-posinset')) && 'aria-posinset');
+          if (attr) {
+            navigation.positions = items.map(el => {
+              const raw = el.getAttribute(attr);
+              return /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : 0;
+            });
+          }
+          const totals = items.map(el => el.getAttribute('aria-setsize'));
+          if (totals.some(value => value !== null && value !== '-1')) {
+            if (totals.some(value => value !== totals[0]) || !/^[1-9][0-9]{0,8}$/.test(totals[0]))
+              return failure('inconsistent_positions');
+            navigation.total = Number(totals[0]);
+          }
+        }
       } else if (readyOnly) {
         if (!next.length && !end.length) return false;
       } else {

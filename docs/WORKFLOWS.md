@@ -4,6 +4,30 @@ After [setup](../README.md#quickstart), copy a [working example](../workflows/)
 into a separate folder. Set a unique tool name and list only the
 [hosts you need](../SECURITY.md#browser-access) in `permissions.allowed_domains`.
 
+## Compatibility and migration
+
+Existing YAML needs no edits. Keep the original version to replay an already
+reviewed tool. To change its behavior, make a new draft, raise its version,
+run `validate` and replay it on known data. Compare field types, ordering,
+stop reasons and allowed hosts before reviewing the new version for publication.
+
+| Step or option | What to supply | Effect and limit |
+| --- | --- | --- |
+| `goto` | A public URL on a declared host | Opens one page. Only path segments and query values accept inputs. |
+| `wait_for_text`, `extract_text` | Visible text or a selector | Waits within the step timeout or reads one declared scalar. |
+| Existing `fill`, `click`, `press` | Reviewed target and value or key | Existing browser behavior and read-only request checks apply. |
+| `fill`, `select`, `click` with `search` | Fixed page, control ID and values or label | Changes a search on that page. No form submission or document navigation. |
+| `extract_records` | Results area, row and field selectors | Reads an object or array. Validates types, empty markers and duplicates. |
+| `paging` | Next link, scroll or Load more and finite budgets | Returns ordered rows plus a status object. Optional filters run before counting distinct records. |
+| `for_each` | Approved categories, listing and detail selectors | Visits bounded detail pages, checks UPCs, filters, ranks and totals inventory. |
+| `download` | Existing explicit download grant | Returns a filename. Unavailable in reviewed searches. |
+| `http` | Reviewed public lookup | Shares the deadline with at most one browser fallback. Access restrictions stop the run. |
+
+The builder can observe visible controls and suggest a way to advance.
+Only the reviewed workflow determines what replay can do. The CLI and MCP
+use the same engine. Both enforce the declared limits and reject retries,
+unknown steps, uploads and script instructions.
+
 ## Inputs and outputs
 
 - For URL inputs, put `{{item}}` in a whole URL path segment or query
@@ -227,6 +251,38 @@ limit. A broken page fails the call without returning a partial list.
 
 Leave the site running to [test and publish](TOOL_LIBRARY.md), or stop it with Ctrl+C.
 
+## Search controls on a single page
+
+For a search that updates in place, start with one fixed `goto`. Use the
+same URL on each control, including the path and query. The following
+step uses an input declared as `region: {type: string}`.
+
+```yaml
+- id: choose_region
+  action: select
+  selector: "#region"
+  value: "{{region}}"
+  search:
+    url: https://example.com/jobs
+    values: [North, South]
+  timeout_seconds: 5
+  risk: read_only
+  idempotency: safe
+  retry: none
+  confirmation: never
+```
+
+Use `fill` for a search input or text input with the searchbox role.
+Use `select` for a single-choice menu. Bind a literal or one required public
+string input to a list of up to 50 approved values. For `click`, omit
+`value` and replace `values` with the exact `label` of a button such as
+`Search`, `Find`, `Filter`, `Apply filters` or `Show results`.
+
+Use a unique, visible, enabled ID outside forms. Follow the controls with a
+wait or a fixed extraction step. Keep the plan within 20 steps. Controls
+cannot be mixed with unreviewed interactions, new navigation, paging,
+frame reads, downloads or a separate network lookup.
+
 ## Reviewed public searches
 
 For a regular array task with no URL inputs or extra grants, the builder checks
@@ -250,7 +306,7 @@ blocked requests at the receiver. Workflow authors cannot add operations.
 
 ## Read a requested number of results
 
-For a public listing that appends rows, the caller chooses how many unique
+For a public listing that appends or reuses rows, the caller chooses how many unique
 results to return. For example, with 20 jobs per batch the same reviewed
 tool can handle these requests.
 
@@ -290,7 +346,28 @@ URL. The read-only request policy still applies.
 The builder defaults to 500 results, 50 batches including the initial one,
 and 120 seconds. A reviewed workflow can set smaller limits. Requests over
 the declared row limit fail before navigation. The 256 KiB record budget
-still applies. A list that recycles or rewrites earlier rows is unsupported.
+still applies. The reader checks at most 1,000 rows in an in-place listing.
+
+### Choose the right list and controls
+
+Check the pagination hints in `untrusted_page.observation`. If several
+controls match, narrow the scope before running the workflow.
+
+- Set `control_scope` to a shared ancestor of the list, its buttons and its end
+  marker. For a row of numbered links, use `numbered: true` and select the
+  whole group with `next_selector`. Only the next number and reviewed URL qualify.
+- In scroll mode, use `container_selector` for a specific scrolling panel.
+  The reader can also detect a shared scroll area inside the list.
+- When a site reuses the same cards, the next batch must overlap the last
+  one in order or provide consecutive one-based positions. The reader checks
+  `aria-posinset` automatically. Set `position_attribute` for `aria-rowindex`
+  or a reviewed `data-*` attribute. A gap fails the read.
+- Use `filters: [{field: city, op: contains, value: North}]` inside
+  `paging`, or set `task.filters` on a paged build. All conditions must match.
+  Use `eq` for exact typed values, `contains` for case-insensitive text,
+  and `gte` or `lte` for numbers. A missing optional value never matches.
+  The first qualifying row for each key keeps its place. Conflicting values
+  for a qualifying key stop the read.
 
 Check `collection.stop_reason`. `first_page` means no count was requested.
 `requested_count` means the requested size was reached. Only a visible
@@ -298,6 +375,28 @@ Check `collection.stop_reason`. `first_page` means no count was requested.
 selector if unknown. Publication still requires a verified multi-page end.
 Page and record limits return incomplete results. Stalls, unsafe controls
 and conflicting records fail the call.
+
+### Resume a reviewed listing
+
+To opt in, set `paging.continuation: true` on a two-step listing and declare
+the optional integer `count`. Add `cursor: {type: string, required: false,
+sensitive: true}` under `inputs`. Add `next_cursor: {type: string, nullable:
+true, sensitive: true}` to the status object's properties. Existing numbered
+workflows still traverse their declared pages. With continuation enabled,
+omitting `count` reads only the first batch.
+
+Call the tool with `{"count": 10}`. If the status contains a non-null
+`next_cursor`, repeat the same arguments and pass its value as `cursor`.
+The server checks the signature, tool version, inputs, permissions and
+15-minute expiry before opening a page. It rereads earlier batches within
+the same limits and refuses changed data. A null cursor can also mean a
+limit was reached. Check `complete` for proof of the end.
+
+Cursors contain no URLs or row values. By default they work in one running
+MCP server. For separate CLI processes, supply the same private, randomly
+generated 32-byte hex key through `BROWSER_TO_MCP_CURSOR_KEY`. Keep it out
+of workflows and logs. Rotating the key invalidates outstanding cursors.
+Disposable job reads create no cursor or saved state.
 
 ## Check what a run verified
 
@@ -316,6 +415,10 @@ the same evidence alongside the rows.
   `stop_reason`. At a safety limit, coverage remains incomplete. At a
   verified end, all 17 were found. Returning 20 can satisfy the request
   without exhausting the source.
+- Compare `valid_matches` with `inspected` to see how many rows passed
+  filters. A `source_changed` report means the order or earlier data changed.
+  `stalled` means no forward progress, `ambiguous` means conflicting controls
+  and `deadline` means time ran out.
 - A blocked page or missing markup cannot verify zero results. Check the
   error and `evidence`. A null field means the run could not establish it.
 

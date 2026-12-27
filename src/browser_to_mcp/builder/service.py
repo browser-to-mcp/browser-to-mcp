@@ -15,6 +15,7 @@ from browser_to_mcp.browser_policy import SECRET_VALUE, safe_url
 from browser_to_mcp.jobs.candidate import ASSIGNMENT
 from browser_to_mcp.jobs.models import BuildReport, JobError
 from browser_to_mcp.observation.shadow_dom import COMPONENT_MESSAGES
+from browser_to_mcp.operations.collection import CollectionFailure
 from browser_to_mcp.records import RecordExtractionError
 from browser_to_mcp.structured_outputs import OutputValidationError
 
@@ -42,7 +43,11 @@ Use record.duplicates=deduplicate and record.unique_by when the task declares un
 otherwise use duplicates=reject and no unique_by. Read links only with the task's exact
 link_path_prefix. Provide an empty_selector only when allow_empty is true. Provide paging
 only when max_pages > 1. Use numbered Next links and an explicit end_selector unless
-the task specifies paging_mode. For scroll use an empty paging object. For load_more,
+the task specifies paging_mode. Use observation.pagination to locate likely controls by
+node ID relative to the chosen area. For a group of page links set numbered=true and
+select all the numbers. These are hints. Refuse conflicting controls. For
+scroll omit next_selector and specify container_selector for an inner scroller. Use
+control_scope for a shared ancestor of the list and paging controls. For load_more,
 provide next_selector for one visible Load more button outside forms. In either mode add
 end_selector only when a reliable end marker is known, and omit page_parameter and
 page_path. The task controls the mode. Never bind the runtime count to a URL. Do not
@@ -193,6 +198,8 @@ async def _check_draft(context, task, loaded, data, observation, *, browser=None
         groups = observation.get("sampled_groups") if task.shape == "array" else None
         preview = await browser.preview(loaded.workflow, sampled_groups=groups)
     except RecordExtractionError as error:
+        if error.code == "ambiguous_paging":
+            raise JobError("listing_ambiguous") from None
         if error.code == "row_limit":
             raise JobError("listing_row_limit") from None
         if error.code == "listing_incomplete" or error.code in COMPONENT_MESSAGES:
@@ -245,7 +252,11 @@ async def check_client_proposal(context, job):
             )
         except (TimeoutError, PlaywrightTimeoutError):
             raise JobError("page_timeout") from None
+        except CollectionFailure as error:
+            raise JobError(f"listing_{error.reason}") from None
         except RecordExtractionError as error:
+            if error.code == "ambiguous_paging":
+                raise JobError("listing_ambiguous") from None
             code = error.code if error.code in COMPONENT_MESSAGES else "execution_failed"
             raise JobError(code) from None
         except (PlaywrightError, AuthoringError, OutputValidationError):

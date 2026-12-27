@@ -119,6 +119,8 @@ def markup(query, number, port):
     case = query.get("case", ["full"])[0]
     layout = query.get("layout", ["cards"])[0]
     style = query.get("style", ["query"])[0]
+    if case.startswith("window_"):
+        return Path(__file__).with_name("windows.html").read_text(encoding="utf-8")
     if style in {"scroll", "load_more"}:
         return Path(__file__).with_name("dynamic_catalog.html").read_text(encoding="utf-8")
     order = [0, 1] if number == 1 else [1, 2]
@@ -188,6 +190,12 @@ def markup(query, number, port):
     if case == "button":
         next_link = '<button class="next">Next</button>'
     nav = '<p class="end">End of results</p>' if terminal else next_link
+    if case == "numbers":
+        nav = (
+            '<nav><a class="next" href="/forbidden">1</a>'
+            + (nav if terminal else next_link.replace(">Next<", ">2<"))
+            + "</nav>"
+        )
     if case == "ambiguous":
         nav = next_link * 2
     if case == "mixed_end":

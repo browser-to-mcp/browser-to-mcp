@@ -80,6 +80,7 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
             evidence,
             limit=limit,
             count=count,
+            expect_document=boundary.expect_document,
             reads=boundary.reads,
             frames=boundary.frames,
             check_access=boundary.check_access,
@@ -122,6 +123,7 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
         reason=reason,
         seconds=monotonic() - started,
         unique=unique,
+        matched=evidence[-1].valid_matches if evidence else None,
     )
     if step.paging:
         report = report.model_copy(update={"page_limit": limit})

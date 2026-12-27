@@ -70,8 +70,9 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         if error.code == "worker_failed":
             raise JobError("page_unavailable") from None
         raise
-    task = infer_paging(task, observation, job)
     initial = browser.initial_list if job.get("retrieval") else None
+    if not initial:
+        task = infer_paging(task, observation, job)
     task_context = proposal_context(task, observation, static=static_read(job) or bool(initial))
     if initial:
         task_context["strategy"]["initial_html"] = True

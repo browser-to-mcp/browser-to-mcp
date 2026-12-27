@@ -6,14 +6,15 @@ import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
+from browser_to_mcp.models import MAX_LISTING_ROWS
+
 MAX_HTML = 2_097_152
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 SKIP = {"nav", "aside", "header", "footer", "form", "template", "noscript", "style"}
-DYNAMIC = re.compile(
-    r"\b(innerHTML|outerHTML|innerText|textContent|appendChild|insertAdjacentHTML|"
-    r"replaceChildren|querySelector\w*|setTimeout|fetch|XMLHttpRequest|customElements)\b"
-)
+# Only a standalone worker with no message handler can be ignored. Unknown
+# application code may change the DOM even if it contains no obvious DOM calls.
+DETACHED_WORKER = re.compile(r"""new\s+Worker\s*\(\s*(['"])[^'"\\\r\n]+\1\s*\)\s*;?""")
 
 
 def fingerprint(titles):
@@ -31,6 +32,7 @@ class _Document(HTMLParser):
         self.links = []
         self.metadata = None
         self.tags = 0
+        self.cards = 0
 
     def handle_starttag(self, tag, attributes):
         self.tags += 1
@@ -39,9 +41,11 @@ class _Document(HTMLParser):
             self.tags > 12000
             or len(self.stack) > 128
             or tag in {"iframe", "embed", "object"}
-            or attrs.get("aria-busy") == "true"
+            or (attrs.get("aria-busy") or "").lower() == "true"
             or attrs.get("role") == "feed"
-            or attrs.get("type") == "password"
+            or (attrs.get("type") or "").lower() == "password"
+            or any(name.startswith("on") for name in attrs)
+            or (tag == "script" and ("src" in attrs or self.skip or "hidden" in attrs))
             or (attrs.get("http-equiv") or "").lower() == "refresh"
             or {"shadowrootmode", "aria-setsize", "data-sitekey"} & attrs.keys()
         ):
@@ -52,6 +56,8 @@ class _Document(HTMLParser):
             tag in SKIP or "hidden" in attrs or attrs.get("aria-hidden") == "true"
         ):
             self.skip = len(self.stack) + 1
+        if not self.skip and tag in {"li", "article"}:
+            self.cards += 1
         self.stack.append((tag, attrs, []))
 
     def handle_data(self, data):
@@ -63,6 +69,8 @@ class _Document(HTMLParser):
             return
         _, attrs, parts = self.stack.pop()
         if self.skip:
+            if tag == "script":
+                raise ValueError
             if self.skip == len(self.stack) + 1:
                 self.skip = 0
             return
@@ -83,7 +91,11 @@ class _Document(HTMLParser):
                         if not isinstance(item, dict):
                             raise ValueError
                         self.metadata.append(item.get("title") or item.get("name"))
-            elif DYNAMIC.search(raw):
+            elif (
+                attrs.get("type") != "application/json"
+                and raw.strip()
+                and not DETACHED_WORKER.fullmatch(raw.strip())
+            ):
                 raise ValueError
             return
         if not self.stack:
@@ -93,6 +105,8 @@ class _Document(HTMLParser):
         if tag in HEADINGS and parent in {"article", "li"}:
             self.headings.append(title)
         if tag == "a" and attrs.get("href") and parent in HEADINGS:
+            self.links.append(title)
+        if tag in HEADINGS and parent == "a" and self.stack[-1][1].get("href"):
             self.links.append(title)
         if tag in {"a", "span", "strong", "em", "b"}:
             content.append(raw)
@@ -116,7 +130,8 @@ def initial_titles(html, count):
         if len(titles) < 3 or (document.headings and titles != document.headings):
             return None
     if (
-        not 2 <= len(titles) <= 500
+        not 2 <= len(titles) <= MAX_LISTING_ROWS
+        or (document.cards and len(titles) != document.cards)
         or len(set(titles)) < max(count, 2)
         or any(
             not t or len(t) >= 512 or re.match(r"(loading|placeholder)\b", t, re.I) for t in titles
@@ -131,6 +146,7 @@ class InitialList:
     url: str
     count: int
     expected: str | None
+    max_items: int
     observed: str | None = None
 
     @classmethod
@@ -152,7 +168,7 @@ class InitialList:
             or (job["phase"] != "generate" and not job.get("initial_list"))
         ):
             return None
-        return cls(task.start_url, request["count"] or 0, job.get("initial_list"))
+        return cls(task.start_url, request["count"] or 0, job.get("initial_list"), task.max_items)
 
     async def inspect(self, response):
         if (
@@ -171,7 +187,8 @@ class InitialList:
             html = data.decode("utf-8")
         except UnicodeDecodeError:
             return
-        if titles := initial_titles(html, self.count):
+        titles = initial_titles(html, self.count)
+        if titles and len(titles) <= self.max_items:
             self.observed = fingerprint(titles)
 
     def matches(self, rows):

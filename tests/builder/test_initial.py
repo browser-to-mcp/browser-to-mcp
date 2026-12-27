@@ -57,7 +57,12 @@ def test_initial_page_is_checked_again_on_resume(store, catalog_site, change):
             current = await call(client, "read_task_context", job_id=job_id)
             assert current["context"]["strategy"]["initial_html"]
             if change == "reordered":
-                site.markup = LINKS.replace("Editor", "Writer") + WORKER
+                site.markup = (
+                    LINKS.replace("Editor", "TEMP")
+                    .replace("Designer", "Editor")
+                    .replace("TEMP", "Designer")
+                    + WORKER
+                )
             if change == "challenge":
                 site.markup = (
                     "<title>Security check</title><h1>Verify you are human</h1>" + LINKS + WORKER
@@ -119,6 +124,50 @@ def test_changed_titles_and_explicit_html_only_are_distinct(store, catalog_site)
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("reason", ["limited", "write"])
+def test_no_retry_after_access_failure(store, catalog_site, reason):
+    site, base = catalog_site
+    site.mode = reason
+    site.markup = LINKS + "<script>fetch('/apply', {method: 'POST'})</script>"
+
+    async def check():
+        async with managed(store) as client:
+            job = await call(client, "start_task_build_job", **request(base, count=2, mode=None))
+            result = await poll(client, job["id"])
+            assert result["state"] == "failed"
+            code = "page_http_error" if reason == "limited" else "page_write_request"
+            assert result["error"]["code"] == code
+            assert not result.get("artifact") and not result.get("recovery")
+        assert site.hits == ["/roles"]
+        assert not store.directory.exists()
+
+    asyncio.run(check())
+
+
+def test_initial_check_shares_budget_and_cleans_up_on_cancel(store, catalog_site, tmp_path):
+    site, base = catalog_site
+    site.markup = LINKS + WORKER
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, count=3, mode=None, actions=2)
+            job = await call(client, "start_task_build_job", **payload)
+            failed = await poll(client, job["id"])
+            assert failed["error"]["code"] == "budget_browser_actions"
+            assert failed["usage"]["browser_actions"] == 2
+            assert site.hits == ["/roles"]
+            payload = request(base, count=3, mode=None)
+            job = await call(client, "start_task_build_job", **payload)
+            assert (await poll(client, job["id"]))["state"] == "waiting_for_input"
+            await call(client, "cancel_build_job", job_id=job["id"])
+            assert (await poll(client, job["id"]))["state"] == "cancelled"
+        assert site.hits == ["/roles"] * 2
+        assert not list(tmp_path.glob("browser-to-mcp-preview-*"))
+        assert not store.directory.exists()
+
+    asyncio.run(check())
+
+
 def test_uncertain_initial_evidence_never_selects_html():
     from browser_to_mcp.planner.initial import initial_titles
 
@@ -131,6 +180,11 @@ def test_uncertain_initial_evidence_never_selects_html():
         LINKS + "<iframe src='/other'></iframe>",
         LINKS + "<input type=password>",
         LINKS + "<script>setTimeout(refresh, 100)</script>",
+        LINKS + "<script src='/app.js'></script>",
+        LINKS + "<script>refresh()</script>",
+        LINKS + "<footer><script>refresh()</script></footer>",
+        LINKS + "<article>No title</article>",
+        LINKS + "<img onerror='refresh()'>",
         LINKS + "<div>",
     ):
         assert not initial_titles(html, 0)

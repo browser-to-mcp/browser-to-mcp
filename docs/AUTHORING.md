@@ -172,6 +172,12 @@ the user also requested a local draft. Omit both flags for a draft alone.
   Keep or discard the draft through normal review. Keeping it drops the
   result rows. Publication still needs separate approval.
 
+On a disposable, single-page request for titles, the reader can use a complete
+list in the initial HTML before starting page scripts. It checks the titles and
+their order against the visible rows. Look for `report.strategy.initial_html`.
+An unknown application script or a list that still needs to load keeps the
+normal browser path. A refusal stops the read.
+
 Set `static_only=true` for HTML-only retrieval. Legacy `temporary=true`
 without `retrieve` still gives a static single-page `preview.result`.
 Neither path grants extra hosts, arbitrary writes or access to personal profiles.

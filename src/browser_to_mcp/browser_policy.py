@@ -15,6 +15,7 @@ from playwright.async_api import Error as PlaywrightError
 from browser_to_mcp.access.detection import RESTRICTED, Event, Navigation, safe_host
 from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
+from browser_to_mcp.planner.initial import InitialList
 from browser_to_mcp.resources import BlockedResource, ResourceHost, listing_resource, note_block
 
 SECRET_NAME = re.compile(
@@ -125,7 +126,7 @@ class BrowserBoundary:
         *,
         evaluation_page: tuple[str, str] | None = None,
         document_only: bool = False,
-        initial_list=None,
+        initial_list: InitialList | None = None,
         listing: bool = False,
         frame_stage: str | None = None,
         access_stage: str | None = None,

@@ -629,3 +629,20 @@ def test_search_actions_are_pinned_and_never_send_writes(site, case):
             asyncio.run(run)
         assert failure.value.category == "permission"
     assert not any(path == "/destination" for _, path in site.hits)
+
+
+def test_dependency_order_keeps_document_without_exposing_request_data():
+    from browser_to_mcp.access.detection import Event, Navigation
+    from browser_to_mcp.observation.network import dependencies
+
+    nav = Navigation("example.com")
+    nav.document(200)
+    for _ in range(30):
+        nav.blocked("script")
+    nav.events.append(Event("child"))
+    nav.refused_method("POST", "https://example.com/challenge?private=secret")
+    nav.dependency("https://example.com/private", 403)
+    events = dependencies(nav)
+    assert len(events) == 16 and events[0]["status"] == 200
+    assert [e["event"] for e in events[-3:]] == ["child", "blocked_post", "required"]
+    assert "private" not in json.dumps(events)

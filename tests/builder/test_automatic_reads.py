@@ -43,7 +43,11 @@ def board(monkeypatch):
         def do_GET(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             site.calls.append((self.command, self.path, body, self.headers.get("Cookie")))
-            if self.path == "/board":
+            if getattr(site, "redirect", None) == self.path:
+                self.send_response(302)
+                self.send_header("Location", "/apply")
+                self.end_headers()
+            elif self.path == "/board":
                 self.respond(site.html, "text/html")
             elif self.path == "/api?page=2":
                 self.respond(json.dumps(site.second), "application/json")
@@ -291,9 +295,48 @@ def test_alias_preview_requires_the_reviewed_titles(store, board, change):
 
 @pytest.mark.parametrize("kind", ["get", "post", "graphql", "scroll"])
 def test_creation_and_repeated_mcp_reads_without_permission_questions(
-    store, board, kind, monkeypatch
+    store, board, kind, monkeypatch, tmp_path
 ):
+    from browser_to_mcp.knowledge import profiles, registry
+
     site = board(kind)
+    # Use only reviewed data for this unrelated origin. Allow the fixture URL in tests.
+    monkeypatch.setenv("BROWSER_TO_MCP_HOME", str(tmp_path / "runtime"))
+    monkeypatch.setattr(listing_reads, "PROFILES", ())
+    monkeypatch.setattr(
+        profiles, "public_url", lambda url: url.startswith(site.base + "/") or pytest.fail()
+    )
+    rule = site.rule
+    data = json.dumps(
+        dict(
+            version=1,
+            name=rule.name,
+            page=rule.page,
+            scripts=[dict(url=url, sha256=digest) for url, digest in rule.scripts],
+            requests=[
+                dict(
+                    kind={"graphql": "graphql_query", "post": "documented_search"}.get(
+                        kind, "public_get"
+                    ),
+                    method=r.method,
+                    resource=r.resource,
+                    url=r.url,
+                    body=json.loads(r.body) if r.body else None,
+                )
+                for r in rule.requests
+            ],
+            response=dict(
+                records=rule.records,
+                title=rule.title,
+                total=rule.total,
+                batch_size=rule.batch_size,
+                title_selector=rule.title_selector,
+            ),
+        )
+    ).encode()
+    assert listing_reads.lookup(rule.page) is None
+    registry.approve(data, rule.key)
+    assert listing_reads.lookup(rule.page) == rule
     field = "name" if kind == "scroll" else "title"
     job = inspect(store, site, field=field)
     assert job["state"] == "waiting_for_input" and job["question"]["kind"] == "draft_proposal", job
@@ -317,6 +360,13 @@ def test_creation_and_repeated_mcp_reads_without_permission_questions(
     loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
     assert ready["read_profile"] == site.rule.summary()
     assert "reviewed_response" in ready["report"]["checks"]
+    events = ready["dependencies"]
+    assert events[0] == {"scope": "document", "event": "document", "status": 200}
+    assert any(e["scope"] == "optional" for e in events)
+    assert [e["event"] for e in events if e["scope"] == "required"] == [
+        "reviewed_script",
+        "reviewed_read",
+    ]
     report = ready["report"]["verification"]["result"]
     assert report["stage"] == "preview" and report["request_satisfied"] is None
     assert report["inspected"] == (13 if kind == "scroll" else 25)
@@ -368,6 +418,9 @@ def test_creation_and_repeated_mcp_reads_without_permission_questions(
         assert failed.isError and "listing_response" in str(failed)
         assert "Role 0" not in str(failed)
         assert [(method, path) for method, path, *_ in site.calls[before:]] == visit + second
+    registry.remove(rule.page, rule.key)
+    with pytest.raises(WorkflowValidationError):
+        validate_workflow_policy(loaded.workflow)
     # A reviewed draft cannot silently pick up a revised profile.
     monkeypatch.setattr(listing_reads, "PROFILES", (replace(site.rule, batch_size=26),))
     with pytest.raises(WorkflowValidationError):
@@ -492,3 +545,34 @@ def test_disposable_retrieval_uses_reviewed_reads_only(tmp_path, board, kind):
     assert paths.count("/render.js") == 2 and "/tracking.js" not in paths
     assert paths.count("/api?page=2") == int(kind == "scroll")
     assert sum(method == "POST" for method, *_ in site.calls) == (2 if kind == "post" else 0)
+
+
+@pytest.mark.parametrize("target", ["/api", "/render.js"])
+def test_reviewed_operation_does_not_follow_redirects(store, board, target):
+    site = board()
+    site.redirect = target
+    job = inspect(store, site)
+    assert job["error"]["code"] == "page_listing_response"
+    assert "/apply" not in [path for _, path, *_ in site.calls]
+    assert {"scope": "required", "event": "required", "status": 302} in job["dependencies"]
+
+
+@pytest.mark.parametrize("path", ["/challenge", "/login", "/apply"])
+def test_access_prompt_cannot_reuse_approved_post(store, board, path):
+    site = board()
+    site.html = (
+        f"""<title>Human verification</title><h1>Verify you are human</h1>
+      <script>
+        const x = new XMLHttpRequest();
+        x.open('POST','{path}?id=PRIVATE');
+        x.send('PRIVATE');
+      </script>"""
+        + site.html
+    )
+    job = inspect(store, site)
+    assert job["state"] == "failed"
+    assert "verification_required" in job["error"]["message"], job
+    assert all(method == "GET" for method, *_ in site.calls)
+    assert "PRIVATE" not in json.dumps(job)
+    events = [e["event"] for e in job["dependencies"]]
+    assert events.index("document") < events.index("blocked_post") < events.index("verification")

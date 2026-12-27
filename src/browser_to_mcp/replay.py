@@ -38,7 +38,7 @@ from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.http_lookup.client import LookupError
 from browser_to_mcp.http_lookup.lookup import lookup
-from browser_to_mcp.loader import LoadedWorkflow
+from browser_to_mcp.loader import LoadedWorkflow, Publication
 from browser_to_mcp.models import (
     OutputValue,
     StepAction,
@@ -49,6 +49,7 @@ from browser_to_mcp.models import (
 )
 from browser_to_mcp.observation.frames import FrameNotice
 from browser_to_mcp.operations import extraction, interaction, navigation
+from browser_to_mcp.operations.continuation import Continuation
 from browser_to_mcp.paging import PagingPermissionError
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
@@ -205,7 +206,9 @@ class PlaywrightReplayEngine:
         playwright_factory: Callable[[], object] | None = None,
         evaluation_html: str | None = None,
         draft_preview: bool = False,
+        publication: Publication | None = None,
     ) -> None:
+        self._publication = publication
         if overall_timeout_seconds <= 0:
             raise ValueError("overall_timeout_seconds must be positive.")
         self._evaluation_html = evaluation_html
@@ -222,6 +225,14 @@ class PlaywrightReplayEngine:
         """Bound the complete run while allowing cancellation to clean up normally."""
 
         validate_workflow_policy(workflow)
+        resume = None
+        if workflow.resumable:
+            try:
+                resume = Continuation.start(workflow, inputs, self._publication)
+            except ValueError as error:
+                raise WorkflowExecutionError(
+                    ExecutionFailureCategory.INPUT, "inputs.cursor", str(error)
+                ) from None
         _check_search_values(workflow, inputs)
         # Preflight every navigation, including later steps, before launching Chromium.
         for step in workflow.steps:
@@ -255,6 +266,8 @@ class PlaywrightReplayEngine:
                 # An evaluation fixture is offline and can only exercise the browser path.
                 if workflow.http and self._evaluation_html is None:
                     return await self._run_lookup(workflow, inputs, deadline, attempts)
+                if resume:
+                    return await self._run(workflow, inputs, failure_screenshot_path, resume)
                 return await self._run(workflow, inputs, failure_screenshot_path)
         except (asyncio.CancelledError, WorkflowExecutionError) as error:
             error.attempts = tuple(attempts)
@@ -368,6 +381,7 @@ class PlaywrightReplayEngine:
         workflow: Workflow,
         inputs: dict[str, object],
         failure_screenshot_path: Path | None,
+        resume: Continuation | None = None,
     ) -> EngineResult:
         async with open_browser(
             provider=LocalChromium(install_missing=True),
@@ -422,6 +436,7 @@ class PlaywrightReplayEngine:
                     inputs,
                     allowed_domains=workflow.permissions.allowed_domains,
                     boundary=boundary,
+                    resume=resume,
                 )
                 execution = StepExecution(
                     process_outputs(workflow, execution.outputs), execution.actions
@@ -677,6 +692,7 @@ async def replay_workflow(
         inputs = parse_input_pairs(input_pairs, loaded.workflow)
         engine = PlaywrightReplayEngine(
             overall_timeout_seconds=timeout_seconds,
+            **({"publication": loaded.publication} if loaded.workflow.resumable else {}),
             **({"draft_preview": True} if draft_preview else {}),
             **({"evaluation_html": evaluation_html} if evaluation_html is not None else {}),
         )
@@ -903,6 +919,7 @@ async def execute_steps(
     *,
     allowed_domains: list[str] | None = None,
     boundary: BrowserBoundary | None = None,
+    resume: Continuation | None = None,
 ) -> StepExecution:
     """Execute the declared read-only steps in their authored order."""
 
@@ -956,6 +973,7 @@ async def execute_steps(
                         lambda: _check_boundary(boundary, step.id),
                         page_evidence,
                         allowed_domains,
+                        resume,
                     )
                 )
             elif step.action is StepAction.FOR_EACH:

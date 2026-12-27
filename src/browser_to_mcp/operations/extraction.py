@@ -6,6 +6,7 @@ from playwright.async_api import Page
 
 from browser_to_mcp.browser_policy import BrowserBoundary
 from browser_to_mcp.models import OutputValue, Workflow, WorkflowStep
+from browser_to_mcp.operations.continuation import Continuation
 from browser_to_mcp.paging import collect_pages
 from browser_to_mcp.records import extract_records
 from browser_to_mcp.tracing import TracePage
@@ -24,6 +25,7 @@ async def records(
     check: Callable[[], None],
     evidence: list[TracePage],
     domains: list[str] | None,
+    resume: Continuation | None,
 ) -> dict[str, OutputValue]:
     if workflow.inventory:
         from browser_to_mcp.inventory.readers import read_categories
@@ -41,7 +43,8 @@ async def records(
             check,
             evidence,
             inputs.get(paging.max_pages_input, paging.max_pages),
-            count=inputs.get("count") if paging.mode else None,
+            count=inputs.get("count") if paging.mode or paging.continuation else None,
+            resume=resume,
             expect_document=boundary.expect_document if boundary else None,
             reads=reads,
             frames=frames,

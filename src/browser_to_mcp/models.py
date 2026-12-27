@@ -325,6 +325,7 @@ class ListingFilter(StrictModel):
 class Paging(StrictModel):
     """Read bounded numbered pages, appended batches or overlapping row windows."""
 
+    continuation: StrictBool = Field(default=False, exclude_if=lambda v: not v)
     numbered: StrictBool = Field(default=False, exclude_if=lambda v: not v)
     container_selector: str | None = Field(
         default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None
@@ -342,7 +343,7 @@ class Paging(StrictModel):
     )
 
     def browser_config(self) -> dict:
-        return self.model_dump(exclude={"filters"})
+        return self.model_dump(exclude={"filters", "continuation"})
 
     # Omit the default to preserve existing reviewed manifest digests.
     mode: DynamicPagingMode | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -551,9 +552,17 @@ class Workflow(StrictModel):
         return self.listing and not self.steps[1].paging
 
     @property
+    def resumable(self) -> bool:
+        return bool(self.steps and self.steps[-1].paging and self.steps[-1].paging.continuation)
+
+    @property
     def listing_limit(self) -> int | None:
         """Upper bound on the optional count argument of an in-place listing."""
-        if self.steps and (paging := self.steps[-1].paging) and paging.mode:
+        if (
+            self.steps
+            and (paging := self.steps[-1].paging)
+            and (paging.mode or paging.continuation)
+        ):
             return self.outputs[self.steps[-1].id].max_items
         return None
 

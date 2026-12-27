@@ -434,7 +434,7 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
         if step.paging is None:
             continue
         path = f"steps.{step.id}.paging"
-        if step.paging.mode and (
+        if (step.paging.mode or step.paging.continuation) and (
             [s.action for s in workflow.steps] != [StepAction.GOTO, StepAction.EXTRACT_RECORDS]
             or workflow.permissions.downloads
         ):
@@ -496,7 +496,7 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
                     path,
                     "Choose a public field and a compatible typed listing filter.",
                 )
-        if step.paging.mode:
+        if step.paging.mode or step.paging.continuation:
             count = workflow.inputs.get("count")
             if (
                 count is None
@@ -517,11 +517,38 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
             raise WorkflowValidationError(
                 FailureCategory.SCHEMA, path, "Paging status outputs must have one unique owner."
             )
+        fields = expected
+        if step.paging.continuation:
+            fields = {**expected, "next_cursor": "string"}
+            cursor = workflow.inputs.get("cursor")
+            token = (
+                status.record_fields.get("next_cursor")
+                if isinstance(status, StructuredOutput)
+                else None
+            )
+            if (
+                not cursor
+                or cursor.type != "string"
+                or cursor.required
+                or not cursor.sensitive
+                or cursor.min_length
+                or "cursor" in TEMPLATE_PATTERN.findall(workflow.steps[0].url or "")
+                or not token
+                or not token.sensitive
+                or not token.nullable
+                or (workflow.permissions.frame_reads and not step.paging.mode)
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    path,
+                    "Continuation needs an optional sensitive cursor string and a nullable "
+                    "sensitive next_cursor string, both reserved for paging.",
+                )
         if (
             not isinstance(status, StructuredOutput)
             or status.type != "object"
-            or {k: v.type for k, v in status.record_fields.items()} != expected
-            or any(v.nullable for v in status.record_fields.values())
+            or {k: v.type for k, v in status.record_fields.items()} != fields
+            or any(v.nullable for k, v in status.record_fields.items() if k in expected)
         ):
             raise WorkflowValidationError(
                 FailureCategory.SCHEMA,

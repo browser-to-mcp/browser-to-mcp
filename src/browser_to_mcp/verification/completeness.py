@@ -82,14 +82,14 @@ def metadata(reports: dict[str, Verification]) -> dict:
 
 def _scope(step, inputs, *, item=False):
     paging = step.paging
-    count = inputs.get("count") if paging and paging.mode else None
+    count = inputs.get("count") if paging and (paging.mode or paging.continuation) else None
     pages = None
     if paging:
         pages = inputs.get(paging.max_pages_input, paging.max_pages)
     scope = "item" if item else "first_page"
     if count is not None:
         scope = "count"
-    elif paging and not paging.mode:
+    elif paging and not (paging.mode or paging.continuation):
         scope = "pages"
 
     return scope, count, pages

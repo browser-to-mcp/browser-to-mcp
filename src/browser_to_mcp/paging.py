@@ -161,6 +161,7 @@ async def collect_pages(
     frames=None,
     before_advance=None,
     expect_document=None,
+    resume=None,
     check_access=None,
     sampled_groups=None,
 ):
@@ -222,11 +223,18 @@ async def collect_pages(
                 converted = validate_record_output(raw, per_page, None, f"outputs.{step.id}")
                 if not converted and (page_number != 1 or not navigation["end"]):
                     _fail(step, "An empty page cannot prove this collection is complete.")
+                if resume and not resume.observe(page_number, converted, navigation):
+                    collection.changed()
                 prior_count = collection.inspected
+                prior_unique = len(collection.seen)
                 additions = collection.consume(converted, navigation)
                 current_count = collection.inspected - prior_count
                 if in_place:
                     previous = raw
+                if resume and resume.offset:
+                    if page_number == resume.batch and len(collection.seen) < resume.offset:
+                        collection.changed()
+                    additions = additions[max(0, resume.offset - prior_unique) :]
                 room = target - len(rows)
                 rows.extend(additions[:room])
                 if len(_fingerprint(rows).encode()) > MAX_RECORD_BYTES:
@@ -243,7 +251,7 @@ async def collect_pages(
                     reason = "requested_count"
                 elif truncated or len(rows) == output.max_items:
                     reason = "record_limit"
-                elif in_place and count is None:
+                elif (in_place or resume) and count is None:
                     reason = "first_page"
                 elif page_number == batch_limit:
                     reason = "page_limit"
@@ -251,11 +259,23 @@ async def collect_pages(
                     reason = "next"
                 record(reason, current_count)
                 if reason != "next":
-                    return _raw_rows(rows), {
+                    status = {
                         "pages_read": str(page_number),
                         "complete": "true" if reason == "end" else "false",
                         "stop_reason": reason,
                     }
+                    if resume:
+                        more = len(additions) > room or (
+                            not navigation["end"]
+                            and page_number < batch_limit
+                            and not navigation.get("truncated")
+                        )
+                        status["next_cursor"] = (
+                            resume.issue(page_number, len(rows))
+                            if reason == "requested_count" and more
+                            else None
+                        )
+                    return _raw_rows(rows), status
                 # Keep sequential collection polite even on fast pages. This wait remains
                 # inside the collection deadline and is cancellable like navigation.
                 await asyncio.sleep(max(0, 1 - (monotonic() - page_started)))

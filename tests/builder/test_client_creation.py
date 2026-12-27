@@ -227,6 +227,58 @@ def test_client_bad_selectors_fail_preview_without_publication(store, catalog_si
     assert result["artifact"] is None
 
 
+@pytest.mark.parametrize("outcome", ["correct", "repeat", "still_missing", "cancel"])
+def test_one_fresh_proposal_after_layout_change(store, catalog_site, outcome):
+    site, base = catalog_site
+    initial = store.start_task(
+        str(uuid4()), task(base, timeout_seconds=1), Budgets(browser_actions=12)
+    )
+    job_id = initial["id"]
+    phase(store)
+    old = store.read_context(job_id)
+    site.mode = "broken"  # The price cell changed from .price to .missing.
+    submit(store, old, proposal())
+    phase(store)
+    fresh = store.read_context(job_id)
+    assert fresh["context"]["task"] == old["context"]["task"]
+    assert fresh["context"]["previous_failure"] == "missing_field"
+    assert "missing" in json.dumps(fresh["context"]["untrusted_page"])
+    assert fresh["question_id"] != old["question_id"] and len(site.hits) == 2
+    with pytest.raises(JobError, match="no longer current"):
+        submit(store, old, proposal())
+    if outcome == "cancel":
+        store.cancel(job_id)
+    else:
+        plan = proposal()
+        plan["record"]["fields"]["price_text"]["selector"] = {
+            "correct": ".missing",
+            "repeat": ".price",
+            "still_missing": ".absent",
+        }[outcome]
+        submit(store, fresh, plan)
+        phase(store)
+    result = store.read(job_id)
+    recovery = result["recovery"]
+    assert (
+        recovery["outcome"]
+        == {
+            "correct": "ready_for_review",
+            "repeat": "repeated_proposal",
+            "still_missing": "preview_failed",
+            "cancel": "cancelled",
+        }[outcome]
+    )
+    assert recovery["strategies"].count("reobserve") == 1
+    assert result["deadline"] == initial["deadline"]
+    assert recovery["remaining"]["browser_actions"] == 12 - result["usage"]["browser_actions"]
+    assert result["usage"]["model_requests"] == 0 and "NEVER-SEND" not in json.dumps(result)
+    assert len(site.hits) == (2 if outcome in {"cancel", "repeat"} else 3)
+    assert bool(result["artifact"]) == (outcome == "correct")
+    store.maintain()
+    assert not list(store.directory.glob("*.context.candidate"))
+    assert not list(store.directory.glob("*.proposal.candidate"))
+
+
 def test_real_mcp_reconnects_complete_a_client_build_without_worker_credentials(
     store,
     catalog_site,

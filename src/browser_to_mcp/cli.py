@@ -319,6 +319,7 @@ def _replay(
             trace_path=error.trace_path,
             trace_error=error.trace_error,
             verification=error.verification,
+            attempts=error.attempts,
         )
         return 2 if error.category.value == "input" else 1
 
@@ -397,6 +398,7 @@ def _print_error(
     trace_path: str | None = None,
     trace_error: str | None = None,
     verification=None,
+    attempts=(),
 ) -> None:
     """Write one structured command error to stderr."""
 
@@ -405,6 +407,7 @@ def _print_error(
         "category": category,
         "path": path,
         "message": message,
+        **attempt_summary(attempts),
     }
     if verification:
         payload.update(verification_metadata(verification))

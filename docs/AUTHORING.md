@@ -119,6 +119,12 @@ the actual rows against the sampled group before accepting the draft.
 If you see `listing_incomplete`, check the selector or inspect the page
 again if the list changed. The preview checks the first page only.
 
+For dynamic listings, allow four extra browser actions for one correction.
+If the builder asks again, read the fresh context and revise the selectors.
+The job keeps its deadline, permissions and original budgets, including a
+512-request limit across browser sessions. Provider corrections need a
+second model request within the original allowance.
+
 ## When a listing needs another host
 
 Regular array tasks automatically use a [reviewed search](WORKFLOWS.md#reviewed-public-searches)

@@ -16,7 +16,9 @@ from uuid import UUID, uuid4
 from browser_to_mcp import listing_reads
 from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.observation.frames import FrameNotice, note_frame
+from browser_to_mcp.planner.recovery import classify
 from browser_to_mcp.resources import BlockedResource, note_block
+from browser_to_mcp.runtime.budgets import can_correct, remaining
 
 from .candidate import MAX_SOURCE_BYTES, check_candidate
 from .models import (
@@ -187,6 +189,14 @@ class JobStore:
         public["stage"] = job.get("progress", job["phase"])
         if job["kind"] == "generate_workflow":
             public["generation"] = job.get("generation", "provider")
+        if recovery := job.get("recovery"):
+            public["recovery"] = {
+                **recovery,
+                "remaining": remaining(
+                    job, job["updated_at"] if job["state"] in TERMINAL else self.clock()
+                ),
+                "outcome": job["error"]["code"] if job["error"] else job["state"],
+            }
         result = JobSnapshot.model_validate(public).model_dump(mode="json")
         if job.get("retrieval"):
             result["retrieval"] = job["retrieval"]
@@ -400,6 +410,29 @@ class JobStore:
             job["context_sha256"] = _digest(data)
             self._save(db, job)
 
+    def note_requests(self, job_id, left):
+        with self._db(write=True) as db:
+            job = self._load(db, job_id)
+            if job["state"] == State.RUNNING:
+                job["requests_left"] = left
+                self._save(db, job)
+
+    def begin_correction(self, job_id, code, digest, requests_left):
+        with self._db(write=True) as db:
+            job = self._running(db, job_id)
+            job["requests_left"] = requests_left
+            if not can_correct(job, self.clock()):
+                return False
+            job["failed_manifest"] = digest
+            job["recovery"] = {
+                "original_failure": code,
+                "reason": classify(code),
+                "strategies": ["check_draft" if digest else "inspect_page", "reobserve"],
+            }
+            job["progress"] = "reobserve"
+            self._save(db, job)
+            return True
+
     def _proposal_context(self, job):
         if (
             job.get("generation") != "client"
@@ -439,7 +472,9 @@ class JobStore:
             raise JobError("invalid_proposal") from None
         unsupported = None
         try:
-            make_candidate(check_task(context["task"])[0], data.decode())
+            loaded, _ = make_candidate(check_task(context["task"])[0], data.decode())
+            if loaded.manifest_digest == job.get("failed_manifest"):
+                unsupported = "repeated_proposal"
         except JobError as error:
             if not error.code.startswith("task_"):
                 raise
@@ -491,6 +526,8 @@ class JobStore:
         with self._db(write=True) as db:
             job = self._running(db, job_id)
             job["progress"] = stage
+            if recovery := job.get("recovery"):
+                recovery["strategies"].append(stage)
             self._save(db, job)
 
     def note_frames(self, job_id, frames):

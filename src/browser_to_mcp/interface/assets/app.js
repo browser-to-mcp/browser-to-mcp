@@ -1,4 +1,4 @@
-import {add, icon, disclosure, inputFields, operationInfo, renderResult, renderFrames, renderVerification} from './views.js';
+import {add, icon, disclosure, inputFields, operationInfo, renderResult, renderFrames, renderRecovery, renderVerification} from './views.js';
 
 for (const el of document.querySelectorAll('[data-icon]')) icon(el, el.dataset.icon);
 const $ = selector => document.querySelector(selector);
@@ -307,6 +307,7 @@ async function poll() {
     for (const job of snapshot.jobs) {
       const el = card(job.id + ' · ' + job.state, $('#job-list'));
       el.dataset.key = job.id;
+      renderRecovery(el, job.recovery);
       renderVerification(el, job.report?.verification);
       renderFrames(el, job.frames);
       showBlockedResources(el, job);

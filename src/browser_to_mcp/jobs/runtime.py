@@ -19,7 +19,9 @@ from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.observation.frames import FrameBlocked
+from browser_to_mcp.planner.recovery import can_reobserve
 from browser_to_mcp.records import cancellable_page_operation, extract_records
+from browser_to_mcp.runtime.budgets import MAX_WEB_REQUESTS
 from browser_to_mcp.structured_outputs import OutputValidationError, validate_record_output
 from browser_to_mcp.verification.completeness import Verification, listing_report
 
@@ -52,7 +54,20 @@ class JobContext:
                 "listing_record_limit",
             }:
                 error.diagnostic = self._browser.diagnostic()
-        return await self.resources.__aexit__(exc_type, error, traceback)
+        closed = await self.resources.__aexit__(exc_type, error, traceback)
+        if self._browser and self._browser.requests_left is not None:
+            self.store.note_requests(self.job_id, self._browser.requests_left)
+        return closed
+
+    def begin_correction(self, task, error, digest):
+        browser = self._browser
+        if not browser or not browser.can_reobserve(task, error.reason):
+            raise error
+        if not self.store.begin_correction(
+            self.job_id, error.reason, digest, browser.requests_left
+        ):
+            raise error
+        return browser
 
     async def browser(self):
         if self._browser is not None:
@@ -80,6 +95,9 @@ class JobContext:
             source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
             loaded, _ = check_candidate(source)
             domains = loaded.workflow.permissions.allowed_domains
+        requests_left = job.get("requests_left", MAX_WEB_REQUESTS) if observe_listing else None
+        if requests_left == 0:
+            raise JobError("page_request_limit")
         try:
             remaining = job["deadline"] - self.store.clock()
             session = await self.resources.enter_async_context(
@@ -110,6 +128,7 @@ class JobContext:
             listing=listing,
             frame_stage=stage if observe_listing else None,
             access_stage=stage,
+            requests_left=requests_left,
             resource_hosts=resources,
             frame_reads=frame_reads,
             charge_frame=lambda: self.store.reserve(self.job_id, browser_actions=1),
@@ -190,6 +209,20 @@ class JobBrowser:
 
     def diagnostic(self):
         return self._boundary.diagnostic()
+
+    @property
+    def requests_left(self):
+        return self._boundary.requests_left
+
+    def can_reobserve(self, task, code):
+        return (
+            self._listing
+            and not self._static
+            and not task.read_profile
+            and not task.frame_reads
+            and self._page.url == task.start_url
+            and can_reobserve(code, self.diagnostic())
+        )
 
     async def _call(self, operation):
         self._context.store.reserve(self._context.job_id, browser_actions=1)

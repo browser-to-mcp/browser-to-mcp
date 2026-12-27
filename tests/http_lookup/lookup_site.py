@@ -22,6 +22,7 @@ API = {
     "login": b'<form><input type="password"></form>',
     "challenge": b'{"message":"Verify you are human"}',
     "slow": b'{"message":"rate_limit_exceeded"}',
+    "stalled": b'{"status":403}',
     "api-error": b'{"ok":false}',
     "server-error": b'{"statusCode":503,"message":"private-response-data"}',
     "oversize": b"-" * 262145,
@@ -55,6 +56,11 @@ class Books(BaseHTTPRequestHandler):
         if item != "oversize":
             self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if api and item == "stalled":
+            self.wfile.write(body[:-1])
+            self.connection.settimeout(2)
+            self.rfile.read(1)  # Wait for the client to close the unfinished response.
+            return
         self.wfile.write(body)
 
     def log_message(self, *_):

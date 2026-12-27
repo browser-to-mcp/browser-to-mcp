@@ -113,6 +113,12 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
                     {"method": "playwright", "duration_seconds": 0.41, "outcome": "completed"},
                 ],
                 "final_method": "playwright",
+                "recovery": {
+                    "original_failure": "invalid_output",
+                    "strategies": ["http", "playwright"],
+                    "remaining": {"wall_seconds": 9.4},
+                    "outcome": "completed",
+                },
                 "outputs": {"title": title, "available": False},
             },
         },
@@ -192,6 +198,7 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
                 [
                     "HTTP · invalid output · outputs.price · 0.03 s",
                     "Playwright · Result returned · 0.41 s",
+                    "invalid output · http → playwright · completed · 9 s left",
                 ]
             )
             result = page.locator("#run-list article").first

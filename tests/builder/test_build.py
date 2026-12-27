@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from builder_site import expected, proposal, task
+from test_listing_inspection import listing
 
 from browser_to_mcp.builder.provider import ModelReply
 from browser_to_mcp.builder.service import generate_phase
@@ -147,6 +148,46 @@ def test_unreadable_pages_and_bad_selectors_fail_without_a_draft(store, catalog_
     assert provider.calls == (1 if mode == "broken" else 0)
     store.maintain()
     assert not list(store.directory.glob("*.candidate"))
+
+
+def test_denied_script_stops_correction_even_with_spare_budget(store, catalog_site):
+    site, base = catalog_site
+    site.markup = '<script src="/optional.js"></script>' + listing(3, damaged=1)
+    provider = ControlledProvider(proposal(paged=False))
+    job = build(
+        store, task(base, max_pages=1), provider, LIMITS.model_copy(update={"model_requests": 2})
+    )
+    assert job["error"]["code"] == "preview_failed" and "recovery" not in job
+    assert provider.calls == 1 and site.hits == ["/books/?q=notebook", "/optional.js"]
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_provider_correction_shares_page_and_reservations(store, catalog_site, repeat):
+    site, base = catalog_site
+
+    class RevisingProvider(ControlledProvider):
+        async def complete(self, *, token_limit):
+            if self.calls and not repeat:
+                assert json.loads(self.prompt)["previous_failure"] == "selector_timeout"
+                self.answer = proposal()
+            return await super().complete(token_limit=token_limit)
+
+    provider = RevisingProvider(proposal() | {"area": "#old"})
+    job = build(
+        store,
+        task(base, timeout_seconds=1),
+        provider,
+        LIMITS.model_copy(update={"model_requests": 3}),
+    )
+    assert len(site.hits) == 1
+    assert provider.calls == job["usage"]["model_requests"] == 2
+    assert job["usage"]["tokens"] == 4000
+    if repeat:
+        assert job["error"]["code"] == "repeated_proposal" and not job["artifact"]
+    else:
+        assert job["state"] == "ready_for_review"
+        assert job["report"]["prompt_tokens"] == 3000
+        assert job["report"]["completion_tokens"] == 400
 
 
 @pytest.mark.parametrize(

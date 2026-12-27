@@ -96,7 +96,9 @@ def enable(args: Namespace) -> dict:
         "library": str(args.directory.absolute()),
     }
     if workflow.permissions.read_profile:
-        preview["read_profile"] = listing_reads.describe(workflow.permissions.read_profile)
+        preview["read_profile"] = listing_reads.describe(
+            workflow.permissions.read_profile, workflow.steps[0].url
+        )
     if workflow.permissions.frame_reads:
         preview["frame_reads"] = [r.model_dump() for r in workflow.permissions.frame_reads]
     if workflow.permissions.resource_hosts:

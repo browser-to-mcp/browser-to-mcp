@@ -286,8 +286,9 @@ class JobStore:
     ):
         from browser_to_mcp.builder.contracts import check_task
 
+        infer_paging = False
         if retrieval:
-            checked, data = prepare_listing(task, generation, retrieval)
+            checked, data, infer_paging = prepare_listing(task, generation, retrieval)
         else:
             checked, data = check_task(task, automatic=not self.temporary)
         if (
@@ -312,6 +313,7 @@ class JobStore:
             kind="generate_workflow",
             phase="generate",
             generation=generation,
+            infer_paging=infer_paging,
             read_profile=checked.read_profile,
             retrieval=retrieval,
         )
@@ -325,6 +327,7 @@ class JobStore:
         kind,
         phase,
         generation=None,
+        infer_paging=False,
         read_profile=None,
         retrieval=None,
     ):
@@ -337,6 +340,8 @@ class JobStore:
             identity = b"client\n" + identity
         if retrieval:
             identity = retrieval.model_dump_json().encode() + b"\n" + identity
+        if infer_paging:
+            identity = b"infer-paging\n" + identity
         request_hash = _digest(identity + json.dumps(budgets.model_dump(), sort_keys=True).encode())
         key_hash = _digest(request_key.encode())
         with self._db(write=True) as db:
@@ -375,10 +380,14 @@ class JobStore:
                 artifact=None,
                 source_sha256=_digest(data),
             )
+            if infer_paging:
+                job["infer_paging"] = True
             if retrieval:
                 job["retrieval"] = retrieval.model_dump()
             if read_profile:
-                job["read_profile"] = listing_reads.describe(read_profile)
+                job["read_profile"] = listing_reads.describe(
+                    read_profile, json.loads(data)["start_url"]
+                )
             if generation is not None:
                 job["generation"] = generation
             if self.temporary:
@@ -410,11 +419,12 @@ class JobStore:
             job["context_sha256"] = _digest(data)
             self._save(db, job)
 
-    def note_requests(self, job_id, left):
+    def note_requests(self, job_id, left, dependencies):
         with self._db(write=True) as db:
             job = self._load(db, job_id)
             if job["state"] == State.RUNNING:
                 job["requests_left"] = left
+                job["dependencies"] = dependencies
                 self._save(db, job)
 
     def begin_correction(self, job_id, code, digest, requests_left):
@@ -628,7 +638,9 @@ class JobStore:
                     if job["kind"] == "generate_workflow" and value == "list":
                         task = self.read_task(job, resolve_profile=True)
                         if task.read_profile:
-                            job["read_profile"] = listing_reads.describe(task.read_profile)
+                            job["read_profile"] = listing_reads.describe(
+                                task.read_profile, task.start_url
+                            )
                 job["answer"] = {"question_id": question_id, "value": value}
                 job["phase"] = job["resume_phase"]
                 job["resume_phase"] = None

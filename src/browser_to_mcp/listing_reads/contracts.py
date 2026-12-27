@@ -1,4 +1,4 @@
-"""Immutable, shipped request contracts. Neither pages nor workflows define these."""
+"""Immutable, reviewed request contracts. Neither pages nor workflows define these."""
 
 from __future__ import annotations
 
@@ -48,22 +48,9 @@ class Read:
         return "GET" if self.body is None else "POST"
 
     def matches(self, request):
-        if (
-            request.url != self.url
-            or request.resource_type != self.resource
-            or request.method != self.method
-        ):
-            return False
-        data = request.post_data_buffer
-        if self.body is None:
-            return data is None
-        mime = request.headers.get("content-type", "").split(";")[0].strip().lower()
-        if not data or len(data) > 16384 or mime != "application/json":
-            return False
-        try:
-            return canonical(parse_json(data)) == self.body
-        except (ValueError, RecursionError, OverflowError):
-            return False
+        from browser_to_mcp.policy.requests import matches
+
+        return matches(self, request)
 
 
 def graphql_read(url: str, operation: str, query: str, variables: dict) -> Read:
@@ -126,7 +113,7 @@ class Profile:
         )
         return {"key": self.key, "resources": list(dict.fromkeys(resources))}
 
-    def titles(self, data: bytes, offset: int) -> list[str]:
+    def batch(self, data: bytes, offset: int) -> tuple[list[str], int | None]:
         result = parse_json(data)
         if not isinstance(result, dict) or result.get("errors") or result.get("error"):
             raise ValueError("Invalid search result")
@@ -135,6 +122,7 @@ class Profile:
             rows = rows[key]
         if not isinstance(rows, list) or len(rows) > self.batch_size:
             raise ValueError("Invalid batch size")
+        total = None
         if self.total:
             total = result[self.total]
             if (
@@ -146,4 +134,4 @@ class Profile:
         titles = [row[self.title] for row in rows]
         if not all(isinstance(t, str) and t.strip() for t in titles):
             raise ValueError("Invalid listing title")
-        return [" ".join(t.split()) for t in titles]
+        return [" ".join(t.split()) for t in titles], total

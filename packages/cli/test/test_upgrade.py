@@ -9,6 +9,7 @@ import sys
 import tomllib
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -17,7 +18,11 @@ from browser_to_mcp.evaluation.service import digest
 
 CLI = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CLI.parents[1] / "tests/evaluation"))
-from evaluation_site import candidate, serve, suite, write_candidate  # noqa: E402
+from evaluation_site import serve, suite  # noqa: E402
+
+sys.path.insert(0, str(CLI.parents[1] / "tests/builder"))
+from builder_site import proposal, task  # noqa: E402
+from test_managed_mcp import call, poll  # noqa: E402
 
 
 def command(*args, cwd, env):
@@ -81,6 +86,73 @@ async def session(entry, cwd, env):
         yield client
 
 
+async def managed_catalog(config, project, env, base):
+    """Test the installed jobs server before publishing to the isolated project."""
+    url = base + "/catalog?q=notebook&color=all"
+    bindings = {
+        "query": {"location": "query", "key": "q"},
+        "color": {"location": "query", "key": "color"},
+    }
+    inputs = {
+        "query": {"description": "Query", "example": "notebook"},
+        "color": {"description": "Color", "example": "all"},
+    }
+    async with session(config["browser-to-mcp-jobs"], project, env) as client:
+        for disposable in (True, False):
+            definition = task(base) | dict(
+                start_url=url, inputs={} if disposable else inputs, name="catalog_check"
+            )
+            initial = await call(
+                client,
+                "start_task_build_job",
+                request_key=str(uuid4()),
+                task=definition,
+                retrieve=disposable,
+                temporary=disposable,
+                budgets={"browser_actions": 7},
+            )
+            job_id = initial["id"]
+            assert (await poll(client, job_id))["state"] == "waiting_for_input"
+            question = await call(client, "read_task_context", job_id=job_id)
+            context = question.pop("context")
+            assert context["strategy"]["paging"] == "numbered"
+            plan = proposal() | {"area": "#results", "bindings": {} if disposable else bindings}
+            await call(client, "submit_task_proposal", **question, proposal=plan)
+            ready = await poll(client, job_id)
+            assert ready["usage"]["model_requests"] == 0
+            if disposable:
+                assert ready["state"] == "completed" and not ready["artifact"]
+                assert [row["title"] for row in ready["execution"]["result"]] == [
+                    "Blue Notebook",
+                    "Green Notebook",
+                ]
+                continue
+            assert ready["state"] == "ready_for_review", ready
+            await call(
+                client,
+                "answer_build_job",
+                job_id=job_id,
+                value="keep",
+                question_id=ready["question"]["id"],
+                revision=ready["revision"],
+            )
+            assert (await poll(client, job_id))["state"] == "completed"
+            return project / ".browser-to-mcp-jobs" / ready["artifact"]["filename"]
+
+
+def catalog_plan(base):
+    # Keep independent expected values. Builder drafts use the output name "result".
+    plan = suite(base)
+    for case in plan["cases"]:
+        expected = case["expected"]
+        if "outputs" in expected:
+            outputs = expected["outputs"]
+            outputs["result"] = outputs.pop("products")
+        else:
+            expected["path"] = expected["path"].replace("outputs.products.", "outputs.result.")
+    return plan
+
+
 def test_upgrade_in_place(tmp_path):
     package = copy_package(tmp_path)
     project = tmp_path / "original project"
@@ -121,9 +193,10 @@ def test_upgrade_in_place(tmp_path):
         ]
 
     with serve() as site:
-        source = write_candidate(project / "example.yaml", candidate(site.base))
+        source = asyncio.run(managed_catalog(config, project, env, site.base))
+        cases = catalog_plan(site.base)
         plan = project / "cases.json"
-        plan.write_text(json.dumps(suite(site.base)))
+        plan.write_text(json.dumps(cases))
         command(
             cli,
             "library",
@@ -138,7 +211,6 @@ def test_upgrade_in_place(tmp_path):
             cwd=project,
             env=env,
         )
-        case = suite(site.base)["cases"][0]
         jobs = config["browser-to-mcp-jobs"]
         library = config["browser-to-mcp"]
         offline = {**env, "UV_OFFLINE": "1", "npm_config_offline": "true"}
@@ -153,12 +225,21 @@ def test_upgrade_in_place(tmp_path):
                 check_active(version)
 
         async def check_library(settings, version):
+            # A provider call would hit the same local receiver and fail the replay.
+            settings = {
+                **settings,
+                "BROWSER_TO_MCP_MODEL_URL": site.base,
+                "BROWSER_TO_MCP_PROVIDER": "llama_cpp",
+            }
+
             async with session(library, tmp_path, settings) as client:
                 assert [t.name for t in (await client.list_tools()).tools] == ["catalog_check"]
                 check_active(version)
-                result = await client.call_tool("catalog_check", case["inputs"])
-                assert not result.isError
-                assert result.structuredContent["outputs"] == case["expected"]["outputs"]
+                for case in cases["cases"][:2]:
+                    result = await client.call_tool("catalog_check", case["inputs"])
+                    assert not result.isError
+                    assert result.structuredContent["outputs"] == case["expected"]["outputs"]
+                    assert result.structuredContent["duration_seconds"] > 0
 
         async def exercise():
             async with session(jobs, tmp_path, env) as original_jobs:
@@ -180,6 +261,7 @@ def test_upgrade_in_place(tmp_path):
             assert versions() == ["0.0.1-alpha.12", "0.0.1-alpha.11"]
             assert not list(managed.glob("0.0.1-alpha.10-*"))
             assert all(p.read_bytes() == before for p, before in original_traces.items())
+            assert site.posts == []
 
         asyncio.run(exercise())
     if original is not None:

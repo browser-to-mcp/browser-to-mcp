@@ -344,3 +344,23 @@ def test_malformed_budget_objects_are_not_silently_replaced_with_defaults(store,
         )
     assert caught.value.code == "invalid_request"
     assert not store.directory.exists()
+
+
+def test_one_page_and_automatic_continuation_need_different_receipts(store):
+    from browser_to_mcp.jobs.models import Retrieval
+
+    task = dict(
+        name="titles",
+        start_url="https://example.org/jobs",
+        description="First 10 titles",
+        allowed_domains=["example.org"],
+        inputs={},
+        fields={"title": {"description": "Title"}},
+    )
+    key = str(uuid4())
+    budgets = Budgets(browser_actions=10)
+    automatic = store.start_task(key, task, budgets, retrieval=Retrieval(count=10))
+    assert store.internal(automatic["id"])["infer_paging"]
+    with pytest.raises(JobError) as error:
+        store.start_task(key, task | {"max_pages": 1}, budgets, retrieval=Retrieval(count=10))
+    assert error.value.code == "conflict"

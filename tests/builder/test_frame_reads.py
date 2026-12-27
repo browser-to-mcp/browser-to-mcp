@@ -109,6 +109,7 @@ def test_mixed_inspection_preview_and_replay(sites, store, tmp_path):
     data = store.read_context(job["id"])["context"]["untrusted_page"]
     assert "Job 19" in json.dumps(data["frame_documents"])
     ready = finish(store, job)
+    assert ready["report"]["strategy"]["chosen"] == "reviewed_frames"
     assert ready["state"] == "ready_for_review", ready
     loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
     run = asyncio.run(replay_workflow(loaded, [], trace_dir=tmp_path / "traces"))

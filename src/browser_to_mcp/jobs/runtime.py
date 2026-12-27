@@ -19,6 +19,7 @@ from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.observation.frames import FrameBlocked
+from browser_to_mcp.observation.network import dependencies
 from browser_to_mcp.planner.recovery import can_reobserve
 from browser_to_mcp.records import cancellable_page_operation, extract_records
 from browser_to_mcp.runtime.budgets import MAX_WEB_REQUESTS
@@ -56,7 +57,11 @@ class JobContext:
                 error.diagnostic = self._browser.diagnostic()
         closed = await self.resources.__aexit__(exc_type, error, traceback)
         if self._browser and self._browser.requests_left is not None:
-            self.store.note_requests(self.job_id, self._browser.requests_left)
+            self.store.note_requests(
+                self.job_id,
+                self._browser.requests_left,
+                dependencies(self._browser.diagnostic().navigation),
+            )
         return closed
 
     def begin_correction(self, task, error, digest):

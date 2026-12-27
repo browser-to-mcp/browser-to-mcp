@@ -84,6 +84,10 @@ def test_three_layouts_build_review_and_replay_changing_inputs(
     assert ready["usage"]["tokens"] == 2000
     assert ready["report"]["checks"] == ["schema", "policy", "compiler", "first_page_preview"]
     assert ready["report"]["provider"] == "controlled"
+    decision = ready["report"]["strategy"]
+    assert json.loads(provider.prompt)["strategy"] == decision
+    assert decision["rejected"]["reviewed_search"] == "no_grant"
+    assert "accessibility" in decision["ranked"]
     assert ready["report"]["api_cost_microusd"] == 0
     assert "NEVER-SEND" not in provider.prompt
     assert not list(store.directory.glob("*.yaml"))

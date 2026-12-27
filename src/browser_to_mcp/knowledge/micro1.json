@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "name": "micro1-expert-roles-v1",
+  "page": "https://www.micro1.ai/experts/opportunities",
+  "scripts": [
+    {
+      "url": "https://cdn.jsdelivr.net/gh/sahil-micro1/static-website@19cd2b3e2a877943d57b8d46988f8ddebe11f698/dist/experts/opportunities.min.js",
+      "sha256": "8b95d43e6e84d6e9cd19b87f68975d2948a074f7a10687c582d13dda35f4d838"
+    }
+  ],
+  "requests": [
+    {
+      "kind": "documented_search",
+      "method": "POST",
+      "resource": "fetch",
+      "url": "https://prod-api.micro1.ai/api/v1/job/portal?page={page}&limit=18&keyword=",
+      "pages": 28,
+      "body": {"action": "get_all_jobs", "filters": {"type": ["EXPERT"]}}
+    }
+  ],
+  "response": {
+    "records": ["data"],
+    "title": "job_name",
+    "total": "total",
+    "batch_size": 18,
+    "title_selector": ".jobs_name"
+  }
+}

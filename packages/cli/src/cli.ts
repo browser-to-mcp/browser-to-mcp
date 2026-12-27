@@ -41,7 +41,7 @@ Usage: browser-to-mcp <command> [options]
   ui                  Start the private local dashboard
 
 Workflows: validate, dry-run, replay, server, discover, record, author
-Management: jobs, evaluate, check-evaluation, library
+Management: jobs, evaluate, check-evaluation, library, profiles
 
 Run browser-to-mcp <command> --help for details.
 First use downloads dependencies. Only automate permitted public pages.`);

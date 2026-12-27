@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
+from browser_to_mcp.access.detection import Event
+from browser_to_mcp.policy.requests import refusal
 from browser_to_mcp.resources import listing_resource
 
 from .contracts import Profile
@@ -16,7 +18,9 @@ class ListingSession:
         self.factory = request_factory
         self.limit = min(batches, len(profile.requests))
         self.scripts = dict(profile.scripts)
+        self.loading = set()
         self.pages = 0
+        self.total = None
         self.allowed = 1
         self.pending = False
         self.titles: list[str] = []
@@ -53,23 +57,28 @@ class ListingSession:
         try:
             if request.frame.url != self.profile.page:
                 boundary.deny("blocked_navigation")
+                return await route.abort()
             elif request.resource_type == "script" and request.method == "GET":
                 digest = self.scripts.get(request.url)
-                if digest is not None:
+                if (
+                    digest is not None
+                    and request.url not in self.loading
+                    and request.post_data_buffer is None
+                ):
+                    self.loading.add(request.url)
                     return await self._send(route, boundary, request.url, script=digest)
             elif request.resource_type in {"fetch", "xhr"}:
                 if not self.pending and not self.scripts and self.pages < self.allowed:
                     expected = self.profile.requests[self.pages]
                     if expected.matches(request):
                         self.pending = True
+                        await boundary.check_access()
+                        if boundary.access_stop or boundary.failure or boundary.closing:
+                            return await route.abort()
                         return await self._send(route, boundary, expected.url, read=expected)
-                if request.method != "GET" or any(
-                    request.url.partition("?")[0] == r.url.partition("?")[0]
-                    for r in self.profile.requests
-                ):
-                    boundary.deny("listing_operation")
-            elif request.method != "GET":
-                boundary.deny("write_request")
+            if code := refusal(request, self.profile):
+                boundary.access.refused_method(request.method, request.url)
+                boundary.deny(code)
         except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
             boundary.deny("listing_response")
         resource = listing_resource(request.url, request.resource_type, self.profile.page)
@@ -124,11 +133,18 @@ class ListingSession:
                     if cors not in {"*", origin}:
                         raise ValueError("Cross-origin read denied")
                     reply["access-control-allow-origin"] = cors
-                self.titles.extend(self.profile.titles(body, len(self.titles)))
+                titles, total = self.profile.batch(body, len(self.titles))
+                if self.pages and self.total != total:
+                    raise ValueError("Listing total changed.")
+                self.total = total
+                self.titles.extend(titles)
                 self.pages += 1
                 self.pending = False
             if boundary.failure or boundary.access_stop or boundary.closing:
                 return await route.abort()
+            navigation.events.append(
+                Event("reviewed_script" if script else "reviewed_read", status)
+            )
             await route.fulfill(status=200, headers=reply, body=body)
             boundary.observed_resource_types.add(route.request.resource_type)
         except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):

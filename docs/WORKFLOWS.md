@@ -286,7 +286,7 @@ frame reads, downloads or a separate network lookup.
 ## Reviewed public searches
 
 For a regular array task with no URL inputs or extra grants, the builder checks
-the exact page against the [reviewed rules](../src/browser_to_mcp/listing_reads/__init__.py).
+the exact page against the [bundled rule](../src/browser_to_mcp/knowledge/micro1.json) and local approvals.
 It pins a matching rule in `permissions.read_profile`. Use `dry-run` to see
 its hosts and methods. A changed rule requires a fresh build and review.
 
@@ -299,10 +299,34 @@ Use a scroll task with a stable unique key and
 call it with `{"count":20}` for the first 20 distinct results. Check
 `collection.stop_reason`. Reaching the requested count proves only a subset.
 
-To support another site, verify the public operation in the site's code or
-documentation. Add a versioned rule with exact requests, pinned scripts,
-a batch limit and response checks. Include local tests for ordered rows and
-blocked requests at the receiver. Workflow authors cannot add operations.
+### Review a new listing locally
+
+Copy the bundled version 1 JSON file. Verify the operation from the site's public
+documentation or source. A familiar name or a successful request proves nothing
+about side effects. If you cannot confirm a public read, stop.
+
+- Set the exact HTTPS page and the URL and SHA-256 of each required script.
+- List requests in order. Use `public_get` without a body, `documented_search`
+  with a fixed JSON search body, or `graphql_query` with one named query and
+  fixed variables. The latter two use POST. Only a whole query value `{page}`
+  can vary, from 1 through `pages` (50 requests maximum).
+- Set the response path, title key, visible title selector, batch size and optional
+  total key. Test multiple batches, duplicates and blocked writes on local fixtures.
+  Never include credentials, headers or captured traffic.
+
+```sh
+browser-to-mcp profiles review roles.json
+browser-to-mcp profiles approve roles.json --key '<key printed by review>'
+browser-to-mcp profiles remove roles.json --key '<same key>'
+```
+
+Review shows the exact changes offline. Confirm an approval once in your terminal.
+The private runtime stores a copy under `listing-profiles/` for that page.
+MCP proposals cannot approve rules. Editing the original file has no effect.
+To roll back, approve the previous file again or remove the override to restore
+the bundled rule, if any. Different permissions invalidate the old workflow.
+Rebuild and review it before reuse. Jobs report ordered dependency events
+without request bodies, headers or paths.
 
 ## Read a requested number of results
 

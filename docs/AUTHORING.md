@@ -172,11 +172,16 @@ the user also requested a local draft. Omit both flags for a draft alone.
   Keep or discard the draft through normal review. Keeping it drops the
   result rows. Publication still needs separate approval.
 
-On a disposable, single-page request for titles, the reader can use a complete
-list in the initial HTML before starting page scripts. It checks the titles and
-their order against the visible rows. Look for `report.strategy.initial_html`.
-An unknown application script or a list that still needs to load keeps the
-normal browser path. A refusal stops the read.
+For a one-time, single-page request for titles, the reader checks the initial
+HTML before starting page scripts. On pages with application scripts, it looks
+for one list whose titles also match words in their detail links. It never
+opens those links. Missing rows, signs of list updates or too few distinct
+titles keep the normal browser path. A refusal stops the read.
+
+When `report.strategy.initial_html` is true, Chromium checked the visible titles
+and their order against that first document before removing duplicates.
+This verifies the initial batch only. Later changes made by scripts and any
+additional pages are outside that result.
 
 Set `static_only=true` for HTML-only retrieval. Legacy `temporary=true`
 without `retrieve` still gives a static single-page `preview.result`.

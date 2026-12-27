@@ -7,13 +7,12 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 
 from browser_to_mcp.models import MAX_LISTING_ROWS
+from browser_to_mcp.planner.detail_links import HEADINGS, DetailLinks
 
 MAX_HTML = 2_097_152
-HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 SKIP = {"nav", "aside", "header", "footer", "form", "template", "noscript", "style"}
-# Only a standalone worker with no message handler can be ignored. Unknown
-# application code may change the DOM even if it contains no obvious DOM calls.
+# Other executable scripts require stronger evidence from the detail links.
 DETACHED_WORKER = re.compile(r"""new\s+Worker\s*\(\s*(['"])[^'"\\\r\n]+\1\s*\)\s*;?""")
 
 
@@ -24,8 +23,10 @@ def fingerprint(titles):
 class _Document(HTMLParser):
     """Conservative hints only. A parse failure cannot grant access or supply an answer."""
 
-    def __init__(self):
+    def __init__(self, url):
         super().__init__()
+        self.details = DetailLinks(url)
+        self.application = False
         self.stack = []
         self.skip = 0
         self.headings = []
@@ -40,37 +41,66 @@ class _Document(HTMLParser):
         if (
             self.tags > 12000
             or len(self.stack) > 128
-            or tag in {"iframe", "embed", "object"}
+            or (
+                tag in {"iframe", "embed", "object"}
+                and not any(parent == "noscript" for parent, _, _, _ in self.stack)
+            )
             or (attrs.get("aria-busy") or "").lower() == "true"
             or attrs.get("role") == "feed"
             or (attrs.get("type") or "").lower() == "password"
-            or any(name.startswith("on") for name in attrs)
-            or (tag == "script" and ("src" in attrs or self.skip or "hidden" in attrs))
             or (attrs.get("http-equiv") or "").lower() == "refresh"
             or {"shadowrootmode", "aria-setsize", "data-sitekey"} & attrs.keys()
         ):
             raise ValueError
+        if tag == "script" and "src" in attrs:
+            self.application = True
+            self.details.note_script(self.stack, "")
+        for key, value in attrs.items():
+            if key.startswith("on"):
+                self.application = True
+                self.details.note_script(self.stack, value or "")
         if tag in VOID:
             return
+        if (
+            self.stack
+            and self.stack[-1][0] == "p"
+            and tag in {"div", "ul", "ol", "section", "footer", "p", "article", "form"}
+        ):
+            self.handle_endtag("p")
         if not self.skip and (
             tag in SKIP or "hidden" in attrs or attrs.get("aria-hidden") == "true"
         ):
             self.skip = len(self.stack) + 1
         if not self.skip and tag in {"li", "article"}:
             self.cards += 1
-        self.stack.append((tag, attrs, []))
+        if not self.skip:
+            self.details.start(self.stack, tag, attrs, self.tags)
+        self.stack.append((tag, attrs, [], self.tags))
 
     def handle_data(self, data):
-        if self.stack and not self.skip:
+        if self.stack and (not self.skip or self.stack[-1][0] == "script"):
             self.stack[-1][2].append(data)
+            if not self.skip and data.strip():
+                self.details.note_text(self.stack)
 
     def handle_endtag(self, tag):
+        if (
+            self.stack
+            and self.stack[-1][0] == "p"
+            and tag in {"div", "section", "body", "li", "main", "article", "footer"}
+        ):
+            self.handle_endtag("p")
+        # Unclosed formatting inside a skipped menu must not swallow the listing.
+        if self.skip and self.stack[self.skip - 1][0] == tag:
+            if not any(node[0] == tag for node in self.stack[self.skip :]):
+                del self.stack[self.skip :]
         if not self.stack or self.stack[-1][0] != tag:
             return
-        _, attrs, parts = self.stack.pop()
+        _, attrs, parts, _ = self.stack.pop()
         if self.skip:
             if tag == "script":
-                raise ValueError
+                self.application = True
+                self.details.note_script(self.stack, "".join(parts))
             if self.skip == len(self.stack) + 1:
                 self.skip = 0
             return
@@ -96,12 +126,15 @@ class _Document(HTMLParser):
                 and raw.strip()
                 and not DETACHED_WORKER.fullmatch(raw.strip())
             ):
-                raise ValueError
+                self.application = True
+                self.details.note_script(self.stack, raw)
             return
         if not self.stack:
             return
-        parent, _, content = self.stack[-1]
+        parent, _, content, _ = self.stack[-1]
         title = " ".join(raw.split())
+        if tag == "a":
+            self.details.add(self.stack, attrs, title)
         if tag in HEADINGS and parent in {"article", "li"}:
             self.headings.append(title)
         if tag == "a" and attrs.get("href") and parent in HEADINGS:
@@ -112,8 +145,8 @@ class _Document(HTMLParser):
             content.append(raw)
 
 
-def initial_titles(html, count):
-    document = _Document()
+def initial_titles(html, count, url="", *, initial=None):
+    document = _Document(url)
     try:
         document.feed(html)
         document.close()
@@ -121,7 +154,11 @@ def initial_titles(html, count):
         return None
     if document.skip or document.stack:
         return None
-    if document.metadata is not None:
+    if document.application:
+        titles = document.details.titles()
+        if not titles or (document.metadata is not None and titles != document.metadata):
+            return None
+    elif document.metadata is not None:
         if document.headings != document.metadata:
             return None
         titles = document.headings
@@ -131,13 +168,15 @@ def initial_titles(html, count):
             return None
     if (
         not 2 <= len(titles) <= MAX_LISTING_ROWS
-        or (document.cards and len(titles) != document.cards)
+        or (not document.application and document.cards and len(titles) != document.cards)
         or len(set(titles)) < max(count, 2)
         or any(
             not t or len(t) >= 512 or re.match(r"(loading|placeholder)\b", t, re.I) for t in titles
         )
     ):
         return None
+    if initial:
+        initial.selection = document.details.selection
     return titles
 
 
@@ -148,26 +187,36 @@ class InitialList:
     expected: str | None
     max_items: int
     observed: str | None = None
+    selection: tuple[str, str] | None = None
 
-    @classmethod
-    def for_job(cls, job, task):
+    @staticmethod
+    def eligible(job, task):
         request = job.get("retrieval")
-        if (
+        return not (
             not request
             or not job.get("temporary")
             or request["static_only"]
             or task.read_profile
             or task.resource_hosts
             or task.frame_reads
+            or task.shape != "array"
+            or task.inputs
+            or task.inventory
             or task.max_pages != 1
             or task.paging_mode
             or task.allow_empty
             or set(task.fields) != {"title"}
             or task.fields["title"].type != "string"
             or task.fields["title"].link_path_prefix
-            or (job["phase"] != "generate" and not job.get("initial_list"))
-        ):
+        )
+
+    @classmethod
+    def for_job(cls, job, task):
+        if not cls.eligible(job, task):
             return None
+        if job["phase"] != "generate" and not job.get("initial_list"):
+            return None
+        request = job["retrieval"]
         return cls(task.start_url, request["count"] or 0, job.get("initial_list"), task.max_items)
 
     async def inspect(self, response):
@@ -187,7 +236,7 @@ class InitialList:
             html = data.decode("utf-8")
         except UnicodeDecodeError:
             return
-        titles = initial_titles(html, self.count)
+        titles = initial_titles(html, self.count, self.url, initial=self)
         if titles and len(titles) <= self.max_items:
             self.observed = fingerprint(titles)
 

@@ -7,6 +7,8 @@ from test_managed_mcp import call, managed, poll
 from test_planner import cards
 from test_retrieval import request, submit
 
+from browser_to_mcp.planner.initial import initial_titles
+
 WORKER = "<script>new Worker('/unrelated.js')</script>"
 LINKS = (
     '<main id="roles">'
@@ -169,8 +171,6 @@ def test_initial_check_shares_budget_and_cleans_up_on_cancel(store, catalog_site
 
 
 def test_uncertain_initial_evidence_never_selects_html():
-    from browser_to_mcp.planner.initial import initial_titles
-
     assert not initial_titles(cards(), 4)
     for html in (
         cards(conflict=True),
@@ -188,3 +188,93 @@ def test_uncertain_initial_evidence_never_selects_html():
         LINKS + "<div>",
     ):
         assert not initial_titles(html, 0)
+
+
+def linked_posts(layout="list"):
+    items = []
+    for i, title in enumerate(
+        ("Senior Engineer", "Technical Writer", "Senior Engineer", "Art Director")
+    ):
+        slug = title.lower().replace(" ", "-")
+        link = f'<a href="/openings/{slug}/{i}">{title}</a>'
+        if layout == "headings":
+            items.append(f'<section><h2 class="role">{link}</h2></section>')
+        else:
+            items.append(f"<li>{link}<time>Monday</time></li>")
+    rows = "".join(items)
+    if layout == "list":
+        rows = f'<ul class="cards">{rows}</ul>'
+    elif layout == "nested":
+        rows = f"<ul>{rows}</ul>"
+    return f'<main id="roles" data-region="open">{rows}</main><script src="/app.js"></script>'
+
+
+@pytest.mark.parametrize("layout", ["list", "nested", "headings"])
+def test_linked_list_before_unrelated_scripts(store, catalog_site, layout):
+    site, base = catalog_site
+    site.markup = (
+        "<header><p>Welcome</header>"
+        + linked_posts(layout)
+        + """<script>
+        document.querySelector('.notice').textContent = "Updated";
+        document.querySelector('[data-widget="banner"]').innerHTML = "Welcome";
+        document.body.appendChild(document.createElement("aside"));
+        new Worker('/unrelated.js');
+        </script>"""
+    )
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, mode=None, actions=5)
+            del payload["count"]
+            job = await call(client, "start_task_build_job", **payload)
+            done = await poll(client, job["id"])
+            assert done["state"] == "completed", done.get("error")
+            assert done["report"]["strategy"]["initial_html"]
+            assert done["usage"]["model_requests"] == 0
+            execution = done["execution"]
+            assert execution["verification"]["inspected"] == 4
+            assert execution["stop_reason"] == "first_page"
+            assert execution["result"] == [
+                {"title": "Senior Engineer"},
+                {"title": "Technical Writer"},
+                {"title": "Art Director"},
+            ]
+            assert not done["artifact"]
+        assert site.hits == ["/roles"]
+        assert not store.directory.exists()
+
+    asyncio.run(check())
+
+
+def test_linked_list_requires_one_unambiguous_column_with_all_rows():
+    page = linked_posts()
+    assert initial_titles(page, 3)
+    assert not initial_titles(page, 4)
+    for html in (
+        page.replace("technical-writer", "other-role"),
+        page.replace("/senior-engineer/2", "/senior-engineer/0"),
+        page.replace('href="/openings', 'href="https://elsewhere.test/openings'),
+        page.replace("</ul>", "<li>Still loading</li></ul>"),
+        page.replace("<time>Monday</time>", ""),
+        page.replace("<li>", "<li><script>refresh()</script>"),
+        page.replace("<li>", '<li><script src="/refresh.js"></script>'),
+        page + """<footer><script>document.querySelector('ul').remove()</script></footer>""",
+        page + linked_posts("headings"),
+    ):
+        assert not initial_titles(html, 0)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "document.body",
+        "document.getElementById('roles')",
+        "document.querySelector('.cards a')",
+        """document.querySelector('[data-region="open"]')""",
+        "document.querySelector(selector)",
+    ],
+)
+def test_list_replacement_needs_the_running_page(target):
+    script = f"<script>setTimeout(() => {target}.textContent = 'Updated', 100)</script>"
+    assert not initial_titles(linked_posts() + script, 0)

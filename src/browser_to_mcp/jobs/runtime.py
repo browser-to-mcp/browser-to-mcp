@@ -223,6 +223,10 @@ class JobBrowser:
         return initial.observed if initial else None
 
     @property
+    def initial_selection(self):
+        return self._boundary.initial_list.selection if self.initial_list else None
+
+    @property
     def requests_left(self):
         return self._boundary.requests_left
 

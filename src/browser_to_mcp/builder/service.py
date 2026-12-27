@@ -77,7 +77,9 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
     if initial:
         task_context["strategy"]["initial_html"] = True
     if client and job.get("retrieval") and not job.get("recovery"):
-        direct = direct_proposal(task, observation)
+        direct = direct_proposal(
+            task, observation, selection=browser.initial_selection if initial else None
+        )
         if direct:
             task_context["browser_seconds"] = monotonic() - browser_started
             return await _check_plan(

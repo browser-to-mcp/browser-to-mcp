@@ -53,9 +53,7 @@ def static_read(job):
     return job.get("temporary", False)
 
 
-async def execute_listing(
-    page, workflow, *, count, boundary, check_boundary, groups, context
-):
+async def execute_listing(page, workflow, *, count, boundary, check_boundary, groups, context):
     """Run the compiled listing on the protected document that just passed preview."""
     started = monotonic()
     step = workflow.steps[-1]
@@ -78,6 +76,7 @@ async def execute_listing(
             count=count,
             reads=boundary.reads,
             frames=boundary.frames,
+            check_access=boundary.check_access,
             before_advance=lambda: context.store.reserve(context.job_id, browser_actions=1),
             sampled_groups=groups,
         )

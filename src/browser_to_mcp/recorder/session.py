@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import AsyncExitStack
 from importlib.resources import files
 
-from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
-from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 
+from browser_to_mcp.browser.manager import open_browser
 from browser_to_mcp.browser_policy import MESSAGES, BrowserBoundary
 from browser_to_mcp.browser_policy import is_allowed_url as _is_allowed_url
-from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
+from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.recorder.capture import Capture
 from browser_to_mcp.recorder.draft import RecordingDraft, validate_start
 
@@ -37,16 +37,18 @@ class RecordingSession:
         self.page: Page | None = None
         self.context: BrowserContext | None = None
         self.browser: Browser | None = None
-        self._playwright: Playwright | None = None
+        self._resources = AsyncExitStack()
         self._closing = False
         self._paused = False
 
     async def __aenter__(self) -> RecordingSession:
         try:
-            self._playwright = await async_playwright().start()
-            self.browser = await launch_chromium(self._playwright, headless=self.headless)
+            session = await self._resources.enter_async_context(
+                open_browser(interactive=not self.headless, playwright_factory=async_playwright)
+            )
+            self.browser = session.browser
             self.browser.on("disconnected", self._closed)
-            self.context = await self.boundary.create_context(self.browser)
+            self.context = await session.context(self.boundary)
             await self.context.expose_binding("__btmCapture", self._event)
             script = (
                 files("browser_to_mcp.recorder").joinpath("assets/capture.js").read_text("utf-8")
@@ -125,20 +127,8 @@ class RecordingSession:
 
     async def close(self) -> None:
         self._closing = True
-        self.boundary.closing = True
         try:
-            if self.context is not None:
-                with suppress(PlaywrightError):
-                    await self.context.close()
+            await self._resources.aclose()
         finally:
-            try:
-                if self.browser is not None:
-                    with suppress(PlaywrightError):
-                        await self.browser.close()
-            finally:
-                if self._playwright is not None:
-                    with suppress(PlaywrightError):
-                        await self._playwright.stop()
-                self.context = None
-                self.browser = None
-                self._playwright = None
+            self.context = None
+            self.browser = None

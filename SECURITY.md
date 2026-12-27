@@ -62,7 +62,14 @@ the YAML and each action first. Even a GET request can change server state.
 - Downloads require a replay `download` step and `permissions.downloads: true`.
   The runner cancels the transfer and returns only the filename.
 - Experimental `discover` inspects native WebMCP tool metadata without calling
-  those tools. It uses a separate browser path outside the workflow policy.
+  those tools. It shares the local browser lifecycle but uses a separate
+  context outside the workflow policy.
+
+Access diagnostics use up to 16 recent events per navigation and a few
+summary signals. Only the explanation, stage, hostname, status and policy
+codes can appear in the error message. The diagnostic never includes page
+text, request bodies, cookies or URL parameters. Verification detection
+requires multiple signals and can miss unfamiliar pages.
 
 ## Protect local data
 

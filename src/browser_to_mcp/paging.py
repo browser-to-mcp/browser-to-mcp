@@ -137,6 +137,7 @@ async def collect_pages(
     reads=None,
     frames=None,
     before_advance=None,
+    check_access=None,
     sampled_groups=None,
 ):
     """Return bounded raw outputs; failures/cancellation never return partial records."""
@@ -171,6 +172,8 @@ async def collect_pages(
         async with asyncio.timeout(step.paging.timeout_seconds):
             check_page_url(initial_url, initial_url, 1, step, allowed_domains)
             while True:
+                if check_access and page_number > 1:
+                    await check_access()
                 check_boundary()
                 before = page.url
                 raw, navigation = await extract_record_snapshot(
@@ -181,6 +184,8 @@ async def collect_pages(
                     frames=frames,
                     sampled_groups=sampled_groups if page_number == 1 else None,
                 )
+                if check_access:
+                    await check_access()
                 check_boundary()
                 check_page_url(initial_url, page.url, page_number, step, allowed_domains)
                 if page.url != before:

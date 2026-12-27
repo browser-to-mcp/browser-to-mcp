@@ -12,8 +12,10 @@ from playwright.async_api import async_playwright
 
 from browser_to_mcp import listing_reads
 from browser_to_mcp.authoring.records import check_record_preview
+from browser_to_mcp.browser.manager import open_browser
+from browser_to_mcp.browser.providers.local import LocalChromium
 from browser_to_mcp.browser_policy import BrowserBoundary
-from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
+from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.observation.frames import FrameBlocked
@@ -36,8 +38,17 @@ class JobContext:
         await self.resources.__aenter__()
         return self
 
-    async def __aexit__(self, *args):
-        return await self.resources.__aexit__(*args)
+    async def __aexit__(self, exc_type, error, traceback):
+        if self._browser and isinstance(error, JobError):
+            if error.code.startswith("page_") or error.code in {
+                "task_login",
+                "task_challenge",
+                "listing_not_ready",
+                "preview_failed",
+                "execution_failed",
+            }:
+                error.diagnostic = self._browser.diagnostic()
+        return await self.resources.__aexit__(exc_type, error, traceback)
 
     async def browser(self):
         if self._browser is not None:
@@ -63,20 +74,27 @@ class JobContext:
             source = self.store.read_artifact(self.job_id, "input").decode("utf-8")
             loaded, _ = check_candidate(source)
             domains = loaded.workflow.permissions.allowed_domains
-        playwright = await self.resources.enter_async_context(async_playwright())
         try:
-            browser = await launch_chromium(playwright, headless=True, install_missing=True)
+            remaining = job["deadline"] - self.store.clock()
+            session = await self.resources.enter_async_context(
+                open_browser(
+                    provider=LocalChromium(install_missing=True),
+                    playwright_factory=async_playwright,
+                    deadline=asyncio.get_running_loop().time() + remaining,
+                )
+            )
+        except TimeoutError:
+            raise JobError("budget_wall_seconds") from None
         except ChromiumInstallError:
             raise JobError("chromium_missing") from None
         except ChromiumLaunchError as error:
             raise JobError(error.code) from None
-        self.resources.push_async_callback(browser.close)
         if job["kind"] == "generate_workflow" and task.read_profile:
             batches = 1
             if job["phase"] == "check_proposal" and job.get("retrieval", {}).get("count"):
                 batches = task.max_pages
             reads = listing_reads.start_session(
-                task.read_profile, task.start_url, playwright.request, batches
+                task.read_profile, task.start_url, session.playwright.request, batches
             )
             listing = True
         stage = "preview" if job["phase"] == "check_proposal" else "inspection"
@@ -85,18 +103,13 @@ class JobContext:
             document_only=document is not None,
             listing=listing,
             frame_stage=stage if observe_listing else None,
+            access_stage=stage,
             resource_hosts=resources,
             reads=reads,
         )
         if document:
             boundary.expect_document(document)
-        context = await boundary.create_context(browser)
-
-        async def close():
-            boundary.close()
-            await context.close()
-
-        self.resources.push_async_callback(close)
+        context = await session.context(boundary)
         page = await context.new_page()
         self._browser = JobBrowser(
             self, page, boundary, listing=observe_listing, static=document is not None
@@ -152,13 +165,18 @@ class JobBrowser:
         self.verification: dict[str, Verification] = {}
         self._context, self._page, self._boundary = context, page, boundary
 
+    def diagnostic(self):
+        return self._boundary.diagnostic()
+
     async def _call(self, operation):
         self._context.store.reserve(self._context.job_id, browser_actions=1)
         self._check_boundary()
         try:
             result = await cancellable_page_operation(self._page, operation())
             await self._boundary.check_blocked_frames()
+            await self._boundary.check_access()
         except (PlaywrightError, JobError, FrameBlocked, OutputValidationError, TimeoutError):
+            await self._boundary.check_access()
             self._check_boundary()
             raise
         finally:
@@ -175,6 +193,10 @@ class JobBrowser:
     def _check_boundary(self):
         if self._boundary.failure:
             raise JobError("page_" + self._boundary.failure.code) from None
+        if self._boundary.access_stop:
+            raise JobError(
+                "task_login" if self._boundary.access.login else "task_challenge"
+            ) from None
 
     async def goto(self, url, *, pinned=False):
         if pinned or self._boundary.reads:
@@ -210,6 +232,7 @@ class JobBrowser:
 
     async def preview(self, workflow, *, sampled_groups=None):
         """Validate the proposed fields on this page using the normal fixed extractor."""
+        self._boundary.access_stage = "preview"
         started = monotonic()
         if workflow.inventory:
             inspected = await self._preview_inventory(workflow)
@@ -264,6 +287,7 @@ class JobBrowser:
         return checked
 
     async def retrieve(self, workflow, request, groups):
+        self._boundary.access_stage = "execution"
         if frames := self._boundary.frames:
             frames.stage = "execution"
 

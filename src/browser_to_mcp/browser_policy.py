@@ -12,6 +12,8 @@ from urllib.parse import parse_qsl, urlsplit
 from playwright.async_api import Browser, BrowserContext, Frame, Page, Response
 from playwright.async_api import Error as PlaywrightError
 
+from browser_to_mcp.access.detection import RESTRICTED, Event, Navigation, safe_host
+from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
 from browser_to_mcp.resources import BlockedResource, ResourceHost, listing_resource, note_block
 
@@ -23,7 +25,7 @@ SECRET_VALUE = re.compile(r"(?:eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|\bBearer\s+\S+)", re
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 MESSAGES = {
     "http_error": (
-        "The page did not return a successful HTTP response. Results are unverified. "
+        "The page returned an unsuccessful response. Results are unverified. "
         "Check the public URL and access. No automatic retry was made."
     ),
     "listing_operation": "An unreviewed listing operation was blocked. Results are unverified.",
@@ -124,6 +126,7 @@ class BrowserBoundary:
         document_only: bool = False,
         listing: bool = False,
         frame_stage: str | None = None,
+        access_stage: str | None = None,
         reads=None,
         resource_hosts: tuple[ResourceHost, ...] = (),
     ):
@@ -137,6 +140,9 @@ class BrowserBoundary:
             if frame_stage and not document_only and evaluation_page is None
             else None
         )
+        self.access_stage = access_stage or frame_stage
+        self.access = Navigation()
+        self._document_request_id = None
         self._resource_hosts = frozenset(resource_hosts)
         self.observed_resource_types: set[str] = set()
         self.blocked_resources: list[BlockedResource] = []
@@ -150,6 +156,18 @@ class BrowserBoundary:
         self._pinned_url: str | None = None
         self._pending = False
 
+    @property
+    def access_stop(self) -> bool:
+        return self.access.verification or self.access.login
+
+    async def check_access(self):
+        if self.access_stage and self.page and not self.closing and not self.page.is_closed():
+            await self.access.inspect(self.page)
+
+    def diagnostic(self) -> Diagnostic:
+        policy = self.failure.code if self.failure else None
+        return Diagnostic(self.access, self.access_stage or "execution", policy)
+
     def expect_document(self, url: str) -> None:
         """Grant exactly one navigation to a reviewed listing or inventory destination."""
         self._pinned_url = url
@@ -159,6 +177,7 @@ class BrowserBoundary:
         if self.closing or code not in MESSAGES:
             return
         if self.failure is None:
+            self.access.events.append(Event("policy_" + code))
             self.failure = BrowserViolation(code)
             self._notify(code)
 
@@ -207,8 +226,9 @@ class BrowserBoundary:
             self.page = page
             page.on("frameattached", self._frame_attached)
             page.on("framenavigated", self._navigation)
-            if self.frames:
+            if self.access_stage:
                 page.on("response", self._listing_response)
+            if self.frames:
                 page.on("framedetached", self.frames.detach)
             page.on("download", self._download)
             page.on("filechooser", lambda _: self.deny("file_transfer"))
@@ -221,24 +241,35 @@ class BrowserBoundary:
 
     def close(self) -> None:
         self.closing = True
-        if self.page and self.frames:
+        self._document_request_id = None
+        if self.page and self.access_stage:
             self.page.remove_listener("response", self._listing_response)
+        if self.page and self.frames:
             self.page.remove_listener("frameattached", self._frame_attached)
             self.page.remove_listener("framenavigated", self._navigation)
             self.page.remove_listener("framedetached", self.frames.detach)
             self.frames.active.clear()
 
     def _listing_response(self, response: Response) -> None:
-        # The main response precedes any child frames on a denial page. Record it
-        # first so a later blank frame cannot mask why the listing was unavailable.
+        if self.closing or response.status not in RESTRICTED:
+            return
         if (
-            response.status in {401, 403, 429}
-            and response.request.is_navigation_request()
-            and response.frame == self.page.main_frame
+            self._document_request_id is not None
+            and id(response.request) != self._document_request_id
         ):
+            return
+        if response.request.is_navigation_request() and response.frame == self.page.main_frame:
+            self._main_response(self.access, response.status)
+
+    def _main_response(self, navigation: Navigation, status: int):
+        if self.closing or navigation is not self.access:
+            return
+        navigation.document(status)
+        if status in RESTRICTED:
             self.deny("http_error")
 
     def _frame_attached(self, frame: Frame) -> None:
+        self.access.events.append(Event("child"))
         if self.frames:
             self.frames.attach(frame)
             return
@@ -306,12 +337,13 @@ class BrowserBoundary:
         item = BlockedResource(
             **resource.model_dump(), method=method if method in known else "other"
         )
+        self.access.blocked(resource.resource_type)
         note_block(self.blocked_resources, item)
 
     async def _route(self, route) -> None:
         response = None
         try:
-            if self.failure or self.closing:
+            if self.failure or self.access_stop or self.closing:
                 await route.abort()
                 return
             request = route.request
@@ -335,6 +367,12 @@ class BrowserBoundary:
                 self.domains,
                 navigation=request.is_navigation_request(),
             )
+            if self.access_stage and request.is_navigation_request():
+                self._document_request_id = id(request)
+                self.access = Navigation(None if violation else safe_host(request.url))
+            navigation = self.access
+            if violation and not self.reads and safe_url(request.url):
+                navigation.refused_method(request.method, request.url)
             if self.reads and not request.is_navigation_request():
                 if not safe_url(request.url):
                     self.deny("unsafe_url")
@@ -342,6 +380,7 @@ class BrowserBoundary:
                 await self.reads.handle(route, self)
                 if self.failure and not self.closing:
                     # Stop any pending DOM wait. A rejected batch cannot add rows.
+                    await self.check_access()
                     await self.page.close()
                 return
             if (
@@ -401,6 +440,15 @@ class BrowserBoundary:
             # continue_ follows redirect chains without rerouting their later hops.
             # Fetch one response only; never release a redirect to the browser.
             response = await route.fetch(max_redirects=0, max_retries=0, timeout=30000)
+            if navigation is not self.access:
+                await route.abort()
+                return
+            if self.access_stage and request.is_navigation_request():
+                # Capture before releasing bytes to Chromium. Even an interrupted
+                # goto cannot turn a denied document into a frame failure.
+                self._main_response(navigation, response.status)
+            elif response.status >= 400:
+                navigation.events.append(Event("asset", response.status))
             if request.resource_type in {"document", "script", "fetch", "xhr", "stylesheet"}:
                 self.observed_resource_types.add(request.resource_type)
             if 300 <= response.status < 400 and response.headers.get("location"):
@@ -412,7 +460,7 @@ class BrowserBoundary:
             ):
                 self.deny("file_transfer")
                 await route.abort()
-            elif self.failure or self.closing:
+            elif self.failure or self.access_stop or self.closing:
                 await route.abort()
             elif self._document_only or (self.frames and request.is_navigation_request()):
                 # Apply before parsing, including for same-origin and inline frames.

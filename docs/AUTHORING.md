@@ -77,6 +77,32 @@ For either MCP start tool, generate a fresh lowercase, hyphenated UUIDv4
 for `request_key`. Reuse it only for an identical request. After a successful
 start, use the returned `id` as `job_id` to read the job or submit a proposal.
 
+## Browser sessions and access errors
+
+Builds and replays use a fresh local, sandboxed Chromium session without a
+window. Recording and interactive selection open a separate window and need
+a desktop display. No personal browser profile, extension or cloud account
+is needed. Each session closes its context and browser on exit, including
+cancellation. A successful reviewed HTTP lookup skips the browser entirely.
+
+If a read stops, check the error message in the CLI, MCP or dashboard.
+It includes the stage, host and main HTTP status when known. For example,
+a 403 on the main page means access was denied, even if an embedded frame
+also failed. A 403 on an optional image alone says nothing about the listing.
+
+| Reason | Next step |
+| --- | --- |
+| `access_denied`, `sign_in_required`, `verification_required` | Choose a permitted page available without sign-in or verification. |
+| `rate_limited` | Wait before making another request. |
+| `redirect` | Review the final public URL before using it. |
+| `blocked_dependency` | Check whether a reviewed script or data response changed. |
+| `insufficient_evidence` | Check the original error and blocked resources. The cause is uncertain. |
+
+An access failure leaves results unverified. A preview can show only part
+of the list. Never interpret a stopped run as proof that there are no rows.
+The engine keeps the original policy error and does not switch browsers,
+request extra access or try to complete a verification step.
+
 ## Large listings
 
 New single-page list tasks default to 500 rows. Set `max_items` to lower

@@ -85,6 +85,8 @@ class ListingSession:
         headers = {"Origin": origin}
         if read and read.body:
             headers["Content-Type"] = "application/json"
+        navigation = boundary.access
+        status = None
         client = await self.factory.new_context()
         try:
             response = await client.fetch(
@@ -96,6 +98,7 @@ class ListingSession:
                 max_redirects=0,
                 max_retries=0,
             )
+            status = response.status
             mime = response.headers.get("content-type", "").partition(";")[0].lower().strip()
             if (
                 response.status != 200
@@ -124,9 +127,12 @@ class ListingSession:
                 self.titles.extend(self.profile.titles(body, len(self.titles)))
                 self.pages += 1
                 self.pending = False
-            if boundary.failure or boundary.closing:
+            if boundary.failure or boundary.access_stop or boundary.closing:
                 return await route.abort()
             await route.fulfill(status=200, headers=reply, body=body)
             boundary.observed_resource_types.add(route.request.resource_type)
+        except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            navigation.dependency(url, status)
+            raise
         finally:
             await client.dispose()

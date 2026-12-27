@@ -78,7 +78,7 @@ async def execute_phase(store, job_id, handler=prepare_phase):
     except asyncio.CancelledError:
         raise
     except JobError as error:
-        store.finish_failure(job_id, error.code)
+        store.finish_failure(job_id, error.code, diagnostic=error.diagnostic)
     except Exception:
         store.finish_failure(job_id, "worker_failed")
 

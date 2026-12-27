@@ -14,6 +14,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from browser_to_mcp import listing_reads
+from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.observation.frames import FrameNotice, note_frame
 from browser_to_mcp.resources import BlockedResource, note_block
 
@@ -670,7 +671,9 @@ class JobStore:
             self._transition(job, State.COMPLETED)
             self._save(db, job)
 
-    def finish_failure(self, job_id, code, *, only_running=False):
+    def finish_failure(
+        self, job_id, code, *, only_running=False, diagnostic: Diagnostic | None = None
+    ):
         if code not in MESSAGES:
             code = "worker_failed"
         with self._db(write=True) as db:
@@ -683,6 +686,8 @@ class JobStore:
                 State.CANCELLED if cancelled else State.FAILED,
                 "cancelled" if cancelled else code,
             )
+            if diagnostic and not cancelled:
+                job["error"]["message"] = diagnostic.explain(job["error"]["message"])
             self._save(db, job)
 
     def recover(self):

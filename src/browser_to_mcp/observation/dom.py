@@ -116,6 +116,8 @@ async def observe(page, boundary, check_boundary, *, inventory, listing, static,
                 if delta["metadata"].get("clipped"):
                     raise JobError("page_too_large")
                 stable = document.apply(delta)
+                if hasattr(boundary, "access"):
+                    boundary.access.listing = document.signals
             except (StaleObservation, PlaywrightError) as error:
                 check_boundary()
                 if isinstance(error, PlaywrightError) and not any(

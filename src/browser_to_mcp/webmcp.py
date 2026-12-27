@@ -16,7 +16,9 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import async_playwright
 from pydantic import BaseModel, ConfigDict, Field
 
-from browser_to_mcp.chromium import ChromiumLaunchError, launch_chromium
+from browser_to_mcp.browser.manager import open_browser
+from browser_to_mcp.browser.providers.local import LocalChromium
+from browser_to_mcp.chromium import ChromiumLaunchError
 
 _TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
@@ -256,24 +258,18 @@ async def _discover_url(
     browser_channel: str | None,
     browser_args: Sequence[str],
 ) -> NativeDiscoverySnapshot:
-    async with playwright_factory() as playwright:
-        browser = await launch_chromium(
-            playwright, headless=True, channel=browser_channel, args=browser_args
+    async with open_browser(
+        provider=LocalChromium(channel=browser_channel, args=tuple(browser_args)),
+        playwright_factory=playwright_factory,
+    ) as session:
+        context = await session.discovery_context()
+        page = await context.new_page()
+        await page.goto(
+            url,
+            wait_until="domcontentloaded",
+            timeout=timeout_seconds * 1000,
         )
-        try:
-            context = await browser.new_context()
-            try:
-                page = await context.new_page()
-                await page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=timeout_seconds * 1000,
-                )
-                return await discover_page_tools(page, from_origins=from_origins)
-            finally:
-                await context.close()
-        finally:
-            await browser.close()
+        return await discover_page_tools(page, from_origins=from_origins)
 
 
 def write_discovery_snapshot(
@@ -497,9 +493,7 @@ def _diagnostics(raw: object) -> list[NativeDiscoveryDiagnostic]:
         path = _optional_string(item.get("path"))
         message = _optional_string(item.get("message"))
         if code and path and message:
-            diagnostics.append(
-                NativeDiscoveryDiagnostic(code=code, path=path, message=message)
-            )
+            diagnostics.append(NativeDiscoveryDiagnostic(code=code, path=path, message=message))
     return diagnostics
 
 

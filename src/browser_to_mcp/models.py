@@ -63,6 +63,7 @@ class Risk(StrEnum):
 class StepAction(StrEnum):
     GOTO = "goto"
     FILL = "fill"
+    SELECT = "select"
     PRESS = "press"
     CLICK = "click"
     WAIT_FOR_TEXT = "wait_for_text"
@@ -331,6 +332,24 @@ class Paging(StrictModel):
         return self
 
 
+class SearchControl(StrictModel):
+    """The approved document, values or exact label for a fixed search target."""
+
+    url: str = Field(min_length=1, max_length=2048)
+    values: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, max_length=50
+    )
+    label: Literal["Search", "Find", "Filter", "Apply filters", "Show results"] | None = None
+
+    @model_validator(mode="after")
+    def check_values(self):
+        if bool(self.values) == bool(self.label) or len(set(self.values)) != len(self.values):
+            raise ValueError("Choose unique search values or one approved button label.")
+        if any(not value.strip() or not value.isprintable() for value in self.values):
+            raise ValueError("Choose visible search values.")
+        return self
+
+
 class WorkflowStep(StrictModel):
     """One declared browser operation supported by the V0 contract."""
 
@@ -343,6 +362,7 @@ class WorkflowStep(StrictModel):
     text: str | None = None
     record: RecordExtraction | None = None
     paging: Paging | None = None
+    search: SearchControl | None = Field(default=None, exclude_if=lambda value: value is None)
     for_each: ForEach | None = None
     timeout_seconds: PositiveInt
     risk: Risk
@@ -356,6 +376,7 @@ class WorkflowStep(StrictModel):
 
         requirements = {
             StepAction.GOTO: ("url",),
+            StepAction.SELECT: ("selector", "value", "search"),
             StepAction.FILL: ("selector", "value"),
             StepAction.PRESS: ("key",),
             StepAction.CLICK: ("selector",),
@@ -365,6 +386,15 @@ class WorkflowStep(StrictModel):
             StepAction.DOWNLOAD: ("selector",),
             StepAction.FOR_EACH: ("for_each",),
         }
+        if self.search:
+            if (
+                self.action not in {StepAction.FILL, StepAction.SELECT, StepAction.CLICK}
+                or not re.fullmatch(r"#[a-zA-Z][a-zA-Z0-9_-]{0,95}", self.selector or "")
+                or (self.action == StepAction.CLICK) != bool(self.search.label)
+                or (self.action == StepAction.CLICK and self.value is not None)
+                or any(item is not None for item in (self.key, self.text, self.url))
+            ):
+                raise ValueError("Bind a fixed search control ID and its values or button label.")
         if self.for_each and self.action is not StepAction.FOR_EACH:
             raise ValueError("Only for_each accepts a collection plan.")
         missing = [field for field in requirements[self.action] if not getattr(self, field)]

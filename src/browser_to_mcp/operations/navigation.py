@@ -23,7 +23,8 @@ async def navigate(
     ):
         raise PagingPermissionError(f"steps.{step.id}.url", problem.message)
     if (
-        workflow.inventory
+        any(item.search for item in workflow.steps)
+        or workflow.inventory
         or workflow.listing_limit
         or workflow.permissions.read_profile
         or workflow.permissions.frame_reads

@@ -51,6 +51,8 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             "V0 accepts only read_only workflows.",
         )
 
+    if any(s.search or s.action == StepAction.SELECT for s in workflow.steps):
+        _validate_search(workflow)
     if rules := workflow.permissions.frame_reads:
         try:
             if (
@@ -318,6 +320,70 @@ def _validate_http(workflow: Workflow) -> None:
                 FailureCategory.SCHEMA,
                 "http.url",
                 "Use only required, public workflow inputs in the endpoint.",
+            )
+
+
+def _validate_search(workflow: Workflow) -> None:
+    first = workflow.steps[0]
+    if (
+        first.action != StepAction.GOTO
+        or not first.url
+        or "{{" in first.url
+        or "#" in first.url
+        or workflow.http
+        or workflow.permissions.downloads
+        or workflow.permissions.frame_reads
+        or workflow.permissions.read_profile
+        or len(workflow.steps) > 20
+    ):
+        raise WorkflowValidationError(
+            FailureCategory.POLICY,
+            "steps",
+            "Search requires one fixed public document without other capabilities.",
+        )
+    used = set()
+    for step in workflow.steps[1:]:
+        path = f"steps.{step.id}.search"
+        if not step.search:
+            if (
+                step.action
+                not in {
+                    StepAction.WAIT_FOR_TEXT,
+                    StepAction.EXTRACT_TEXT,
+                    StepAction.EXTRACT_RECORDS,
+                }
+                or step.paging
+                or (step.selector and "{{" in step.selector)
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.POLICY,
+                    path,
+                    "Only reviewed search controls, waits and fixed reads are allowed.",
+                )
+            continue
+        if first.url != step.search.url:
+            raise WorkflowValidationError(
+                FailureCategory.PERMISSION, path, "Search must stay on the approved document."
+            )
+        if match := TEMPLATE_PATTERN.fullmatch(step.value or ""):
+            name = match.group(1)
+            definition = workflow.inputs.get(name)
+            if (
+                not definition
+                or not definition.required
+                or definition.sensitive
+                or definition.type != "string"
+                or name in used
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA,
+                    path,
+                    "Bind each search input once as a required public string.",
+                )
+            used.add(name)
+        elif step.value is not None and step.value not in step.search.values:
+            raise WorkflowValidationError(
+                FailureCategory.POLICY, path, "Choose a reviewed search value."
             )
 
 

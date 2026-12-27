@@ -1164,3 +1164,25 @@ def test_trace_storage_failure_preserves_cancellation(monkeypatch, tmp_path):
                 load_workflow(WORKFLOW_PATH), ["query=mcp"], invalid_directory
             )
         )
+
+
+def test_search_inputs_checked_before_browser_start():
+    workflow = load_workflow(WORKFLOW_PATH).workflow
+    page = "https://hn.algolia.com/"
+    workflow.steps[0].url = page
+    workflow.steps.insert(
+        1,
+        read_only_step(
+            id="term",
+            action="fill",
+            value="{{query}}",
+            selector="#term",
+            search={"url": page, "values": ["cats", "dogs"]},
+        ),
+    )
+    start = Mock(side_effect=AssertionError("browser started"))
+    with pytest.raises(WorkflowExecutionError, match="reviewed search value"):
+        asyncio.run(
+            PlaywrightReplayEngine(playwright_factory=start).run(workflow, {"query": "other"})
+        )
+    start.assert_not_called()

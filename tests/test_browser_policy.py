@@ -141,6 +141,25 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/worker.js":
             content_type = "application/javascript"
             body = b"fetch('/destination')"
+        elif path.startswith("/search/"):
+            case = path.rsplit("/", 1)[-1]
+            action = {
+                "post": "fetch('/destination',{method:'POST'})",
+                "move": "location.href='/destination'",
+            }.get(case, "result.textContent = q.value + ' in ' + area.value")
+            markup = f"""<input type=search id=q>
+                <select id=area><option>All</option><option>North</option></select>
+                <button id=go type=button>Search</button><main id=result></main>
+                <script>go.onclick = () => {{ {action} }}</script>"""
+            if case == "form":
+                markup = "<form>" + markup + "</form>"
+            elif case == "file":
+                markup = markup.replace("type=search", "type=file")
+            elif case == "stale":
+                markup = markup.replace(">Search<", ">Buy<")
+            elif case == "duplicate":
+                markup += "<input type=search id=q>"
+            body = markup.encode()
         elif path.startswith("/case/"):
             case = path.rsplit("/", 1)[-1]
             attack = {
@@ -582,3 +601,31 @@ def test_blank_commits_are_deferred_but_unisolated_navigations_stop_the_listing(
     assert boundary.failure.code == "frame"
     assert boundary.frames.notices[-1].trigger == "navigation"
     assert "PRIVATE" not in str(boundary.frames.notices)
+
+
+@pytest.mark.parametrize("case", ["ok", "move", "post", "file", "form", "duplicate", "stale"])
+def test_search_actions_are_pinned_and_never_send_writes(site, case):
+    plan = workflow(site.base, "get")
+    url = f"{site.base}/search/{case}"
+    plan.steps = [
+        step("open", "goto", url=url),
+        step("term", "fill", selector="#q", value="Labs", search=dict(url=url, values=["Labs"])),
+        step(
+            "region",
+            "select",
+            selector="#area",
+            value="North",
+            search=dict(url=url, values=["North"]),
+        ),
+        step("search", "click", selector="#go", search=dict(url=url, label="Search")),
+        step("wait", "wait_for_text", text="Labs in North"),
+        step("results", "extract_text", selector="#result"),
+    ]
+    run = PlaywrightReplayEngine().run(plan, {})
+    if case == "ok":
+        assert asyncio.run(run).execution.outputs == {"results": "Labs in North"}
+    else:
+        with pytest.raises(WorkflowExecutionError) as failure:
+            asyncio.run(run)
+        assert failure.value.category == "permission"
+    assert not any(path == "/destination" for _, path in site.hits)

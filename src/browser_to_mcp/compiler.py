@@ -80,6 +80,10 @@ def compile_workflow(loaded: LoadedWorkflow) -> CompiledWorkflow:
     """Compile one validated workflow into input and output MCP schemas."""
 
     workflow = loaded.workflow
+    if any(step.search or step.action == "select" for step in workflow.steps):
+        from browser_to_mcp.validation import validate_workflow_policy
+
+        validate_workflow_policy(workflow)
     name = _tool_name(workflow)
     input_model = compile_input_model(workflow)
     output_model = _output_model(loaded)
@@ -135,6 +139,13 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         for s in workflow.steps
         if s.paging and s.paging.max_pages_input
     }
+    from browser_to_mcp.url_templates import TEMPLATE_PATTERN
+
+    choices = {
+        match.group(1): tuple(s.search.values)
+        for s in workflow.steps
+        if s.search and (match := TEMPLATE_PATTERN.fullmatch(s.value or ""))
+    }
     for name, definition in workflow.inputs.items():
         _validate_field_name(name, f"inputs.{name}")
         if name in inventory_types:
@@ -144,7 +155,9 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         if definition.type == "number":
             annotation = Annotated[annotation, Field(allow_inf_nan=False)]
         default: Any = ...
-        if name == "count" and workflow.listing_limit:
+        if name in choices:
+            annotation = Literal[choices[name]]
+        elif name == "count" and workflow.listing_limit:
             annotation = Annotated[StrictInt, Field(ge=1, le=workflow.listing_limit)]
             default = None
         elif name in limits:

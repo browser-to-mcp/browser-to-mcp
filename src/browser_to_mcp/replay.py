@@ -222,6 +222,7 @@ class PlaywrightReplayEngine:
         """Bound the complete run while allowing cancellation to clean up normally."""
 
         validate_workflow_policy(workflow)
+        _check_search_values(workflow, inputs)
         # Preflight every navigation, including later steps, before launching Chromium.
         for step in workflow.steps:
             if step.action is StepAction.GOTO:
@@ -562,7 +563,20 @@ def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, o
                     f"inputs.{name}",
                     f"Choose a whole page limit from 1 to {step.paging.max_pages}.",
                 )
+    _check_search_values(workflow, parsed_inputs)
     return parsed_inputs
+
+
+def _check_search_values(workflow: Workflow, inputs: dict[str, object]) -> None:
+    for step in workflow.steps:
+        if step.search and (match := TEMPLATE_PATTERN.fullmatch(step.value or "")):
+            name = match.group(1)
+            if inputs.get(name) not in step.search.values:
+                raise WorkflowExecutionError(
+                    ExecutionFailureCategory.INPUT,
+                    f"inputs.{name}",
+                    "Choose a reviewed search value.",
+                )
 
 
 def _parse_input_value(name: str, value: str, definition: WorkflowInput) -> object:
@@ -921,6 +935,10 @@ async def execute_steps(
                         + ("" if workflow.http else " Collection is incomplete."),
                     )
             elif step.action in interaction.CONTROLS:
+                if step.search and boundary is None:
+                    raise PagingPermissionError(
+                        f"steps.{step.id}", "Search needs a protected browser."
+                    )
                 await interaction.interact(page, step, lambda value: render_template(value, inputs))
             elif step.action is StepAction.EXTRACT_TEXT:
                 selector = render_template(step.selector or "", inputs)

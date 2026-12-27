@@ -112,13 +112,30 @@
     if (!slot(element) && !element.querySelector('slot')) return element.innerText;
     const pieces = [];
     const stack = [element];
+    // Collapse adjoining block boundaries, but keep every explicit line break.
+    // Delay the separator so a surrounding block adds no leading or trailing newline.
+    const endBlock = Symbol();
+    let pendingBreak = false;
+    function append(value) {
+      if (!value) return;
+      if (pendingBreak && pieces.length) pieces.push('\n');
+      pendingBreak = false;
+      pieces.push(value);
+    }
     while (stack.length) {
       const node = stack.pop();
+      if (node === endBlock) { pendingBreak = true; continue; }
       charge();
-      if (node.nodeType === Node.TEXT_NODE) { pieces.push(node.data); continue; }
+      if (node.nodeType === Node.TEXT_NODE) { append(node.data); continue; }
       if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) ||
           node.matches('script,style,template,input,textarea,select,[contenteditable],iframe')) continue;
       if (node.shadowRoot) fail('component_unavailable');
+      if (node.localName === 'br') { append('\n'); continue; }
+      const display = getComputedStyle(node).display;
+      if (/^(block|flow-root|list-item|flex|grid|table|table-row|table-cell)$/.test(display)) {
+        pendingBreak = true;
+        stack.push(endBlock);
+      }
       const nodes = children(node, 0);
       if (nodes.length + stack.length > maxNodes) fail('component_limit');
       for (let i = nodes.length - 1; i >= 0; --i) stack.push(nodes[i]);

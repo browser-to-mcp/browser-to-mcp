@@ -25,11 +25,13 @@ async def local_page():
             await browser.close()
 
 
-def read(page, area="item-list >>> #results", rows=".product", selector=".label"):
+def read(page, area="item-list >>> #results", rows=".product", selector=".label", **field_options):
     data = contract("https://example.com", allow_empty=True)
     step = data["steps"][-1]
     step["selector"] = area
-    step["record"].update(rows=rows, unique_by="title", fields={"title": {"selector": selector}})
+    step["record"].update(
+        rows=rows, unique_by="title", fields={"title": {"selector": selector, **field_options}}
+    )
     output = data["outputs"]["products"]
     output["items"]["properties"] = {"title": {"type": "string"}}
     return extract_records(page, WorkflowStep(**step), StructuredOutput(**output))
@@ -57,6 +59,52 @@ def test_invalid_hops_are_rejected_before_browser_use(selector):
 def test_attribute_values_are_not_hops():
     assert not component_path('[title="a >>> b"]')
     RecordExtractionField(selector=':scope >>> slot[name="cost"]')
+
+
+def test_slotted_text_preserves_rendered_breaks_and_adjacent_inline_fragments():
+    async def exercise():
+        async with local_page() as page:
+            await page.set_content("""<main>
+              <job-card>Senior<br>Engineer</job-card>
+              <job-card><div>New</div><div>York</div></job-card>
+              <job-card>Staff<span style="display:block">Data</span>Analyst</job-card>
+              <job-card><b>Type</b><em>Script</em></job-card>
+              <job-card>Dev<br hidden><div hidden>Skip</div>Ops</job-card>
+              <job-card><div style="display:inline">Full</div>stack</job-card>
+              <job-card>Remote<br><br>India</job-card>
+              <job-card></job-card>
+            </main><script>
+              for (const card of document.querySelectorAll('job-card')) {
+                card.attachShadow({mode:'open'}).innerHTML =
+                  '<div class="title"><slot>Sales<br>Lead</slot></div>';
+              }
+            </script>""")
+            titles = await read(page, "main", "job-card", ":scope >>> .title")
+            assert [row["title"] for row in titles] == [
+                "Senior Engineer",
+                "New York",
+                "Staff Data Analyst",
+                "TypeScript",
+                "DevOps",
+                "Fullstack",
+                "Remote India",
+                "Sales Lead",
+            ]
+            raw = await read(
+                page, "main", "job-card", ":scope >>> slot", normalize_whitespace=False
+            )
+            assert [row["title"] for row in raw] == [
+                "Senior\nEngineer",
+                "New\nYork",
+                "Staff\nData\nAnalyst",
+                "TypeScript",
+                "DevOps",
+                "Fullstack",
+                "Remote\n\nIndia",
+                "Sales\nLead",
+            ]
+
+    asyncio.run(exercise())
 
 
 def test_unavailable_component_cannot_be_confirmed_empty():

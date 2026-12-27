@@ -40,8 +40,7 @@ from browser_to_mcp.models import (
 )
 from browser_to_mcp.observation.permissions import MAX_DOCUMENTS, FrameRead, validate_frame_reads
 from browser_to_mcp.resources import ResourceHost
-
-Limit = Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_ROWS)]
+from browser_to_mcp.runtime.budgets import ListingLimit
 
 
 class TaskInput(ClosedModel):
@@ -80,7 +79,7 @@ class TaskRequest(ClosedModel):
     fields: dict[str, TaskField] = Field(min_length=1, max_length=16)
     inventory: InventoryScope | None = None
     shape: Literal["object", "array"] | None = None
-    max_items: Limit = 50
+    max_items: ListingLimit = 50
     filters: list[ListingFilter] = Field(
         default_factory=list, max_length=8, exclude_if=lambda v: not v
     )

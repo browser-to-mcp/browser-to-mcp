@@ -48,6 +48,7 @@ MESSAGES = {
     "worker": "Background workers are unsupported and were blocked.",
     "socket": "Direct browser transports are unsupported and were blocked.",
     "network_error": "A browser request could not complete. Raw network details were omitted.",
+    "request_limit": "The browser request limit was reached.",
 }
 
 
@@ -130,9 +131,11 @@ class BrowserBoundary:
         reads=None,
         frame_reads=(),
         charge_frame=None,
+        requests_left: int | None = None,
         resource_hosts: tuple[ResourceHost, ...] = (),
     ):
         self.domains = list(domains)
+        self.requests_left = requests_left
         self._evaluation_page = evaluation_page
         self._document_only = document_only
         self.reads = reads if not document_only and evaluation_page is None else None
@@ -357,6 +360,11 @@ class BrowserBoundary:
             if self.failure or self.access_stop or self.closing:
                 await route.abort()
                 return
+            if self.requests_left is not None:
+                if not self.requests_left:
+                    self.deny("request_limit")
+                    return await route.abort()
+                self.requests_left -= 1
             request = route.request
             # Child traffic never inherits the parent's domains or reviewed reads.
             try:
@@ -466,6 +474,8 @@ class BrowserBoundary:
                 self._main_response(navigation, response.status)
             elif response.status >= 400:
                 navigation.events.append(Event("asset", response.status))
+                if response.status in RESTRICTED or response.status == 407:
+                    navigation.blocked_data |= request.resource_type in {"script", "fetch", "xhr"}
             if request.resource_type in {"document", "script", "fetch", "xhr", "stylesheet"}:
                 self.observed_resource_types.add(request.resource_type)
             if 300 <= response.status < 400 and response.headers.get("location"):

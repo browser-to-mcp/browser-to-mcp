@@ -42,6 +42,17 @@ from browser_to_mcp.validation import FailureCategory, WorkflowValidationError
 WORKFLOW_PATH = Path(__file__).parents[1] / "workflows" / "hn_search.yaml"
 
 
+def test_exhausted_request_budget_blocks_all_further_fetches():
+    boundary = BrowserBoundary(["example.org"], requests_left=0)
+    route = AsyncMock()
+    asyncio.run(boundary._route(route))
+    asyncio.run(boundary._route(route))
+    assert boundary.failure.code == "request_limit"
+    assert route.abort.await_count == 2
+    route.fetch.assert_not_awaited()
+    route.continue_.assert_not_awaited()
+
+
 def read_only_step(**fields: object) -> WorkflowStep:
     """Build explicit V0 step declarations without hiding their policy values."""
 

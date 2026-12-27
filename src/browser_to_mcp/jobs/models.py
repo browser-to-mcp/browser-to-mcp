@@ -11,6 +11,8 @@ from browser_to_mcp.chromium import LAUNCH_MESSAGES
 from browser_to_mcp.observation.frames import MAX_FRAMES, FrameNotice
 from browser_to_mcp.observation.shadow_dom import COMPONENT_MESSAGES
 from browser_to_mcp.resources import MAX_BLOCKED_RESOURCES, BlockedResource
+from browser_to_mcp.runtime.budgets import Budgets as Budgets
+from browser_to_mcp.runtime.budgets import ListingLimit
 from browser_to_mcp.verification.completeness import Verification
 
 
@@ -38,19 +40,10 @@ class ClosedModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Budgets(ClosedModel):
-    wall_seconds: Annotated[int, Field(strict=True, ge=1, le=86400)] = 900
-    browser_actions: Annotated[int, Field(strict=True, ge=0, le=1000)] = 0
-    model_requests: Annotated[int, Field(strict=True, ge=0, le=100)] = 0
-    tokens: Annotated[int, Field(strict=True, ge=0, le=1000000)] = 0
-    cost_microusd: Annotated[int, Field(strict=True, ge=0, le=100000000)] = 0
-    output_bytes: Annotated[int, Field(strict=True, ge=1, le=1048576)] = 262144
-
-
 class Retrieval(ClosedModel):
     """A bounded read requested by the caller, never by a page or proposal."""
 
-    count: Annotated[int, Field(strict=True, ge=1, le=500)] | None = None
+    count: ListingLimit | None = None
     static_only: Annotated[bool, Field(strict=True)] = False
 
 
@@ -120,6 +113,7 @@ MESSAGES = {
         "The model draft did not match the task or supported workflow rules. "
         "Check the requested fields and URL inputs, then start a new attempt."
     ),
+    "repeated_proposal": "The revised proposal repeated the failed workflow. Stopped.",
     "provider_configuration": (
         "Choose a worker provider: openai with an API key, model and price limits, "
         "or llama_cpp with a local model URL. Client generation needs neither. "
@@ -228,9 +222,10 @@ MESSAGES.update({f"page_{code}": message for code, message in BROWSER_MESSAGES.i
 
 
 class JobError(Exception):
-    def __init__(self, code: str, *, path: str | None = None):
+    def __init__(self, code: str, *, path: str | None = None, reason: str | None = None):
         self.path = path
         self.code = code
+        self.reason = reason or code
         self.message = MESSAGES[code]
         self.diagnostic: Diagnostic | None = None
         super().__init__(self.message)
@@ -278,6 +273,14 @@ class BuildReport(ClosedModel):
     ]
 
 
+class Recovery(ClosedModel):
+    original_failure: str
+    reason: str
+    strategies: list[str]
+    remaining: dict[str, int | float]
+    outcome: str
+
+
 class JobSnapshot(ClosedModel):
     id: str
     kind: Literal["prepare_workflow", "generate_workflow"]
@@ -290,6 +293,7 @@ class JobSnapshot(ClosedModel):
     deadline: float
     budgets: Budgets
     usage: Usage
+    recovery: Recovery | None = Field(default=None, exclude_if=lambda v: v is None)
     question: Question | None
     cancel_requested: bool
     error: Failure | None

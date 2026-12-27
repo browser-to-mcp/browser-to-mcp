@@ -51,6 +51,7 @@ from browser_to_mcp.observation.frames import FrameNotice
 from browser_to_mcp.operations import collection, extraction, interaction, navigation
 from browser_to_mcp.operations.continuation import Continuation
 from browser_to_mcp.paging import PagingPermissionError
+from browser_to_mcp.runtime.budgets import input_limits
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
     RecordConflict,
@@ -568,24 +569,15 @@ def parse_input_pairs(input_pairs: list[str], workflow: Workflow) -> dict[str, o
 def _checked_limits(workflow: Workflow, inputs: dict[str, object]) -> dict[str, object]:
     """CLI, MCP and direct replay can only lower a reviewed budget."""
     parsed_inputs = inputs.copy()
-    if workflow.listing_limit and "count" in parsed_inputs:
-        count = parsed_inputs["count"]
-        if type(count) is not int or not 1 <= count <= workflow.listing_limit:
+    for name, limit in input_limits(workflow).items():
+        if name not in parsed_inputs and limit.default is None:
+            continue
+        if not limit.accepts(parsed_inputs.setdefault(name, limit.default)):
             raise WorkflowExecutionError(
                 ExecutionFailureCategory.INPUT,
-                "inputs.count",
-                f"Choose a whole result count from 1 to {workflow.listing_limit}.",
+                f"inputs.{name}",
+                f"Choose a whole {limit.label} from 1 to {limit.maximum}.",
             )
-    for step in workflow.steps:
-        if step.paging and step.paging.max_pages_input:
-            name = step.paging.max_pages_input
-            value = parsed_inputs.setdefault(name, step.paging.max_pages)
-            if type(value) is not int or not 1 <= value <= step.paging.max_pages:
-                raise WorkflowExecutionError(
-                    ExecutionFailureCategory.INPUT,
-                    f"inputs.{name}",
-                    f"Choose a whole page limit from 1 to {step.paging.max_pages}.",
-                )
     return parsed_inputs
 
 

@@ -30,6 +30,8 @@ from browser_to_mcp.models import (
     WorkflowOutput,
     schema_field_name_error,
 )
+from browser_to_mcp.runtime.budgets import input_limits
+from browser_to_mcp.url_templates import TEMPLATE_PATTERN
 from browser_to_mcp.validation import validate_operation_policy
 
 _TYPE_MAP: dict[str, type[Any]] = {
@@ -132,12 +134,7 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         from browser_to_mcp.inventory.schema import input_types
 
         inventory_types = input_types(workflow.inventory)
-    limits = {
-        s.paging.max_pages_input: s.paging.max_pages
-        for s in workflow.steps
-        if s.paging and s.paging.max_pages_input
-    }
-    from browser_to_mcp.url_templates import TEMPLATE_PATTERN
+    limits = input_limits(workflow)
 
     choices = {
         match.group(1): tuple(s.search.values)
@@ -155,12 +152,9 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         default: Any = ...
         if name in choices:
             annotation = Literal[choices[name]]
-        elif name == "count" and workflow.listing_limit:
-            annotation = Annotated[StrictInt, Field(ge=1, le=workflow.listing_limit)]
-            default = None
-        elif name in limits:
-            annotation = Annotated[annotation, Field(ge=1, le=limits[name])]
-            default = limits[name]
+        elif limit := limits.get(name):
+            annotation = Annotated[StrictInt, Field(ge=1, le=limit.maximum)]
+            default = limit.default
         elif not definition.required:
             annotation = annotation | None
             default = None

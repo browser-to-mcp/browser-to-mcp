@@ -48,8 +48,8 @@ from browser_to_mcp.models import (
     WorkflowInput,
 )
 from browser_to_mcp.observation.frames import FrameNotice
-from browser_to_mcp.paging import PagingPermissionError, collect_pages
-from browser_to_mcp.records import extract_records
+from browser_to_mcp.operations import extraction, interaction, navigation
+from browser_to_mcp.paging import PagingPermissionError
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
     RecordConflict,
@@ -907,32 +907,8 @@ async def execute_steps(
                 )
             if step.action is StepAction.GOTO:
                 url = render_url_template(step.url or "", inputs)
-                violation = (
-                    request_violation(url, "GET", allowed_domains, navigation=True)
-                    if allowed_domains is not None
-                    else None
-                )
-                if violation:
-                    raise WorkflowExecutionError(
-                        ExecutionFailureCategory.PERMISSION,
-                        f"steps.{step.id}.url",
-                        violation.message,
-                    )
-                if (
-                    plan
-                    or workflow.listing_limit
-                    or workflow.permissions.read_profile
-                    or workflow.permissions.frame_reads
-                ):
-                    if boundary is None:
-                        raise PagingPermissionError(
-                            f"steps.{step.id}", "Collection needs a protected browser."
-                        )
-                    boundary.expect_document(url)
-                response = await page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=step.timeout_seconds * 1000,
+                response = await navigation.navigate(
+                    page, workflow, step, url, allowed_domains, boundary
                 )
                 if (workflow.http or any(s.paging or s.for_each for s in workflow.steps)) and (
                     response is None or not 200 <= response.status < 300
@@ -944,70 +920,26 @@ async def execute_steps(
                         "The page returned an unsuccessful response."
                         + ("" if workflow.http else " Collection is incomplete."),
                     )
-            elif step.action is StepAction.FILL:
-                await page.locator(render_template(step.selector or "", inputs)).fill(
-                    render_template(step.value or "", inputs),
-                    timeout=step.timeout_seconds * 1000,
-                )
-            elif step.action is StepAction.PRESS:
-                key = render_template(step.key or "", inputs)
-                if step.selector is not None:
-                    await page.locator(render_template(step.selector, inputs)).press(
-                        key,
-                        timeout=step.timeout_seconds * 1000,
-                    )
-                else:
-                    await asyncio.wait_for(
-                        page.keyboard.press(key),
-                        timeout=step.timeout_seconds,
-                    )
-            elif step.action is StepAction.CLICK:
-                await page.locator(render_template(step.selector or "", inputs)).click(
-                    timeout=step.timeout_seconds * 1000,
-                )
-            elif step.action is StepAction.WAIT_FOR_TEXT:
-                await page.get_by_text(render_template(step.text or "", inputs)).first.wait_for(
-                    state="visible",
-                    timeout=step.timeout_seconds * 1000,
-                )
+            elif step.action in interaction.CONTROLS:
+                await interaction.interact(page, step, lambda value: render_template(value, inputs))
             elif step.action is StepAction.EXTRACT_TEXT:
-                extracted = await page.locator(
-                    render_template(step.selector or "", inputs)
-                ).inner_text(timeout=step.timeout_seconds * 1000)
+                selector = render_template(step.selector or "", inputs)
+                value = await extraction.text(page, step, selector)
                 if output_key is not None:
-                    outputs[output_key] = extracted
+                    outputs[output_key] = value
             elif step.action is StepAction.EXTRACT_RECORDS:
-                if plan:
-                    from browser_to_mcp.inventory.readers import read_categories
-
-                    outputs[step.id] = await read_categories(page, workflow, inputs["categories"])
-                elif step.paging:
-                    outputs[step.id], outputs[step.paging.status_output] = await collect_pages(
+                outputs.update(
+                    await extraction.records(
                         page,
+                        workflow,
                         step,
-                        workflow.outputs[step.id],
-                        allowed_domains or workflow.permissions.allowed_domains,
+                        inputs,
+                        boundary,
                         lambda: _check_boundary(boundary, step.id),
                         page_evidence,
-                        inputs.get(step.paging.max_pages_input, step.paging.max_pages),
-                        count=inputs.get("count") if step.paging.mode else None,
-                        reads=boundary.reads if boundary else None,
-                        frames=boundary.frames if boundary else None,
-                        check_access=boundary.check_access if boundary else None,
+                        allowed_domains,
                     )
-                else:
-                    outputs[step.id] = await extract_records(
-                        page,
-                        step,
-                        workflow.outputs[step.id],
-                        frames=boundary.frames if boundary else None,
-                    )
-                    if (
-                        boundary
-                        and boundary.reads
-                        and not boundary.reads.covers(outputs[step.id], step.record.fields)
-                    ):
-                        boundary.deny("listing_response")
+                )
             elif step.action is StepAction.FOR_EACH:
                 from browser_to_mcp.inventory.traversal import Traversal
 

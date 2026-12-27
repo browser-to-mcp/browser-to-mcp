@@ -62,12 +62,14 @@ class JobContext:
         listing = False
         reads = None
         resources = ()
+        frame_reads = ()
         if job["kind"] == "generate_workflow":
             task = self.store.read_task(job)
             domains = task.allowed_domains
             observe_listing = task.shape == "array" and not task.inventory
             listing = observe_listing and task.max_pages == 1
             resources = tuple(task.resource_hosts)
+            frame_reads = tuple(task.frame_reads)
             if static_read(job):
                 document = task.start_url
         else:
@@ -105,8 +107,25 @@ class JobContext:
             frame_stage=stage if observe_listing else None,
             access_stage=stage,
             resource_hosts=resources,
+            frame_reads=frame_reads,
+            charge_frame=lambda: self.store.reserve(self.job_id, browser_actions=1),
             reads=reads,
         )
+        if (
+            boundary.frames
+            and listing
+            and job.get("temporary")
+            and job.get("retrieval")
+            and not reads
+            and not task.paging_mode
+        ):
+            frames = boundary.frames
+            frames.allow_prefix = True
+            for notice in job.get("frames", []):
+                if notice.get("coverage") == "pending":
+                    frames.partial = True
+                    if frames.reader:
+                        frames.reader.refused = notice["trigger"]
         if document:
             boundary.expect_document(document)
         context = await session.context(boundary)
@@ -199,7 +218,11 @@ class JobBrowser:
             ) from None
 
     async def goto(self, url, *, pinned=False):
-        if pinned or self._boundary.reads:
+        if (
+            pinned
+            or self._boundary.reads
+            or (self._boundary.frames and self._boundary.frames.reader)
+        ):
             self._boundary.expect_document(url)
         response = await self._call(
             lambda: self._page.goto(url, wait_until="domcontentloaded", timeout=30000)

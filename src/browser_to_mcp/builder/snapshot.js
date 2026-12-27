@@ -3,11 +3,11 @@
   const inventory = input === true;
   const verify = input && typeof input === 'object';
   const excluded = 'script,style,noscript,template,input,textarea,select,option,[contenteditable],iframe,[hidden],svg,canvas';
-  const has_password = !!document.querySelector('input[type="password"]');
+  let has_password = !!document.querySelector('input[type="password"]');
   const tooLarge = {nodes: [], clipped: true, has_password};
   const tree = [];
   const stack = [];
-  let visited = 0;
+  let pendingHost = false;
   const evidence = {
     frames: 0, open_roots: 0, busy: false, pending: false, populated: false, incomplete: false,
     empty_marker: false, scrollable: false, next_link: false
@@ -17,18 +17,30 @@
   // Budget inspected elements separately from the much smaller model input.
   function enter(element, parent, nth) {
     if (track && element.localName === 'iframe') evidence.frames++;
+    if (element.matches('input[type="password"]')) has_password = true;
     if (element.matches(excluded)) return;
     const style = getComputedStyle(element);
     if (style.visibility !== 'visible' || style.opacity === '0' ||
         (style.display !== 'contents' && !element.checkVisibility())) return;
+    const depth = (parent?.depth || 0) + Number(!!element.shadowRoot);
+    // Keep just the host/slot chain, including when an assigned light node moves.
+    let owners = parent?.owners;
+    if (parent && (parent.element.shadowRoot || composed.slot(parent.element)))
+      owners = [...(owners || []), parent.element];
     const item = {
-      element, parent, nth, tag: element.localName, next: element.firstElementChild,
+      element, parent, owners, nth, tag: element.localName, depth, cursor: 0,
+      nodes: composed.children(element, depth),
       counts: new Map(), children: [], link: element.matches('a[href]'),
       article: element.localName === 'article',
       peripheral: parent?.peripheral || element.matches('header,footer,aside,nav'),
     };
     if (track && !item.peripheral) {
       if (element.shadowRoot) evidence.open_roots++;
+      if (element.localName.includes('-') && !element.shadowRoot && !element.matches(':defined')) {
+        if (!item.nodes.length) pendingHost = true;
+        // Slot assignments can move and reorder already-visible light children.
+        if (element.querySelector(':scope > [slot]')) evidence.busy = true;
+      }
       if (parent && element.hasAttribute('aria-setsize'))
         parent.expected = Math.max(parent.expected || 0, Number(element.getAttribute('aria-setsize')) || 0);
       if (element.matches('a[rel~="next"][href]')) evidence.next_link = true;
@@ -45,47 +57,55 @@
     stack.push(item);
     tree.push(item);
   }
-  if (document.body) enter(document.body, null, 1);
-  while (stack.length) {
-    const item = stack[stack.length - 1];
-    const child = item.next;
-    if (!child) {
-      stack.pop();
-      item.end = tree.length;
-      if (item.expected > item.children.length) evidence.incomplete = true;
-      if (item.list) {
-        if (!item.children.length && !Array.prototype.some.call(item.element.childNodes,
-            child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())) evidence.pending = true;
-        if (item.children.length >= 2) evidence.populated = true;
+  try {
+    if (document.body) enter(document.body, null, 1);
+    while (stack.length) {
+      const item = stack[stack.length - 1];
+      const child = item.nodes[item.cursor++];
+      if (!child) {
+        stack.pop();
+        item.end = tree.length;
+        if (item.expected > item.children.length) evidence.incomplete = true;
+        if (item.list) {
+          if (!item.children.length && !Array.prototype.some.call(item.nodes,
+              child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())) evidence.pending = true;
+          if (item.children.length >= 2) evidence.populated = true;
+        }
+        if (item.parent) {
+          item.parent.link ||= item.link;
+          item.parent.article ||= item.article;
+        }
+        continue;
       }
-      if (item.parent) {
-        item.parent.link ||= item.link;
-        item.parent.article ||= item.article;
-      }
-      continue;
+      composed.charge();
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      const nth = (item.counts.get(child.localName) || 0) + 1;
+      item.counts.set(child.localName, nth);
+      enter(child, item, nth);
     }
-    if (++visited > 25000) return tooLarge;
-    item.next = child.nextElementSibling;
-    const nth = (item.counts.get(child.localName) || 0) + 1;
-    item.counts.set(child.localName, nth);
-    enter(child, item, nth);
+  } catch (error) {
+    if (error.message === 'component_limit') return verify ? false : tooLarge;
+    throw error;
   }
+  if (pendingHost && !evidence.populated && !evidence.empty_marker)
+    evidence.pending = true;
 
   function describe(item, id) {
     const {element, parent, nth, tag} = item;
     let text = '';
-    for (const child of element.childNodes) {
+    for (const child of item.nodes) {
       if (child.nodeType === Node.TEXT_NODE) text += ' ' + child.textContent.slice(0, 512);
       if (text.length > 512) break;
     }
     const attrs = {};
-    for (const key of ['id', 'class', 'role', 'title', 'href', 'aria-label']) {
+    for (const key of ['id', 'class', 'role', 'title', 'href', 'aria-label', 'slot']) {
       const value = element.getAttribute(key);
       if (inventory && key === 'href' && (value?.length > 512 ||
           element.matches('[download],[disabled],[aria-disabled="true"],[target]:not([target="_self"])'))) continue;
       if (value) attrs[key] = value.slice(0, 512).toWellFormed();
     }
-    return {id, parent: parent ? parent.id : null, nth, tag,
+    if (composed.slot(element) && element.name) attrs.name = element.name.slice(0, 128);
+    return {id, ...(element.shadowRoot ? {open_root: true} : {}), parent: parent ? parent.id : null, nth, tag,
       text: text.replace(/\s+/g, ' ').trim().slice(0, 512).toWellFormed(), attrs};
   }
 
@@ -171,7 +191,7 @@
       if (nodes.length >= 600) return null;
       item.id = nodes.length;
       const node = describe(item, item.id);
-      if (track) track(item.element, item.id);
+      if (track) track(item.element, item.id, item.owners);
       // Allow for the spaces in the worker's JSON serialization.
       const attrCount = Object.keys(node.attrs).length;
       bytes += encoder.encode(JSON.stringify(node)).length + 13 + Math.max(0, attrCount * 2 - 1);
@@ -189,7 +209,7 @@
       // Check actual DOM membership, never trust counts supplied by the model.
       const selected = new Set();
       for (const row of input.rows) {
-        for (let p = row; p && !selected.has(p); p = p.parentElement) selected.add(p);
+        for (let p = row; p && !selected.has(p); p = composed.parent(p)) selected.add(p);
       }
       let covered = false;
       for (const [index, group] of groups.entries()) {

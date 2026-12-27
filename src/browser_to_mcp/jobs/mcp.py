@@ -114,9 +114,12 @@ def create_job_server(directory, *, managed=False):
         Use static_only=true for an explicit HTML-only request. For a draft alone omit
         retrieve and temporary. Legacy temporary=true alone returns a static preview.
         Never switch a disposable read to a saved build. For dynamic array tasks,
-        reviewed public searches apply automatically. Leave read_profile and resource_hosts
-        unset. Check read_build_job for the matched rule, blocked_resources and frames.
-        Skipped embeds were never read. A blocked frame leaves order unverified. Report
+        reviewed public searches apply automatically. Only include frame_reads for explicitly
+        reviewed public HTML frames. Each rule needs parent_url, selector and url. Budget
+        one extra browser action per child per inspection, preview and execution.
+        Leave read_profile and resource_hosts unset. Check read_build_job for the matched
+        rule, blocked_resources and frames. Skipped embeds were never read. A blocked
+        frame leaves coverage unverified. Report a verified prefix as partial. Report
         missing data as unverified. Do not prompt for broader access, expand allowed_domains
         or retry a blocked POST. For first-N results, preserve page order and label the subset.
         Submit the proposal and poll read_build_job. For retrievals report execution.result,
@@ -126,7 +129,9 @@ def create_job_server(directory, *, managed=False):
         Single-page lists allow up to 500 rows by default. For numbered pages choose
         max_items up to 100 (default 50). No shell commands are needed.
         If untrusted_page includes sampled_groups, use the examples to select the entire
-        list. Preview checks the selection against the full group.
+        list. Preview checks the selection against the full group. In record selectors,
+        use >>> only to enter a visible open_root, for example job-board >>> #jobs.
+        Closed components cannot be read. Never treat missing access as an empty list.
         Supply a fresh lowercase, hyphenated UUIDv4 as request_key. Reuse it only
         to retry the identical request. The returned id is the job_id for later calls.
         The task declares name, start_url, description, allowed_domains, inputs, and fields.

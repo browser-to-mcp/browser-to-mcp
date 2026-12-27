@@ -13,6 +13,12 @@ from browser_to_mcp.models import (
     StructuredOutput,
     WorkflowStep,
 )
+from browser_to_mcp.observation.shadow_dom import (
+    COMPONENT_MESSAGES,
+    snapshot_script,
+    uses_components,
+    with_components,
+)
 from browser_to_mcp.structured_outputs import OutputValidationError
 
 
@@ -20,7 +26,10 @@ class RecordExtractionError(OutputValidationError):
     """Keep the fixed extractor's reason available for builder diagnostics."""
 
     def __init__(self, path: str, code: str):
-        super().__init__(path, f"Record extraction failed: {code}.")
+        message = f"Record extraction failed: {code}."
+        if code in COMPONENT_MESSAGES:
+            message += " " + COMPONENT_MESSAGES[code]
+        super().__init__(path, message)
         self.code = code
 
 
@@ -41,14 +50,28 @@ async def extract_record_snapshot(
     previous_count: int = 0,
     sampled_groups=None,
     frames=None,
+    branch=False,
+    static_child=False,
 ):
+    if frames and frames.reader:
+        return await frames.reader.extract(page, step, output, sampled_groups)
+
+    components = uses_components(step)
+
+    def protect(script):
+        if frames:
+            script = frames.guard(script)
+        return with_components(script) if components or frames else script
+
     async def observe(operation):
-        if step.paging:
+        if step.paging or components:
             return await cancellable_page_operation(page, operation)
         return await operation
 
     config = {
         "area": step.selector,
+        "components": components,
+        "branch": branch,
         "rows": step.record.rows,
         "fields": {name: field.model_dump() for name, field in step.record.fields.items()},
         "empty": step.record.empty_selector,
@@ -60,17 +83,18 @@ async def extract_record_snapshot(
     }
     script = files("browser_to_mcp").joinpath("record_extraction.js").read_text("utf-8")
     deadline = monotonic() + step.timeout_seconds
-    await observe(
-        page.wait_for_function(
-            frames.guard(script) if frames else script,
-            arg={**config, "readyOnly": True},
-            timeout=step.timeout_seconds * 1000,
+    if not static_child:
+        await observe(
+            page.wait_for_function(
+                protect(script),
+                arg={**config, "readyOnly": True},
+                timeout=step.timeout_seconds * 1000,
+            )
         )
-    )
     if sampled_groups:
         # Validate exactly the nodes being extracted in the same synchronous DOM read.
         # Both functions are packaged code. All page and proposal data stay in config.
-        snapshot = files("browser_to_mcp.builder").joinpath("snapshot.js").read_text("utf-8")
+        snapshot = snapshot_script()
         config["sampledGroups"] = sampled_groups
         script = (
             f"config => ({script})(config, rows => "
@@ -78,16 +102,24 @@ async def extract_record_snapshot(
         )
     # A row can mount before its required cells. Retry the whole aligned
     # snapshot, never individual cells from different revisions of a row.
-    if frames:
-        script = frames.guard(script)
+    script = protect(script)
     required = {k for k, field in output.record_fields.items() if not field.nullable}
-    for attempt in range(5):
+    attempts = 35 if components and not static_child else 5
+    for attempt in range(attempts):
         result = await observe(page.evaluate(script, {**config, "readyOnly": False}))
         if frames:
+            if attempt == 0 and frames.settling(result["frames"]) and monotonic() + 0.2 < deadline:
+                await asyncio.sleep(0.2)
+                continue
             frames.check(result["frames"])
-        if "error" in result or not pending_fields(result["records"], required):
+        # An upgrading host can exist before its root or rows. Never accept
+        # an empty list unless its reviewed marker is actually visible.
+        if error := result.get("error"):
+            if not components or error not in {"component_unavailable", "unconfirmed_empty"}:
+                break
+        elif not pending_fields(result["records"], required):
             break
-        if attempt == 4 or monotonic() + 0.1 >= deadline:
+        if attempt + 1 == attempts or monotonic() + 0.1 >= deadline:
             break
         await asyncio.sleep(0.1)
     if "error" in result:

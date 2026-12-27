@@ -1,35 +1,39 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
 ({area, rows, fields, empty, limit, cellLimit, byteLimit,
-  readyOnly, paging, previousCount}, checkRows) => {
-  const visible = el => !el.closest('[hidden]') &&
+  readyOnly, paging, previousCount, branch, components}, checkRows) => {
+  const query = components ? composed.query : (root, css) => root.querySelectorAll(css);
+  const closest = components ? composed.closest : (node, css) => node.closest(css);
+  const contains = components ? composed.contains : (root, node) => root.contains(node);
+  const parentOf = components ? composed.parent : node => node.parentElement;
+  const visible = components ? composed.visible : el => !closest(el, '[hidden]') &&
     el.checkVisibility({opacityProperty: true, visibilityProperty: true});
   // A display:contents container has no box. Its rows and field elements
   // must still pass their own visibility checks before we read any data.
-  const container = el => visible(el) ||
-    (getComputedStyle(el).display === 'contents' && !el.closest('[hidden]') &&
-     getComputedStyle(el).visibility === 'visible' && getComputedStyle(el).opacity !== '0');
+  const container = el => visible(el) || (!components &&
+    getComputedStyle(el).display === 'contents' && !el.closest('[hidden]') &&
+    getComputedStyle(el).visibility === 'visible' && getComputedStyle(el).opacity !== '0');
   const failure = (error, row, field) => ({error, row, field});
   try {
-    const roots = document.querySelectorAll(area);
+    const roots = query(document, area);
     if (roots.length !== 1) return readyOnly ? roots.length > 1 : failure('results_area');
     const root = roots[0];
     if (!container(root)) return readyOnly ? false : failure('hidden_area');
-    const foundRows = rows === ':scope' ? [root] : root.querySelectorAll(rows);
-    const pending = root.closest('[aria-busy="true"]') ||
-      [...root.querySelectorAll('[aria-busy="true"]')].some(container) ||
+    const foundRows = rows === ':scope' ? [root] : query(root, rows);
+    const pending = closest(root, '[aria-busy="true"]') ||
+      [...query(root, '[aria-busy="true"]')].some(container) ||
       (!paging && limit > 1 && foundRows.length &&
        Number(foundRows[0].getAttribute('aria-setsize')) > foundRows.length);
     if (pending) return readyOnly ? false : failure('listing_incomplete');
     const markers = [];
-    if (empty) for (const marker of root.querySelectorAll(empty)) {
+    if (empty) for (const marker of query(root, empty)) {
       if (visible(marker)) markers.push(marker);
       if (markers.length > 1) break;
     }
     let navigation;
     if (paging) {
-      const next = paging.next_selector ? document.querySelectorAll(paging.next_selector) : [];
+      const next = paging.next_selector ? query(document, paging.next_selector) : [];
       const end = [];
-      const endMarkers = paging.end_selector ? document.querySelectorAll(paging.end_selector) : [];
+      const endMarkers = paging.end_selector ? query(document, paging.end_selector) : [];
       for (const marker of endMarkers) {
         if (visible(marker) && (!paging.mode || marker.checkVisibility({opacityProperty: true})))
           end.push(marker);
@@ -60,11 +64,12 @@
         }
       }
     }
-    if (readyOnly) return foundRows.length > 0 || markers.length > 0;
+    if (branch && markers.length) return readyOnly ? true : failure('mixed_empty_state');
+    if (readyOnly) return branch || foundRows.length > 0 || markers.length > 0;
     if (foundRows.length > limit && !paging?.mode) return failure('row_limit');
     if (checkRows && checkRows(foundRows) !== true) return failure('listing_incomplete');
     if (!foundRows.length)
-      return markers.length === 1 ? {records: [], navigation} : failure('unconfirmed_empty');
+      return branch || markers.length === 1 ? {records: [], navigation} : failure('unconfirmed_empty');
     if (markers.length) return failure('mixed_empty_state');
     const matches = [];
     for (const row of foundRows) {
@@ -73,7 +78,7 @@
     }
     const selected = new Set(matches);
     for (const row of matches) {
-      for (let parent = row.parentElement; parent && parent !== root; parent = parent.parentElement)
+      for (let parent = parentOf(row); parent && parent !== root; parent = parentOf(parent))
         if (selected.has(parent)) return failure('overlapping_rows');
     }
     let bytes = 0;
@@ -83,7 +88,7 @@
       if (!container(row)) return failure('hidden_row', i);
       const record = {};
       for (const [name, spec] of Object.entries(fields)) {
-        const cells = spec.selector === ':scope' ? [row] : row.querySelectorAll(spec.selector);
+        const cells = spec.selector === ':scope' ? [row] : query(row, spec.selector);
         if (cells.length > 1) return failure('ambiguous_cell', i, name);
         if (!cells.length) {
           if (spec.source === 'class_token') return failure('missing_token', i, name);
@@ -91,20 +96,22 @@
           continue;
         }
         const cell = cells[0];
-        if (!row.contains(cell) || !visible(cell) ||
-            cell.closest('input,textarea,select,[contenteditable],iframe'))
+        if (!contains(row, cell) || !visible(cell) ||
+            closest(cell, 'input,textarea,select,[contenteditable],iframe'))
           return failure('unsupported_cell', i, name);
         let value;
         if (spec.source === 'class_token') {
-          if (cell.closest('button, option, [hidden], [aria-hidden="true"]') ||
+          if (closest(cell, 'button, option, [hidden], [aria-hidden="true"]') ||
               !cell.checkVisibility({opacityProperty:true, visibilityProperty:true}))
             return failure('unsupported_cell', i, name);
           const matches = Object.keys(spec.tokens).filter(token => cell.classList.contains(token));
           if (matches.length !== 1)
             return failure(matches.length ? 'contradictory_tokens' : 'missing_token', i, name);
           value = String(spec.tokens[matches[0]]);
+        } else if (spec.source === 'text') {
+          value = components ? composed.text(cell) : cell.innerText;
         } else {
-          value = spec.source === 'text' ? cell.innerText : cell.getAttribute(spec.source);
+          value = cell.getAttribute(spec.source);
         }
         if (value === null || value === undefined || value === '') { record[name] = null; continue; }
         if (value.length > cellLimit * 2 || [...value].length > cellLimit) return failure('cell_limit', i, name);
@@ -126,5 +133,8 @@
       records.push(record);
     }
     return {records, navigation};
-  } catch (_) { return readyOnly ? true : failure('invalid_selector_or_link'); }
+  } catch (error) {
+    const known = ['component_unavailable', 'component_ambiguous', 'component_limit'];
+    return readyOnly ? true : failure(known.includes(error.message) ? error.message : 'invalid_selector_or_link');
+  }
 }

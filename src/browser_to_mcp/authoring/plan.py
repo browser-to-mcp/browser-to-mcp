@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.loader import LoadedWorkflow, manifest_digest
 from browser_to_mcp.models import Workflow, WorkflowInput, schema_field_name_error
+from browser_to_mcp.observation.permissions import FrameRead
 from browser_to_mcp.recorder.capture import Capture
 from browser_to_mcp.recorder.draft import (
     Diagnostic,
@@ -157,6 +158,7 @@ def build_workflow(
     inputs: dict,
     outputs: dict,
     *,
+    frame_reads: list[FrameRead] | None = None,
     resource_hosts: list[ResourceHost] | None = None,
     read_profile: str | None = None,
 ) -> LoadedWorkflow:
@@ -169,6 +171,7 @@ def build_workflow(
         permissions={
             "allowed_domains": domains,
             "resource_hosts": resource_hosts or [],
+            "frame_reads": frame_reads or [],
             "read_profile": read_profile,
         },
         inputs=inputs,

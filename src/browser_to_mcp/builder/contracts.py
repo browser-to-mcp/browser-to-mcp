@@ -37,6 +37,7 @@ from browser_to_mcp.models import (
     WorkflowInput,
     schema_field_name_error,
 )
+from browser_to_mcp.observation.permissions import MAX_DOCUMENTS, FrameRead, validate_frame_reads
 from browser_to_mcp.resources import ResourceHost
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=MAX_LISTING_ROWS)]
@@ -68,6 +69,9 @@ class TaskRequest(ClosedModel):
     description: str = Field(min_length=1, max_length=4000)
     allowed_domains: list[str] = Field(min_length=1, max_length=16)
     read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
+    frame_reads: list[FrameRead] = Field(
+        default_factory=list, max_length=MAX_DOCUMENTS, exclude_if=lambda rules: not rules
+    )
     resource_hosts: list[ResourceHost] = Field(
         default_factory=list, max_length=16, exclude_if=lambda value: not value
     )
@@ -87,6 +91,16 @@ class TaskRequest(ClosedModel):
 
     @model_validator(mode="after")
     def boundaries(self):
+        if self.frame_reads:
+            if (
+                self.shape != "array"
+                or self.inventory
+                or self.read_profile
+                or self.inputs
+                or (self.max_pages != 1 and not self.paging_mode)
+            ):
+                raise ValueError("Frame reads require a fixed browser listing.")
+            validate_frame_reads(self.frame_reads, self.start_url)
         if self.resource_hosts and (self.shape != "array" or self.max_pages != 1 or self.inventory):
             raise ValueError("Extra resources require a single-page listing.")
         if self.paging_mode:
@@ -159,6 +173,7 @@ class TaskRequest(ClosedModel):
             self.shape == "array"
             and not self.inputs
             and not self.inventory
+            and not self.frame_reads
             and not self.resource_hosts
             and (self.max_pages == 1 or self.paging_mode == "scroll")
         )
@@ -452,6 +467,7 @@ def make_candidate(task: TaskRequest, response: str):
             inputs,
             outputs,
             resource_hosts=task.resource_hosts,
+            frame_reads=task.frame_reads,
             read_profile=task.read_profile,
         )
         # The same normalization and credential checks as manually supplied job drafts.

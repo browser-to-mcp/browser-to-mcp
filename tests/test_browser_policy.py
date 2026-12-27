@@ -568,3 +568,17 @@ def test_only_main_document_denials_take_precedence_over_frames():
         boundary.frames.record("unsupported")
         assert boundary.failure.code == "http_error"
         assert boundary.frames.notices[-1].action == "blocked"
+
+
+def test_blank_commits_are_deferred_but_unisolated_navigations_stop_the_listing():
+    from types import SimpleNamespace
+
+    boundary = BrowserBoundary(["example.org"], frame_stage="inspection")
+    boundary.page = SimpleNamespace(main_frame=object())
+    for url in ("about:blank", "", "chrome-error://chromewebdata/"):
+        boundary._navigation(SimpleNamespace(url=url))
+        assert not boundary.failure
+    boundary._navigation(SimpleNamespace(url="https://example.org/PRIVATE"))
+    assert boundary.failure.code == "frame"
+    assert boundary.frames.notices[-1].trigger == "navigation"
+    assert "PRIVATE" not in str(boundary.frames.notices)

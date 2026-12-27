@@ -1,28 +1,74 @@
-// Inspect the parent document only. This runs in the same turn as the row snapshot.
-(area, limit) => {
-  const elements = document.querySelectorAll('iframe,frame');
+// Parent evidence only. No child document, contentWindow or network probes.
+(area, limit, rows, selectors = [], prefix = false, elements = document.querySelectorAll('iframe,frame')) => {
   if (elements.length > limit) return [{relationship: 'limit'}];
   if (!elements.length) return [];
-  const root = area && document.querySelector(area);
+  let root = area && composed.query(document, area)[0];
+  // body is often chosen for convenience. Narrow it only with positive row evidence.
+  if (!root || root === document.body || root === document.documentElement) {
+    const scopes = document.querySelectorAll('main,[role="main"]');
+    const candidates = rows && root ? [...composed.query(root, rows)] : [];
+    root = scopes.length === 1 && candidates.every(row => composed.contains(scopes[0], row))
+      ? scopes[0] : null;
+    if (!root && candidates.length) {
+      let group = composed.parent(candidates[0]);
+      while (group && !candidates.every(row => composed.contains(group, row))) group = composed.parent(group);
+      if (group && group !== document.body && group !== document.documentElement) root = group;
+    }
+  }
+  const landmarks = 'aside,footer,nav,header';
+  const listing = '[role="list"],[role="feed"],[role="grid"],article,li,tr,[role="row"]';
   return Array.from(elements, el => {
-    if (el.localName !== 'iframe' || el.hasAttribute('srcdoc') || !el.getAttribute('src')?.trim())
+    if (el.localName !== 'iframe' || el.hasAttribute('srcdoc') || el.hasAttribute('csp') ||
+        (el.hasAttribute('sandbox') && !el.sandbox.contains('allow-same-origin')))
       return {relationship: 'unsupported'};
+    const blank = !el.getAttribute('src')?.trim() || el.src === 'about:blank';
     let url;
-    try { url = new URL(el.src); } catch { return {relationship: 'unsupported'}; }
-    if (!['http:', 'https:'].includes(url.protocol)) return {relationship: 'unsupported'};
-    const host = url.username || url.password ? null : url.hostname;
-    const purpose = [url.hostname, url.pathname, el.title, el.id, el.getAttribute('aria-label')];
-    if (purpose.some(value => /captcha|challenge|verify you are human|sign[-_ ]?in|login/i.test(value)))
+    try { url = new URL(blank ? 'about:blank' : el.src); }
+    catch { return {relationship: 'unsupported'}; }
+    if (!blank && (!['http:', 'https:'].includes(url.protocol) || url.username || url.password))
+      return {relationship: 'unsupported'};
+    const host = url.hostname || null;
+    const purpose = [url.hostname, url.pathname, url.search, el.title, el.id, el.name, el.getAttribute('aria-label')];
+    if (purpose.some(value => /captcha|challenge|verify you are human|sign[-_ ]?in|login|payment|checkout/i.test(value)))
       return {relationship: 'access_check', host};
-    // Keep these peripheral landmarks aligned with the listing observation walk.
-    // An enclosing landmark never excuses a frame within the selected results.
-    if (root?.contains(el) || el.closest('[role="list"],[role="feed"],[role="grid"],article,li,tr,[role="row"]'))
-      return {relationship: 'listing', host};
-    if (!el.checkVisibility({opacityProperty: true, visibilityProperty: true}))
+    const trigger = blank ? 'blank' : undefined;
+    const visible = el.checkVisibility({opacityProperty: true, visibilityProperty: true});
+    const box = el.getBoundingClientRect();
+    const matches = selectors.filter(selector => el.matches(selector));
+    if (matches.length) {
+      if (matches.length !== 1 || !visible || blank || !box.width || !box.height)
+        return {relationship: 'uncertain', host, trigger};
+      return {relationship: 'approved', host, index: selectors.indexOf(matches[0])};
+    }
+    // Defer a visible unapproved listing slot during disposable inspection.
+    // Extraction checks that all rows precede the frame in the DOM and on screen.
+    if (prefix && root && composed.contains(root, el) && !blank && visible && box.height && box.width &&
+        !composed.closest(el, listing) && elements.length === 1) {
+      const found = rows ? [...composed.query(root, rows)] : [];
+      if (!area || (found.length && found.every(row => {
+        const r = row.getBoundingClientRect();
+        return r.height > 0 && r.bottom <= box.top &&
+          composed.precedes(row, el);
+      }))) return {relationship: 'trailing', host};
+    }
+    if ((root && composed.contains(root, el)) || composed.closest(el, listing))
+      return {relationship: 'listing', host, trigger};
+    const landmark = composed.closest(el, landmarks);
+    if (visible && root) {
+      // display:contents has no box. Use actual row rectangles in that case.
+      const rects = root.getClientRects().length ? [root] : root.children;
+      for (const item of rects) {
+        const r = item.getBoundingClientRect();
+        if (box.left < r.right && box.right > r.left && box.top < r.bottom && box.bottom > r.top)
+          return {relationship: 'uncertain', host, trigger: 'overlap'};
+      }
+    }
+    if (landmark && (!root || !composed.contains(landmark, root)) &&
+        !composed.closest(el, '[aria-busy],[aria-controls]') &&
+        !landmark.querySelector('[aria-controls],[aria-busy],[role="feed"],[role="list"]'))
+      return {relationship: 'peripheral', host, trigger};
+    if (!visible && !blank && root && !composed.closest(el, '[aria-busy],[aria-controls]'))
       return {relationship: 'hidden', host};
-    const landmark = el.closest('aside,footer,nav,header');
-    if (landmark && (!root || !landmark.contains(root)))
-      return {relationship: 'peripheral', host};
-    return {relationship: 'uncertain', host};
+    return {relationship: 'uncertain', host, trigger};
   });
 }

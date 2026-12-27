@@ -287,6 +287,7 @@ class JobStore:
                 generation != "client"
                 or checked.inventory
                 or checked.max_pages != 1
+                or checked.frame_reads
                 or checked.resource_hosts
                 or checked.read_profile
             )

@@ -19,6 +19,8 @@ from pydantic import (
 )
 
 from browser_to_mcp.inventory.contracts import ForEach, Tokens
+from browser_to_mcp.observation.permissions import MAX_DOCUMENTS, FrameRead
+from browser_to_mcp.observation.shadow_dom import validate_component_path
 from browser_to_mcp.resources import ResourceHost
 
 ScalarValue = str | int | float | bool
@@ -101,6 +103,9 @@ class Permissions(StrictModel):
 
     allowed_domains: list[str] = Field(min_length=1)
     read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
+    frame_reads: list[FrameRead] = Field(
+        default_factory=list, max_length=MAX_DOCUMENTS, exclude_if=lambda rules: not rules
+    )
     resource_hosts: list[ResourceHost] = Field(
         default_factory=list, max_length=16, exclude_if=lambda value: not value
     )
@@ -238,6 +243,7 @@ class RecordExtractionField(StrictModel):
                 raise ValueError("A link path_prefix cannot contain query, fragment, or backslash.")
         elif self.path_prefix is not None:
             raise ValueError("Only href fields can declare a path_prefix.")
+        validate_component_path(self.selector)
         if "{{" in self.selector or "}}" in self.selector:
             raise ValueError("Record selectors must be fixed CSS, without templates.")
         return self
@@ -261,6 +267,8 @@ class RecordExtraction(StrictModel):
 
     @model_validator(mode="after")
     def validate_extraction(self):
+        validate_component_path(self.rows)
+        validate_component_path(self.empty_selector)
         if any("{{" in text or "}}" in text for text in (self.rows, self.empty_selector or "")):
             raise ValueError("Record selectors must be fixed CSS, without templates.")
         if self.unique_by is not None and self.unique_by not in self.fields:
@@ -293,6 +301,8 @@ class Paging(StrictModel):
 
     @model_validator(mode="after")
     def validate_paging(self):
+        validate_component_path(self.next_selector)
+        validate_component_path(self.end_selector)
         if not self.mode and not self.end_selector:
             raise ValueError("Numbered paging requires an explicit end marker.")
         if not self.mode and self.max_pages > 20:
@@ -365,6 +375,8 @@ class WorkflowStep(StrictModel):
             raise ValueError("Only extract_records can declare record extraction settings.")
         if self.paging is not None and self.action is not StepAction.EXTRACT_RECORDS:
             raise ValueError("Only extract_records can declare paging settings.")
+        if self.action is StepAction.EXTRACT_RECORDS:
+            validate_component_path(self.selector)
         if self.action is StepAction.EXTRACT_RECORDS and (
             not self.selector
             or len(self.selector) > 512

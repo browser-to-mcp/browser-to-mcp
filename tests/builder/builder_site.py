@@ -88,7 +88,7 @@ def expected(base, indexes=(0, 1, 2)):
 
 
 @contextmanager
-def serve():
+def serve(*, tls=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -99,6 +99,7 @@ def serve():
 
         def do_GET(self):
             self.server.hits.append(self.path)
+            self.server.headers_seen.append(self.headers)
             if self.path.startswith("/stall"):
                 self.server.release.wait(10)
             url = urlsplit(self.path)
@@ -116,6 +117,8 @@ def serve():
                 body, code = "PRIVATE", 429 if mode == "limited" else 401
             elif url.path == "/optional.js":
                 body, code = "PRIVATE", 403
+            elif mode in self.server.documents:
+                body, code = self.server.documents[mode], 200
             elif self.server.markup is not None:
                 body, code = self.server.markup, 200
             elif mode == "denied_with_frame":
@@ -215,12 +218,18 @@ def serve():
             if url.path.endswith(".js") and self.server.script is not None:
                 data, content_type = self.server.script.encode(), "application/javascript"
             self.send_response(code)
+            if mode == "download":
+                self.send_header("Content-Disposition", "attachment")
             self.send_header("Content-Type", content_type + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if tls:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+    server.headers_seen = []
+    server.documents = {}
     server.hits, server.mode, server.scenarios = [], "normal", []
     server.markup = server.script = None
     server.release = threading.Event()
@@ -229,7 +238,7 @@ def serve():
     )
     thread.start()
     try:
-        yield server, f"http://127.0.0.1:{server.server_port}"
+        yield server, f"{'https' if tls else 'http'}://127.0.0.1:{server.server_port}"
     finally:
         server.release.set()
         server.shutdown()

@@ -29,6 +29,7 @@ def prepare_listing(task, generation: str, request: Retrieval):
         and "paging_mode" not in task
         and "max_pages" not in task
         and not task.get("resource_hosts")
+        and not task.get("frame_reads")
         and listing_reads.lookup(task.get("start_url"))
     ):
         task["paging_mode"] = "scroll"
@@ -40,7 +41,12 @@ def prepare_listing(task, generation: str, request: Retrieval):
         or (request.count and request.count > checked.max_items)
         or (
             request.static_only
-            and (checked.read_profile or checked.resource_hosts or checked.max_pages != 1)
+            and (
+                checked.frame_reads
+                or checked.read_profile
+                or checked.resource_hosts
+                or checked.max_pages != 1
+            )
         )
     ):
         raise JobError("invalid_retrieval")
@@ -102,6 +108,10 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
             result = result[:count]
             reason = "requested_count"
 
+    if boundary.frames and boundary.frames.partial:
+        if not result:
+            raise JobError("listing_incomplete")
+        reason = "blocked"
     report = listing_report(
         step=step,
         inputs={},

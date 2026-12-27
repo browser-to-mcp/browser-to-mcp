@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from browser_to_mcp.browser_policy import request_violation
 from browser_to_mcp.models import MAX_LISTING_SCAN_ROWS, MAX_RECORD_BYTES, MAX_RECORD_ROWS
+from browser_to_mcp.observation.shadow_dom import uses_components, with_components
 from browser_to_mcp.records import cancellable_page_operation, extract_record_snapshot
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
@@ -109,7 +110,7 @@ def _numbered_additions(step, converted, seen, seen_pages):
     return additions
 
 
-async def _advance_listing(page, step, previous_count, *, listing_edge=False):
+async def _advance_listing(page, step, previous_count, *, listing_edge=False, embedded=False):
     """Recheck the control and advance once without accepting workflow JavaScript."""
     config = {
         "area": step.selector,
@@ -117,11 +118,30 @@ async def _advance_listing(page, step, previous_count, *, listing_edge=False):
         "paging": step.paging.model_dump(),
         "previousCount": previous_count,
         "listingEdge": listing_edge,
+        "components": uses_components(step),
     }
     script = files("browser_to_mcp").joinpath("listing_advance.js").read_text("utf-8")
+    if config["components"]:
+        script = with_components(script)
     error = await cancellable_page_operation(page, page.evaluate(script, config))
     if error:
         _fail(step, "The reviewed listing could not advance safely.")
+    if embedded:
+        # Capture new frame identities only after the parent advances. Child rows
+        # are never injected into the page, so they cannot signal DOM growth.
+        await cancellable_page_operation(
+            page,
+            page.wait_for_function(
+                with_components("""({area, rows, paging, previousCount}) => {
+                    const root = composed.query(document, area)[0];
+                    return root && (composed.query(root, rows).length !== previousCount ||
+                        (paging.end_selector && composed.query(document, paging.end_selector)
+                            .some(el => el.checkVisibility({opacityProperty:true}))));
+                }"""),
+                arg=config,
+                timeout=step.timeout_seconds * 1000,
+            ),
+        )
 
 
 async def collect_pages(
@@ -253,7 +273,11 @@ async def collect_pages(
                     if reads:
                         reads.advance()
                     await _advance_listing(
-                        page, step, len(previous), listing_edge=reads is not None
+                        page,
+                        step,
+                        navigation.get("parent_count", len(previous)),
+                        listing_edge=reads is not None,
+                        embedded="parent_count" in navigation,
                     )
                     continue
                 response = await cancellable_page_operation(

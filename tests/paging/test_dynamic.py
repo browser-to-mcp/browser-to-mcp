@@ -363,3 +363,29 @@ def test_scroll_rechecks_replaced_embeds_at_every_batch(paging_site, tmp_path):
     assert report.frames[-1].action == "blocked"
     assert report.returned == 0 and report.request_satisfied is None
     assert not paging_site.hits["forbidden"]
+
+
+def test_recheck_blank_widget_before_accepting_count(paging_site, tmp_path):
+    with pytest.raises(WorkflowExecutionError) as caught:
+        run_listing(paging_site, tmp_path, "scroll", "blank_moves", 1)
+    assert caught.value.frames[-1].relationship == "listing"
+    assert caught.value.frames[-1].action == "blocked"
+
+
+@pytest.mark.parametrize("mode", ["scroll", "load_more"])
+def test_internal_component_replaces_both_hosts_between_batches(paging_site, tmp_path, mode):
+    data = listing(paging_site.base, mode)
+    step = data["steps"][-1]
+    path = "shop-board >>> item-panel >>> "
+    step["selector"] = path + "#results"
+    step["paging"]["end_selector"] = path + ".end"
+    if mode == "load_more":
+        step["paging"]["next_selector"] = path + "button.more"
+    loaded = write_contract(tmp_path / "component.yaml", data)
+    result = asyncio.run(
+        replay_workflow(loaded, ["case=component", "count=5"], tmp_path / "traces")
+    )
+    assert result.outputs == {
+        "products": expected(paging_site.base),
+        "collection": dict(pages_read=3, complete=True, stop_reason="end"),
+    }

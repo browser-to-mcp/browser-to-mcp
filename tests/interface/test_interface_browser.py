@@ -146,6 +146,7 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
                                 relationship="listing",
                                 host="embed.example",
                                 action="blocked",
+                                trigger="redirect",
                             )
                         ],
                     }
@@ -205,7 +206,9 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
             await expect(failed.locator(".badge")).to_have_text("failed")
             await expect(failed).to_contain_text("Preview only · Coverage unverified · blocked")
             await expect(failed).not_to_contain_text("0 of 20 checked")
-            await expect(failed).to_contain_text("preview · listing · embed.example · blocked")
+            await expect(failed).to_contain_text(
+                "preview · listing · embed.example · blocked · redirect"
+            )
             await expect(failed).to_contain_text("Embedded content · Coverage unverified")
             await expect(result.locator("pre")).to_be_hidden()
             await result.get_by_role("button", name="Copy JSON").click()

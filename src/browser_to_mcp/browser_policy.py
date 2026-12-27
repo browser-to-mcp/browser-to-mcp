@@ -128,6 +128,8 @@ class BrowserBoundary:
         frame_stage: str | None = None,
         access_stage: str | None = None,
         reads=None,
+        frame_reads=(),
+        charge_frame=None,
         resource_hosts: tuple[ResourceHost, ...] = (),
     ):
         self.domains = list(domains)
@@ -136,7 +138,14 @@ class BrowserBoundary:
         self.reads = reads if not document_only and evaluation_page is None else None
         self._listing = listing and not document_only and evaluation_page is None
         self.frames = (
-            ListingFrames(frame_stage, self.deny)
+            ListingFrames(
+                frame_stage,
+                self.deny,
+                frame_reads,
+                charge_frame,
+                self.check_access,
+                lambda: self.failure or self.access_stop or self.closing,
+            )
             if frame_stage and not document_only and evaluation_page is None
             else None
         )
@@ -318,8 +327,10 @@ class BrowserBoundary:
 
     def _navigation(self, frame) -> None:
         if self.frames and self.page and frame != self.page.main_frame:
-            if frame.url != "chrome-error://chromewebdata/":
-                self.frames.record("unsupported")
+            # Chromium can commit an inert blank before applying frame-src.
+            # The embedding is checked again alongside the actual listing.
+            if frame.url not in ("", "about:blank", "chrome-error://chromewebdata/"):
+                self.frames.record("unsupported", trigger="navigation")
             return
         if self.page is not None and frame == self.page.main_frame:
             # The initial empty document is created before any workflow navigation.
@@ -357,7 +368,13 @@ class BrowserBoundary:
                 if self.page is None or frame.page != self.page:
                     self.deny("duplicate_tab")
                 elif self.frames:
-                    self.frames.record("unsupported")
+                    # A blocked child navigation never leaves this context. Only
+                    # tracked, direct embeds can be classified by their parent.
+                    if (
+                        not any(frame is f for f in self.frames.active)
+                        or not request.is_navigation_request()
+                    ):
+                        self.frames.record("unsupported", trigger="navigation")
                 else:
                     self.deny("frame")
                 return await route.abort()

@@ -35,6 +35,7 @@ MAX_LISTING_ROWS = 500
 MAX_LISTING_SCAN_ROWS = 2 * MAX_LISTING_ROWS
 MAX_LISTING_BATCHES = 50
 MAX_CELL_CHARS = 4096
+MAX_DETAIL_CHARS = 32768
 MAX_RECORD_BYTES = 262144
 
 
@@ -260,12 +261,46 @@ class RecordExtractionField(StrictModel):
         return result
 
 
+class DetailScope(StrictModel):
+    """Only one path segment per wildcard, never a host, query or action."""
+
+    link: str = Field(min_length=1, max_length=64)
+    path: str = Field(max_length=512, pattern=r"^/[a-zA-Z0-9_-]+(/([a-zA-Z0-9_-]+|\*))*/?$")
+    max_visits: int = Field(strict=True, ge=1, le=MAX_RECORD_ROWS)
+
+    def check_link(self, prefix, unique_by):
+        if self.link != unique_by or not prefix or not self.path.startswith(prefix):
+            raise ValueError("Details require a unique listing href covering the reviewed path.")
+
+
+class DetailRead(DetailScope):
+    static_listing: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    fields: dict[str, RecordExtractionField] = Field(min_length=1, max_length=MAX_RECORD_FIELDS)
+
+
+def cell_limit(details: DetailRead | None, name: str) -> int:
+    if details and name in details.fields and details.fields[name].source == "text":
+        return MAX_DETAIL_CHARS
+    return MAX_CELL_CHARS
+
+
 class RecordExtraction(StrictModel):
     rows: str = Field(min_length=1, max_length=512)
     fields: dict[str, RecordExtractionField] = Field(min_length=1, max_length=MAX_RECORD_FIELDS)
     empty_selector: str | None = Field(default=None, min_length=1, max_length=512)
     duplicates: Literal["reject", "keep", "deduplicate"] = "reject"
     unique_by: str | None = None
+    details: DetailRead | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @property
+    def all_fields(self):
+        return self.fields | self.details.fields if self.details else self.fields
+
+    def listing_output(self, output: StructuredOutput) -> StructuredOutput:
+        if not self.details:
+            return output
+        fields = {name: output.record_fields[name] for name in self.fields}
+        return output.model_copy(update={"items": RecordShape(properties=fields)})
 
     @model_validator(mode="after")
     def validate_extraction(self):
@@ -279,6 +314,11 @@ class RecordExtraction(StrictModel):
             raise ValueError("Deduplication requires an explicit unique_by field.")
         if self.duplicates == "keep" and self.unique_by is not None:
             raise ValueError("Keeping duplicates cannot also declare a unique key.")
+        if self.details:
+            link = self.fields.get(self.details.link)
+            self.details.check_link(link and link.path_prefix, self.unique_by)
+            if self.fields.keys() & self.details.fields.keys() or self.duplicates != "deduplicate":
+                raise ValueError("Use distinct detail fields and deduplicate by listing URL.")
         return self
 
 
@@ -563,6 +603,10 @@ class Workflow(StrictModel):
         return self.listing and not self.steps[1].paging
 
     @property
+    def details(self) -> DetailRead | None:
+        return self.steps[-1].record.details if self.listing else None
+
+    @property
     def resumable(self) -> bool:
         return bool(self.steps and self.steps[-1].paging and self.steps[-1].paging.continuation)
 
@@ -574,7 +618,8 @@ class Workflow(StrictModel):
             and (paging := self.steps[-1].paging)
             and (paging.mode or paging.continuation)
         ):
-            return self.outputs[self.steps[-1].id].max_items
+            limit = self.outputs[self.steps[-1].id].max_items
+            return min(limit, self.details.max_visits) if self.details else limit
         return None
 
     @property

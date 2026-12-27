@@ -80,7 +80,7 @@ def check_page_url(initial_url, target_url, page_number, step, allowed_domains):
         _fail(step, "The next page changed or dropped the original filters.")
 
 
-def _raw_rows(rows):
+def raw_rows(rows):
     # The standard output processor still performs the final closed-schema validation.
     return [
         {
@@ -296,7 +296,7 @@ async def collect_pages(
                             if reason == "requested_count" and more
                             else None
                         )
-                    return _raw_rows(rows), status
+                    return raw_rows(rows), status
                 # Keep sequential collection polite even on fast pages. This wait remains
                 # inside the collection deadline and is cancellable like navigation.
                 await asyncio.sleep(max(0, 1 - (monotonic() - page_started)))

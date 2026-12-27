@@ -103,6 +103,8 @@ def enable(args: Namespace) -> dict:
         preview["frame_reads"] = [r.model_dump() for r in workflow.permissions.frame_reads]
     if workflow.permissions.resource_hosts:
         preview["resource_hosts"] = [r.model_dump() for r in workflow.permissions.resource_hosts]
+    if workflow.details:
+        preview["details"] = workflow.details.model_dump(exclude_none=True)
     if args.dry_run:
         return {"status": "preview", **preview}
     if not args.approve:

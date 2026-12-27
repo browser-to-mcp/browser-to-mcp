@@ -52,6 +52,21 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
         )
 
     for step in workflow.steps:
+        if step.record and step.record.details:
+            if (
+                not workflow.listing
+                or (
+                    step.record.details.static_listing
+                    and (step.paging or workflow.permissions.resource_hosts)
+                )
+                or workflow.permissions.frame_reads
+                or workflow.permissions.read_profile
+            ):
+                raise WorkflowValidationError(
+                    FailureCategory.PERMISSION,
+                    f"steps.{step.id}.record.details",
+                    "Detail reads require a browser listing without frame or API grants.",
+                )
         if not isinstance(step.action, StepAction):
             raise WorkflowValidationError(
                 FailureCategory.POLICY, f"steps.{step.id}", "Unsupported action."
@@ -227,13 +242,14 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                     f"outputs.{name}",
                     "Numbered listings allow up to 100 rows.",
                 )
-            if set(producer.record.fields) != set(definition.record_fields):
+            fields = producer.record.all_fields
+            if set(fields) != set(definition.record_fields):
                 raise WorkflowValidationError(
                     FailureCategory.SCHEMA,
                     f"steps.{name}.record.fields",
                     "Extracted fields must exactly match the record schema.",
                 )
-            for field, extraction in producer.record.fields.items():
+            for field, extraction in fields.items():
                 if extraction.source == "class_token":
                     if definition.record_fields[field].type != "integer":
                         raise WorkflowValidationError(
@@ -509,7 +525,12 @@ def _validate_paging_outputs(workflow: Workflow, producers: dict) -> set[str]:
             )
         for condition in step.paging.filters:
             field = output.record_fields.get(condition.field)
-            if field is None or field.sensitive or not condition.accepts(field.type):
+            if (
+                condition.field not in step.record.fields
+                or field is None
+                or field.sensitive
+                or not condition.accepts(field.type)
+            ):
                 raise WorkflowValidationError(
                     FailureCategory.SCHEMA,
                     path,

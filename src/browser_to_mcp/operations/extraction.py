@@ -7,8 +7,10 @@ from playwright.async_api import Page
 from browser_to_mcp.browser_policy import BrowserBoundary
 from browser_to_mcp.models import OutputValue, Workflow, WorkflowStep
 from browser_to_mcp.operations.continuation import Continuation
-from browser_to_mcp.paging import collect_pages
+from browser_to_mcp.operations.details import enrich
+from browser_to_mcp.paging import collect_pages, raw_rows
 from browser_to_mcp.records import extract_records
+from browser_to_mcp.structured_outputs import validate_record_output
 from browser_to_mcp.tracing import TracePage
 
 
@@ -31,7 +33,7 @@ async def records(
         from browser_to_mcp.inventory.readers import read_categories
 
         return {step.id: await read_categories(page, workflow, inputs["categories"])}
-    output = workflow.outputs[step.id]
+    output = step.record.listing_output(workflow.outputs[step.id])
     frames = boundary.frames if boundary else None
     reads = boundary.reads if boundary else None
     if paging := step.paging:
@@ -50,8 +52,11 @@ async def records(
             frames=frames,
             check_access=boundary.check_access if boundary else None,
         )
-        return {step.id: rows, paging.status_output: status}
-    rows = await extract_records(page, step, output, frames=frames)
-    if reads and not reads.covers(rows, step.record.fields):
-        boundary.deny("listing_response")
-    return {step.id: rows}
+    else:
+        rows = await extract_records(page, step, output, frames=frames)
+        if reads and not reads.covers(rows, step.record.fields):
+            boundary.deny("listing_response")
+    if workflow.details:
+        selected = validate_record_output(rows, output, step.record, f"outputs.{step.id}")
+        rows = raw_rows(await enrich(page, boundary, workflow, selected, check, evidence=evidence))
+    return {step.id: rows, paging.status_output: status} if paging else {step.id: rows}

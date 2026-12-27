@@ -25,6 +25,7 @@ async def navigate(
     if (
         any(item.search for item in workflow.steps)
         or workflow.inventory
+        or workflow.details
         or any(item.paging for item in workflow.steps)
         or workflow.permissions.read_profile
         or workflow.permissions.frame_reads

@@ -59,6 +59,8 @@ async def extract_record_snapshot(
     initial=None,
     branch=False,
     static_child=False,
+    cell_limit=MAX_CELL_CHARS,
+    row_offset=0,
 ):
     if frames and frames.reader:
         return await frames.reader.extract(page, step, output, sampled_groups)
@@ -83,7 +85,8 @@ async def extract_record_snapshot(
         "fields": {name: field.model_dump() for name, field in step.record.fields.items()},
         "empty": step.record.empty_selector,
         "limit": output.max_items if output.type == "array" else 1,
-        "cellLimit": MAX_CELL_CHARS,
+        "cellLimit": cell_limit,
+        "detailLink": step.record.details.link if step.record.details else None,
         "byteLimit": MAX_RECORD_BYTES,
         "paging": step.paging.browser_config() if step.paging else None,
         "pageNumber": page_number,
@@ -137,7 +140,7 @@ async def extract_record_snapshot(
     if "error" in result:
         path = f"outputs.{step.id}"
         if result.get("row") is not None:
-            path += f".{result['row']}"
+            path += f".{row_offset + result['row']}"
         if result.get("field") is not None:
             path += f".{result['field']}"
         raise RecordExtractionError(path, result["error"])
@@ -156,7 +159,7 @@ async def extract_record_snapshot(
                 or not parsed.path.startswith(spec.path_prefix)
             ):
                 raise OutputValidationError(
-                    f"outputs.{step.id}.{index}.{name}",
+                    f"outputs.{step.id}.{row_offset + index}.{name}",
                     "Product link is outside its reviewed host or path, or contains a secret.",
                 )
     if output.type == "object":

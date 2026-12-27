@@ -190,8 +190,9 @@ def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method
         unique = count if step.record.duplicates != "keep" else None
         if step.paging:
             reason = outputs[step.paging.status_output]["stop_reason"]
-            inspected = sum(p.rows_read for p in action.pages)
-            unique = action.pages[-1].unique_seen
+            pages = [p for p in action.pages if p.row_index is None]
+            inspected = sum(p.rows_read for p in pages)
+            unique = pages[-1].unique_seen
         reports[step.id] = listing_report(
             step=step,
             inputs=inputs,
@@ -200,7 +201,7 @@ def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method
             reason=reason,
             seconds=seconds,
             unique=unique,
-            matched=action.pages[-1].valid_matches if step.paging else None,
+            matched=pages[-1].valid_matches if step.paging else None,
             method=method,
             item=item,
         )

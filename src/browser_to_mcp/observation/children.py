@@ -14,9 +14,10 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from .child_document import ACCESS_STOPS, ChildStop, fetch_html, isolated_document
 from .frames import EMBEDDINGS, MAX_FRAMES, FrameBlocked
 from .permissions import MAX_DEPTH, MAX_DOCUMENTS
+from .shadow_dom import snapshot_script, with_components
 
 SLOTS = files(__package__).joinpath("slots.js").read_text("utf-8")
-CAPTURE = files("browser_to_mcp.builder").joinpath("snapshot.js").read_text("utf-8")
+CAPTURE = snapshot_script()
 CHILD_SECONDS = 3
 TOTAL_SECONDS = 10
 
@@ -40,10 +41,13 @@ async def _wait_for_slots(page, rules):
     """Give lazy embeds a short chance to acquire a src. Never navigate them."""
     try:
         await page.wait_for_function(
-            """selectors => selectors.every(selector => {
-                const frame = document.querySelector(selector);
-                return frame?.getAttribute('src')?.trim() && frame.src !== 'about:blank';
-            })""",
+            with_components("""selectors => {
+                const frames = composed.frames();
+                return selectors.every(selector => {
+                    const frame = frames.find(node => node.matches(selector));
+                    return frame?.getAttribute('src')?.trim() && frame.src !== 'about:blank';
+                });
+            }"""),
             arg=[r.selector for r in rules],
             timeout=750,
         )
@@ -178,7 +182,9 @@ class FrameReader:
         }
         if rules and not ancestors:
             await _wait_for_slots(page, rules)
-        handle = await page.evaluate_handle(f"config => ({SLOTS})(config, {EMBEDDINGS})", config)
+        handle = await page.evaluate_handle(
+            with_components(f"config => ({SLOTS})(config, {EMBEDDINGS})"), config
+        )
         try:
             state = await handle.evaluate("describe => describe()")
             self._check_slots(state, rules, child=bool(ancestors))

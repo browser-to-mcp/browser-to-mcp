@@ -5,13 +5,17 @@
   const url = location.href;
   const identities = new WeakMap();
   let next = 0, revision = 0, previous = [];
+  const identity = element => {
+    if (!identities.has(element)) identities.set(element, ++next);
+    return identities.get(element);
+  };
   return inventory => {
     // A same-context navigation or document rewrite can leave this handle alive.
     if (root !== document.documentElement || url !== location.href) return {stale: true};
     const refs = [];
-    const view = snapshot(inventory, (element, index) => {
-      if (!identities.has(element)) identities.set(element, ++next);
-      refs[index] = identities.get(element);
+    const view = snapshot(inventory, (element, index, owners) => {
+      const id = identity(element);
+      refs[index] = owners ? [...owners.map(identity), id].join('/') : id;
     });
     const {nodes, ...metadata} = view;
     const changed = [];

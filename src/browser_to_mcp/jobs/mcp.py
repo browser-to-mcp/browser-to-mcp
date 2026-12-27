@@ -129,7 +129,9 @@ def create_job_server(directory, *, managed=False):
         Single-page lists allow up to 500 rows by default. For numbered pages choose
         max_items up to 100 (default 50). No shell commands are needed.
         If untrusted_page includes sampled_groups, use the examples to select the entire
-        list. Preview checks the selection against the full group.
+        list. Preview checks the selection against the full group. In record selectors,
+        use >>> only to enter a visible open_root, for example job-board >>> #jobs.
+        Closed components cannot be read. Never treat missing access as an empty list.
         Supply a fresh lowercase, hyphenated UUIDv4 as request_key. Reuse it only
         to retry the identical request. The returned id is the job_id for later calls.
         The task declares name, start_url, description, allowed_domains, inputs, and fields.

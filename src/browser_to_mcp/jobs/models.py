@@ -9,6 +9,7 @@ from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
 from browser_to_mcp.chromium import LAUNCH_MESSAGES
 from browser_to_mcp.observation.frames import MAX_FRAMES, FrameNotice
+from browser_to_mcp.observation.shadow_dom import COMPONENT_MESSAGES
 from browser_to_mcp.resources import MAX_BLOCKED_RESOURCES, BlockedResource
 from browser_to_mcp.verification.completeness import Verification
 
@@ -88,6 +89,7 @@ class Question(ClosedModel):
 
 MESSAGES = {
     **LAUNCH_MESSAGES,
+    **COMPONENT_MESSAGES,
     "invalid_retrieval": (
         "Retrieve a public array with client generation on a managed server. Use a concrete "
         "URL and no inputs. Count must fit the row limit. Static-only reads cannot page "

@@ -15,6 +15,7 @@ from browser_to_mcp.capabilities.detection import ListingSignals, detect
 from browser_to_mcp.capabilities.readiness import ready_to_plan
 from browser_to_mcp.jobs.models import JobError
 from browser_to_mcp.observation.accessibility import describe
+from browser_to_mcp.observation.shadow_dom import with_components
 
 MAX_BYTES = 65536
 
@@ -38,7 +39,7 @@ class Document:
     epoch: str = field(default_factory=lambda: uuid4().hex)
     revision: int = 0
     nodes: list[dict] = field(default_factory=list)
-    references: list[tuple[str, int]] = field(default_factory=list)
+    references: list[tuple[str, int | str]] = field(default_factory=list)
     signals: ListingSignals | None = None
     sampled_groups: list[dict] = field(default_factory=list)
 
@@ -86,7 +87,7 @@ def observation_script(frames=None):
     changes = package.joinpath("listing_state.js").read_text("utf-8")
     if frames:
         capture = frames.guard_observation(capture)
-    return f"epoch => ({changes})({capture}, epoch)"
+    return f"epoch => ({changes})({with_components(capture)}, epoch)"
 
 
 async def observe(page, boundary, check_boundary, *, inventory, listing, static, frames=None):

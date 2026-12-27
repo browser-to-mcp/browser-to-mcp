@@ -25,6 +25,12 @@ def listing(mode="scroll", *, second="append"):
       let batch = 1;
       function more() {{
         batch++;
+        if ('{second}' === 'verify') {{
+          document.title = 'Security check';
+          document.body.insertAdjacentHTML('afterbegin','<h1>Verify you are human</h1>');
+          fetch('/apply', {{method: 'POST'}}).catch(() => {{}});
+          return;
+        }}
         if ('{second}' === 'blocked') {{
           fetch('/apply', {{method: 'POST'}}).catch(() => {{}});
           return;
@@ -268,5 +274,22 @@ def test_count_never_changes_a_draft_only_request_into_a_retrieval(store):
             assert response.isError
             assert response.structuredContent["code"] == "invalid_retrieval"
             assert not store.directory.exists()
+
+    asyncio.run(check())
+
+
+def test_verification_during_execution_keeps_preview_partial(store, catalog_site):
+    site, base = catalog_site
+    site.markup = listing("load_more", second="verify")
+
+    async def check():
+        async with managed(store) as client:
+            job = await poll(client, await submit(client, request(base, mode="load_more")))
+            assert job["state"] == "failed" and job["preview"]["partial"]
+            assert "verification_required, execution" in job["error"]["message"]
+            assert not job["execution"]["verified_count"]
+            assert "result" not in job["execution"]
+        assert not any(isinstance(hit, tuple) for hit in site.hits)
+        assert not store.directory.exists()
 
     asyncio.run(check())

@@ -416,6 +416,7 @@ def test_reject_changed_script_and_bad_responses(store, board, broken):
     job = inspect(store, site)
     assert job["state"] == "failed" and job["error"]["code"] == "page_listing_response", job
     assert not job["artifact"] and "PRIVATE" not in json.dumps(job)
+    assert "blocked_dependency" in job["error"]["message"]
     assert len(site.calls) == (2 if broken == "script" else 3)
 
 

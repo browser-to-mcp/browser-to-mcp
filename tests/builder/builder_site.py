@@ -107,7 +107,16 @@ def serve():
             if page == "1" and self.server.scenarios:
                 self.server.mode = self.server.scenarios.pop(0)
             mode = self.server.mode
-            if self.server.markup is not None:
+            if mode == "redirect":
+                self.send_response(302)
+                self.send_header("Location", "/never?token=PRIVATE")
+                self.end_headers()
+                return
+            if mode in ("limited", "unauthorized"):
+                body, code = "PRIVATE", 429 if mode == "limited" else 401
+            elif url.path == "/optional.js":
+                body, code = "PRIVATE", 403
+            elif self.server.markup is not None:
                 body, code = self.server.markup, 200
             elif mode == "denied_with_frame":
                 body, code = '<h1>Denied</h1><iframe src="about:blank"></iframe>', 403

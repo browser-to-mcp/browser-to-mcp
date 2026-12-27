@@ -292,6 +292,14 @@ def test_published_catalog_over_stdio(catalogs, tmp_path, monkeypatch):
                         base, (0, 1) if limit == 1 else (0, 1, 2)
                     )
                     assert result.meta["publication"]["tool_id"] == tool_id
+                site.mode = "denied_with_frame"
+                blocked = await session.call_tool("collect_catalog", {"catalog": "books"})
+                assert blocked.isError
+                assert "access_denied, execution" in blocked.structuredContent["message"]
+                assert blocked.meta["publication"]["tool_id"] == tool_id
+                report = blocked.meta["verification"]["products"]
+                assert report["request_satisfied"] is None and report["returned"] == 0
+                assert report["stop_reason"] == "blocked"
                 before = len(site.hits)
                 assert (await session.call_tool("collect_catalog", {"catalog": "laptops"})).isError
                 assert len(site.hits) == before

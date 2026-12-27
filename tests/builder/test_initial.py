@@ -278,3 +278,27 @@ def test_linked_list_requires_one_unambiguous_column_with_all_rows():
 def test_list_replacement_needs_the_running_page(target):
     script = f"<script>setTimeout(() => {target}.textContent = 'Updated', 100)</script>"
     assert not initial_titles(linked_posts() + script, 0)
+
+
+def test_delayed_title_change_takes_priority_over_matching_links(store, catalog_site):
+    site, base = catalog_site
+    page = linked_posts("headings").replace("section", "article").split("<script")[0]
+    site.markup = (
+        page
+        + """<script>
+        setTimeout(() => document.querySelector('.role a').textContent = "Updated", 100);
+    </script>"""
+    )
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, count=2, mode=None)
+            done = await poll(client, await submit(client, payload))
+            assert done["state"] == "completed", done.get("error")
+            assert not done["report"]["strategy"].get("initial_html")
+            assert done["execution"]["result"] == [
+                {"title": "Updated"},
+                {"title": "Technical Writer"},
+            ]
+
+    asyncio.run(check())

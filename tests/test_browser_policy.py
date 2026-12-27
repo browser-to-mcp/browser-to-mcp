@@ -77,10 +77,18 @@ def test_shared_url_decisions_never_include_private_url(url, code):
         ("https://fonts.googleapis.com/css2", "stylesheet", "GET", {}, "optional"),
         ("https://cdn.example/site.css", "stylesheet", "GET", {}, None),
         ("https://cdn.example/lib.js", "script", "GET", {"has_body": True}, None),
+        ("https://cdn.example/data", "fetch", "GET", {}, "blocked_dependency"),
+        ("https://cdn.example/data", "XHR", "GET", {"has_body": True}, None),
         ("https://cdn.example/data", "XHR", "POST", {"has_body": True}, "blocked_method"),
         ("https://cdn.example/data", "fetch", "POST", {"static": True}, None),
-        ("https://cdn.example/data", "fetch", "POST", {"headers": ["Cookie"]}, None),
-        ("https://cdn.example/data", "fetch", "POST", {"headers": ["authorization"]}, None),
+        ("https://cdn.example/data", "fetch", "POST", {"headers": {"Cookie": "fixture"}}, None),
+        (
+            "https://cdn.example/data",
+            "fetch",
+            "POST",
+            {"headers": {"authorization": "fixture"}},
+            None,
+        ),
         ("https://cdn.example/data", "fetch", "OPTIONS", {}, None),
         ("https://cdn.example/data", "document", "POST", {}, None),
         ("https://jobs.example/apply", "fetch", "POST", {}, None),
@@ -92,10 +100,30 @@ def test_shared_url_decisions_never_include_private_url(url, code):
 def test_shared_listing_denials(url, kind, method, options, expected):
     assert (
         denied_listing_request(
-            url, kind, method, host="jobs.example", **({"headers": []} | options)
+            url, kind, method, host="jobs.example", **({"headers": {}} | options)
         )
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    "origin,method,expected",
+    [
+        ("https://jobs.example", "GET", "blocked_preflight"),
+        ("https://jobs.example", "POST", "blocked_preflight"),
+        ("https://jobs.example", "DELETE", None),
+        ("https://elsewhere.example", "GET", None),
+    ],
+)
+def test_shared_listing_denials_for_preflight(origin, method, expected):
+    decision = denied_listing_request(
+        "https://api.example/jobs",
+        "XHR",
+        "OPTIONS",
+        host="jobs.example",
+        headers={"Origin": origin, "Access-Control-Request-Method": method},
+    )
+    assert decision == expected
 
 
 def test_hosted_execution_refused_before_creating_browser_context():

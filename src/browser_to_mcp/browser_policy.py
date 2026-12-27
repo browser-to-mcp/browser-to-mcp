@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from importlib.resources import files
@@ -103,16 +103,17 @@ def denied_listing_request(
     method: str,
     *,
     host: str,
-    headers: Iterable[str],
+    headers: Mapping[str, str],
     has_body: bool = False,
     static: bool = False,
-) -> Literal["optional", "blocked_dependency", "blocked_method"] | None:
+) -> Literal["optional", "blocked_dependency", "blocked_method", "blocked_preflight"] | None:
     """Classify an already denied request. Never grant access or inspect a POST body.
 
     None means the caller's normal refusal applies. Only independently validated rows
     may survive a missing dependency or a locally refused background POST.
     """
-    if any(k.lower() in {"authorization", "cookie", "proxy-authorization"} for k in headers):
+    fields = {key.lower(): value for key, value in headers.items()}
+    if fields.keys() & {"authorization", "cookie", "proxy-authorization"}:
         return None
     kind = kind.lower()
     get = method == "GET" and not has_body
@@ -145,10 +146,18 @@ def denied_listing_request(
             return "optional"
         if parsed.netloc == "www.google-analytics.com" and parsed.path == "/analytics.js":
             return "optional"
-        if safe_url(url):
-            return "blocked_dependency"
-    if method == "POST" and kind in {"fetch", "xhr"} and safe_url(url):
-        return "blocked_method"
+    if get and kind in {"script", "fetch", "xhr"} and safe_url(url):
+        return "blocked_dependency"
+    if kind in {"fetch", "xhr"} and safe_url(url):
+        if method == "POST":
+            return "blocked_method"
+        if (
+            method == "OPTIONS"
+            and not has_body
+            and fields.get("origin") == f"https://{host}"
+            and fields.get("access-control-request-method") in {"GET", "POST"}
+        ):
+            return "blocked_preflight"
     return None
 
 
@@ -296,9 +305,21 @@ class BrowserBoundary:
             await context.close()
             raise
 
-    def _capability(self, _source: dict, code: object) -> None:
+    def _capability(self, source: dict, code: object) -> None:
         if self.frames and code == "frame":
             self.frames.record("unsupported")
+        elif (
+            code == "worker"
+            and self._listing
+            and self.frames
+            and not self.reads
+            and self.access.status == 200
+            and self.page
+            and source.get("frame") == self.page.main_frame
+        ):
+            # The constructor threw before creating a worker. CSP also blocks its
+            # script. Never apply this exception to a running worker or a service worker.
+            self.incomplete_reason = self.incomplete_reason or "blocked_worker"
         elif isinstance(code, str):
             self.deny(code)
 
@@ -432,14 +453,13 @@ class BrowserBoundary:
                 request.method,
                 host=self.access.host,
                 headers=await request.all_headers(),
-                has_body=request.method == "GET" and request.post_data_buffer is not None,
+                has_body=request.method != "POST" and request.post_data_buffer is not None,
             )
         if reason == "optional":
             return
         self.note_block(resource, request.method)
         if reason:
-            if not self.incomplete_reason or reason == "blocked_method":
-                self.incomplete_reason = reason
+            self.incomplete_reason = self.incomplete_reason or reason
         elif request.method != "GET":
             self.deny("write_request")
         elif initial_style:
@@ -613,6 +633,8 @@ class BrowserBoundary:
                 # Appending a policy keeps the site's own restrictions in force.
                 headers = dict(response.headers)
                 policy = "frame-src 'none'; object-src 'none'"
+                if self._listing:
+                    policy += "; worker-src 'none'"
                 if self._document_only:
                     headers.pop("link", None)
                     styles = "'unsafe-inline'"

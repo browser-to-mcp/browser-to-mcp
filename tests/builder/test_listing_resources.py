@@ -165,6 +165,8 @@ def test_unapproved_method_remains_fatal_even_with_a_host_grant(store, catalog_s
 @pytest.mark.parametrize(
     "url,method,empty,complete",
     [
+        ("/worker.js", "Worker", False, False),
+        ("/shared.js", "SharedWorker", True, False),
         ("https://events.example.invalid/collect", "POST", False, False),
         ("https://events.example.invalid/collect", "POST", True, False),
         ("https://assets.example.invalid/jobs.js", "GET", False, False),
@@ -176,11 +178,14 @@ def test_denied_listing_requests_preserve_only_verified_rows(
 ):
     site, base = catalog_site
     cards = '<p class="empty">No roles</p>' if empty else CARDS
-    script_tag = (
-        f'<script>fetch("{url}", {{method:"POST", credentials:"omit"}}).catch(() => {{}})</script>'
-        if method == "POST"
-        else f'<script src="{url}"></script>'
-    )
+    if method == "POST":
+        script_tag = (
+            f'<script>fetch("{url}", {{method:"POST",credentials:"omit"}}).catch(()=>{{}})</script>'
+        )
+    elif method == "GET":
+        script_tag = f'<script src="{url}"></script>'
+    else:
+        script_tag = f'<script>new {method}("{url}")</script>'
     site.markup = f'<main id="roles">{cards}</main>{script_tag}'
     fetch = Route.fetch
     sent = []
@@ -195,7 +200,8 @@ def test_denied_listing_requests_preserve_only_verified_rows(
     budgets = Budgets(browser_actions=8)
     job = phase(store, store.start_task(str(uuid4()), task, budgets, retrieval=Retrieval()))
     assert job["state"] == "waiting_for_input", job
-    assert [r["method"] for r in job.get("blocked_resources", [])] == ([] if complete else [method])
+    expected = [method] if not complete and method in {"GET", "POST"} else []
+    assert [r["method"] for r in job.get("blocked_resources", [])] == expected
     ctx = store.read_context(job["id"])
     plan = PLAN | {"record": PLAN["record"] | {"empty_selector": ".empty"}}
     store.submit_proposal(job["id"], ctx["question_id"], ctx["revision"], plan)

@@ -325,6 +325,36 @@ and missing data within a time limit. It reserves space for
 and their evidence cannot fit, the builder reports `page_too_large`.
 After navigation it discards stale references and retries inspection once.
 
+### Listings inside open components
+
+Some sites put each job card inside a web component. The builder marks
+visible hosts with `open_root: true`. Use `>>>` to enter one open root at
+a time. In this `extract_records` fragment, the board contains the list,
+and each card contains its own title.
+
+```yaml
+selector: "job-board >>> #jobs"
+record:
+  rows: "job-card"
+  fields:
+    title:
+      selector: ":scope >>> .title"
+```
+
+`:scope` starts at the current row. Each host must match exactly once
+and be visible. Use simple tags, IDs, classes or attribute selectors on
+each side of `>>>`. The same syntax works for empty markers and paging
+controls. Ordinary CSS keeps its existing meaning.
+
+The reader follows assigned slots in display order and checks the path
+again after each update. A scrolling list can use a shared scroll area
+inside the results. Each scan allows up to eight nested roots, 512 roots
+in total and 25,000 visited nodes within the run deadline.
+
+A missing, ambiguous or closed host leaves the result unverified. Check
+the path against a fresh observation. Only a visible reviewed empty marker
+can establish an empty list. Entering a component grants no frame access.
+
 ### Listings inside frames
 
 By default, the browser blocks embedded pages, including ones on the same

@@ -9,7 +9,7 @@
 
 ## Setup and local development
 
-From the repository root, use Python 3.11+, uv and Node.js 22+.
+Use Python 3.11+, uv and Node.js 22+ at the repository root.
 
 - Install dependencies with `uv sync --locked --all-groups`, `uv run playwright install chromium` and `npm ci`.
 - Run `npm run build` to bundle the CLI, engine and starters.
@@ -27,19 +27,21 @@ Use managed jobs MCP tools for public listings. Set `retrieve=true` for results.
 
 ### Embedded listings
 
+Use explicit [`>>>` paths](docs/WORKFLOWS.md#listings-inside-open-components) for visible open components. Recheck hosts after updates. Leave closed roots inaccessible.
+
 Keep live frames blocked. Only reviewed [frame reads](docs/WORKFLOWS.md#listings-inside-frames) may fetch public HTML separately. Recheck the exact `parent_url`, `selector` and child `url` before each GET. Models cannot grant access. Isolate child reads from cookies, scripts, redirects and subresources.
 
-Verify display order before merging rows. Label proven earlier rows as partial when coverage is uncertain. A blocked frame never proves an empty list.
+Check display order before merging. Label verified prefixes as partial. Blocked frames never prove emptiness.
 
 ## Testing
 
 Add regression tests with local pages and invented data. Cover valid results, broken markup and cleanup on interruption. Preserve `tests/fixtures/catalogs/`.
 
-- Python tests follow `tests/**/test_*.py`. Run `uv run pytest tests/test_replay.py -q` for replay or `uv run pytest` for everything. For frame changes, start with `uv run pytest -q tests/builder/test_frame_reads.py tests/jobs/test_frame_permissions.py`.
+- Name tests `tests/**/test_*.py`. Run `uv run pytest` for everything. For frames, start with `uv run pytest -q tests/builder/test_frame_reads.py tests/jobs/test_frame_permissions.py`.
 - Put Node tests in `packages/cli/test/*.test.mjs`. Run `npm test` and `npm run test:pack`.
 
 ## Commits and pull requests
 
 Discuss permission or workflow syntax changes first. Keep commits focused and imperative, such as `feat(cli): validate starter names`.
 
-Target `main`. Follow the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Link issues, describe user-visible changes, browser access and data handling, and list test results and gaps. Exclude credentials, private URLs, traces and recordings.
+Target `main`. Follow the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Link issues. Explain user-visible changes, browser access, data handling, test results and gaps. Exclude credentials, private URLs, traces and recordings.

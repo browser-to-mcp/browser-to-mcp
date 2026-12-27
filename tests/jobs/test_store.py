@@ -176,6 +176,34 @@ def test_budget_reservations_are_atomic_and_cannot_exceed_limits(store, candidat
         store.reserve(job["id"], **{dimension: True})
 
 
+def test_correction_requires_remaining_budget_and_can_only_be_claimed_once(store):
+    task = dict(
+        name="roles",
+        description="Read roles",
+        start_url="https://board.example/jobs",
+        allowed_domains=["board.example"],
+        inputs={},
+        shape="array",
+        fields={"title": {"description": "Title"}},
+    )
+    job = store.start_task(str(uuid4()), task, Budgets(browser_actions=10))
+    store.claim()
+
+    def correct(left):
+        return store.begin_correction(job["id"], "missing_field", "old", left)
+
+    assert not correct(0)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sum(pool.map(correct, [3, 3])) == 1
+    snapshot = store.read(job["id"])
+    JobSnapshot.model_validate(snapshot)
+    assert snapshot["recovery"]["remaining"]["requests"] == 3
+    store.cancel(job["id"])
+    with pytest.raises(JobError) as error:
+        correct(3)
+    assert error.value.code == "cancelled"
+
+
 def test_output_budget_failure_and_tampered_reviewed_artifact(store, candidate):
     job = start(store, candidate, output_bytes=1)
     store.claim()

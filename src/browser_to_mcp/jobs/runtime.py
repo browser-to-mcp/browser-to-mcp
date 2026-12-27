@@ -6,6 +6,7 @@ import asyncio
 import json
 from contextlib import AsyncExitStack
 from time import monotonic
+from urllib.parse import urljoin
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
@@ -20,6 +21,8 @@ from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.observation.frames import FrameBlocked
 from browser_to_mcp.observation.network import dependencies
+from browser_to_mcp.observation.shadow_dom import snapshot_script
+from browser_to_mcp.operations.details import detail_document, enrich, permitted
 from browser_to_mcp.planner.initial import InitialList
 from browser_to_mcp.planner.recovery import can_reobserve
 from browser_to_mcp.records import cancellable_page_operation, extract_records
@@ -307,11 +310,40 @@ class JobBrowser:
                 frames=self._boundary.frames,
             )
         )
-        data = json.dumps(value, ensure_ascii=False)
-        if len(data.encode()) > MAX_BYTES:
+        return self._meter_observation(value)
+
+    def _meter_observation(self, value):
+        size = len(json.dumps(value, ensure_ascii=False).encode())
+        if size > MAX_BYTES or value.get("clipped"):
             raise JobError("page_too_large")
-        self._context.store.reserve(self._context.job_id, output_bytes=len(data.encode()))
+        self._context.store.reserve(self._context.job_id, output_bytes=size)
         return value
+
+    async def sample_detail(self, task, nodes):
+        """Give the proposer one bounded sample without leaving the listing."""
+
+        async def sample():
+            base = await self._page.evaluate("document.baseURI")
+            for node in nodes:
+                href = node["attrs"].get("href")
+                if node["tag"] != "a" or not href:
+                    continue
+                if node.get("unsafe_control") and not node.get("link_only"):
+                    continue
+                # Snapshot attributes stop at 512 characters. Never follow a prefix.
+                if len(href) >= 512 or "?" in href or "#" in href:
+                    continue
+                url = urljoin(base, href)
+                if permitted(task.start_url, url, task.details):
+                    async with detail_document(self._page, self._boundary, url, "details") as doc:
+                        return url, await doc.evaluate(snapshot_script(), False)
+            raise JobError("task_missing_data")
+
+        try:
+            url, view = await self._call(sample)
+        except OutputValidationError:
+            raise JobError("detail_unavailable") from None
+        return url, self._meter_observation(view)
 
     async def preview(self, workflow, *, sampled_groups=None):
         """Validate the proposed fields on this page using the normal fixed extractor."""
@@ -337,7 +369,7 @@ class JobBrowser:
         # the listing. Numbered previews still skip all navigation checks.
         if step.paging and not step.paging.mode:
             step = step.model_copy(update={"paging": None})
-        definition = workflow.outputs[step.id]
+        definition = step.record.listing_output(workflow.outputs[step.id])
 
         frames = self._boundary.frames
         if frames:
@@ -375,6 +407,15 @@ class JobBrowser:
             )
         else:
             checked = validate_record_output(raw, definition, step.record, f"outputs.{step.id}")
+        if workflow.details and checked:
+            job = self._context.store.internal(self._context.job_id)
+            if not job.get("retrieval"):
+                sample = await self._call(
+                    lambda: enrich(
+                        self._page, self._boundary, workflow, checked[:1], self._check_boundary
+                    )
+                )
+                self._check_sample(sample)
         self._check_sample(checked)
         item = not isinstance(checked, list)
         size = 1 if item else len(checked)

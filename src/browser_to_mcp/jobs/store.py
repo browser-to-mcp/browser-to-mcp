@@ -297,6 +297,7 @@ class JobStore:
             and (
                 generation != "client"
                 or checked.inventory
+                or checked.details
                 or checked.max_pages != 1
                 or checked.frame_reads
                 or checked.resource_hosts
@@ -484,7 +485,9 @@ class JobStore:
             raise JobError("invalid_proposal") from None
         unsupported = None
         try:
-            loaded, _ = make_candidate(check_task(context["task"])[0], data.decode())
+            loaded, _ = make_candidate(
+                check_task(context["task"])[0], data.decode(), static_only=static_read(job)
+            )
             if loaded.manifest_digest == job.get("failed_manifest"):
                 unsupported = "repeated_proposal"
         except JobError as error:

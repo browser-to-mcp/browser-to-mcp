@@ -92,6 +92,9 @@ MESSAGES = {
     "listing_stalled": "The list stopped advancing without a verified end.",
     "listing_ambiguous": "Multiple paging controls matched. Narrow their scope.",
     "listing_record_limit": "The listing exceeded its scan limit before it could be verified.",
+    "detail_unavailable": "A public detail page was blocked or unavailable. No complete result.",
+    "detail_missing": "A required detail field is missing or blank. Check the detail selectors.",
+    "detail_limit": "Detail visits or text exceeded the limit. Request fewer rows or fields.",
     "execution_failed": (
         "Listing execution could not be verified. Any preview is partial. "
         "No additional access was granted."

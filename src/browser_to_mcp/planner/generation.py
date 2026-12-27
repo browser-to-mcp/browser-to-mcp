@@ -84,6 +84,12 @@ def proposal_context(task, observation, *, static):
         proposal_schema=schema,
         untrusted_page=observation,
     )
+    if task.details:
+        task_context["instructions"] += (
+            " Use untrusted_page.detail only for record.details.fields selectors, relative "
+            "to body. Sample text is abbreviated. Copy task.details link, path and max_visits "
+            "exactly. Put all other selectors in record.fields. Never follow application links."
+        )
     if task.read_profile:
         profile = listing_reads.lookup(task.start_url)
         if not profile or profile.key != task.read_profile:

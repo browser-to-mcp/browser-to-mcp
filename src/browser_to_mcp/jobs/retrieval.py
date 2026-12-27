@@ -4,9 +4,14 @@ from time import monotonic
 
 from browser_to_mcp import listing_reads
 from browser_to_mcp.builder.contracts import check_task
+from browser_to_mcp.operations.details import DetailLimit, enrich
 from browser_to_mcp.paging import collect_pages
-from browser_to_mcp.records import extract_records
-from browser_to_mcp.structured_outputs import validate_record_output
+from browser_to_mcp.records import RecordExtractionError, extract_records
+from browser_to_mcp.structured_outputs import (
+    MissingField,
+    OutputValidationError,
+    validate_record_output,
+)
 from browser_to_mcp.verification.completeness import listing_report
 
 from .models import JobError, Retrieval
@@ -30,7 +35,7 @@ def prepare_listing(task, generation: str, request: Retrieval):
         and not task.get("resource_hosts")
     )
     # Resolve the feed before validating filters, which require a paged contract.
-    if infer:
+    if infer and not task.get("details"):
         try:
             profile = listing_reads.lookup(task.get("start_url"))
         except ValueError:
@@ -40,6 +45,8 @@ def prepare_listing(task, generation: str, request: Retrieval):
             task.setdefault("read_profile", profile.key)
             infer = False
     checked, data = check_task(task, automatic=not request.static_only)
+    if checked.details and request.count and request.count > checked.details.max_visits:
+        raise JobError("detail_limit")
     if (
         checked.shape != "array"
         or checked.inventory
@@ -69,7 +76,7 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
     """Run the compiled listing on the protected document that just passed preview."""
     started = monotonic()
     step = workflow.steps[-1]
-    output = workflow.outputs[step.id]
+    output = step.record.listing_output(workflow.outputs[step.id])
     evidence = []
     if step.paging:
         job = context.store.internal(context.job_id)
@@ -120,6 +127,26 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
             result = result[:count]
             reason = "requested_count"
 
+    if workflow.details:
+        try:
+            result = await enrich(
+                page,
+                boundary,
+                workflow,
+                result,
+                check_boundary,
+                charge=lambda: context.store.reserve(context.job_id, browser_actions=1),
+            )
+        except DetailLimit:
+            raise JobError("detail_limit") from None
+        except MissingField:
+            raise JobError("detail_missing") from None
+        except RecordExtractionError as error:
+            if error.code in {"cell_limit", "byte_limit"}:
+                raise JobError("detail_limit") from None
+            raise JobError("detail_unavailable") from None
+        except OutputValidationError:
+            raise JobError("detail_unavailable") from None
     if boundary.frames and boundary.frames.partial:
         if not result:
             raise JobError("listing_incomplete")

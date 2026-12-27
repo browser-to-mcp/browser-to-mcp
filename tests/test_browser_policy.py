@@ -16,7 +16,7 @@ import pytest
 
 from browser_to_mcp.authoring.browser import SelectionSession
 from browser_to_mcp.authoring.plan import AuthoringError
-from browser_to_mcp.browser_policy import BrowserBoundary, request_violation
+from browser_to_mcp.browser_policy import BrowserBoundary, denied_listing_request, request_violation
 from browser_to_mcp.loader import LoadedWorkflow, load_workflow, manifest_digest
 from browser_to_mcp.models import WorkflowStep
 from browser_to_mcp.recorder.session import RecordingSession
@@ -60,6 +60,42 @@ def test_shared_url_decisions_never_include_private_url(url, code):
     if violation:
         assert "SECRET" not in violation.message
         assert url not in violation.message
+
+
+@pytest.mark.parametrize(
+    "url,kind,method,options,expected",
+    [
+        ("https://cdn.example/lib.js", "Script", "GET", {}, "blocked_dependency"),
+        (
+            "https://static.cloudflareinsights.com/beacon.min.js/v42",
+            "script",
+            "GET",
+            {},
+            "optional",
+        ),
+        ("https://www.google-analytics.com/analytics.js", "script", "GET", {}, "optional"),
+        ("https://fonts.googleapis.com/css2", "stylesheet", "GET", {}, "optional"),
+        ("https://cdn.example/site.css", "stylesheet", "GET", {}, None),
+        ("https://cdn.example/lib.js", "script", "GET", {"has_body": True}, None),
+        ("https://cdn.example/data", "XHR", "POST", {"has_body": True}, "blocked_method"),
+        ("https://cdn.example/data", "fetch", "POST", {"static": True}, None),
+        ("https://cdn.example/data", "fetch", "POST", {"headers": ["Cookie"]}, None),
+        ("https://cdn.example/data", "fetch", "POST", {"headers": ["authorization"]}, None),
+        ("https://cdn.example/data", "fetch", "OPTIONS", {}, None),
+        ("https://cdn.example/data", "document", "POST", {}, None),
+        ("https://jobs.example/apply", "fetch", "POST", {}, None),
+        ("https://cdn.example:444/data", "fetch", "POST", {}, None),
+        ("https://127.0.0.1/data", "fetch", "POST", {}, None),
+        ("https://cdn.example/?token=PRIVATE", "fetch", "POST", {}, None),
+    ],
+)
+def test_shared_listing_denials(url, kind, method, options, expected):
+    assert (
+        denied_listing_request(
+            url, kind, method, host="jobs.example", **({"headers": []} | options)
+        )
+        == expected
+    )
 
 
 def test_hosted_execution_refused_before_creating_browser_context():

@@ -18,6 +18,7 @@ stop reasons and allowed hosts before reviewing the new version for publication.
 | Existing `fill`, `click`, `press` | Reviewed target and value or key | Existing browser behavior and read-only request checks apply. |
 | `fill`, `select`, `click` with `search` | Fixed page, control ID and values or label | Changes a search on that page. No form submission or document navigation. |
 | `extract_records` | Results area, row and field selectors | Reads an object or array. Validates types, empty markers and duplicates. |
+| [`record.details`](#read-details-from-listing-links) | A unique link, path, visit limit and fields | Adds fields from one public HTML page per distinct link. |
 | `paging` | Next link, scroll or Load more and finite budgets | Returns ordered rows plus a status object. Optional filters run before counting distinct records. |
 | `for_each` | Approved categories, listing and detail selectors | Visits bounded detail pages, checks UPCs, filters, ranks and totals inventory. |
 | `download` | Existing explicit download grant | Returns a filename. Unavailable in reviewed searches. |
@@ -162,6 +163,47 @@ reviewed site. The trace lists `attempts` with timings and outcomes, plus
 Run `uv run python tests/http_lookup/benchmark.py` for a local comparison
 using fictional books. It measures replay time and browser launches for
 browser-only runs, complete JSON replies and replies missing the price.
+
+## Read details from listing links
+
+For example, a job board shows the title and link on each card but puts the
+description and pay on the job page. Declare all four output fields. Set
+`unique_by` to `url` and give that field `link_path_prefix: /jobs/`.
+Add this rule to the builder task.
+
+```json
+{"details":{"link":"url","path":"/jobs/*","max_visits":20,"fields":["description","pay"]}}
+```
+
+The builder samples one matching link. In the proposal, keep title and URL
+selectors in `record.fields`. Use the sample to fill in `record.details`.
+
+```yaml
+details:
+  link: url
+  path: /jobs/*
+  max_visits: 20
+  fields:
+    description: {selector: "#role", normalize_whitespace: false}
+    pay: {selector: ".salary"}
+```
+
+Mark pay `nullable: true` in the task fields if it can be absent. Select a
+single description container so empty headings don't create extra rows.
+Each `*` matches one path segment. Only same-origin HTML is read, without
+queries, redirects, cookies, scripts or extra resources on detail pages.
+Return a same-site application link as an `href` field with its own
+`path_prefix`. The reader never opens it.
+
+For 20 roles on one page, set `browser_actions` to 28 and `output_bytes` to
+524288. This covers the listing, one sample and 20 detail reads. A draft
+alone checks one detail and needs 8 actions. A saved HTML-only request
+keeps `static_listing: true` on replay.
+
+Execution visits up to 100 distinct links in listing order after filtering.
+Request a smaller count to read fewer rows. Exceeding the visit limit, a blocked
+page, missing required field, text over 32,768 characters or combined result
+over 256 KiB stops the run. Test on a multi-page site before publication.
 
 ## Inventory across categories
 

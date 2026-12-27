@@ -1,5 +1,5 @@
 // Internal fixed extractor. Workflows supply CSS and declared fields, never page code.
-({area, rows, fields, empty, limit, cellLimit, byteLimit,
+({area, rows, fields, empty, limit, cellLimit, byteLimit, detailLink,
   readyOnly, paging, pageNumber = 1, branch, components, visibleTitles}, checkRows) => {
   const query = components ? composed.query : (root, css) => root.querySelectorAll(css);
   const closest = components ? composed.closest : (node, css) => node.closest(css);
@@ -150,6 +150,10 @@
         }
         if (spec.source !== 'href' && spec.normalize_whitespace) value = value.replace(/\s+/g, ' ').trim();
         if (spec.source === 'href') {
+          if (name === detailLink && (cell.tagName !== 'A' || /[?#]/.test(value) ||
+              closest(cell, 'form,[inert],[aria-hidden="true"],[aria-disabled="true"]') ||
+              cell.matches('[download],[disabled],[form],[formaction]')))
+            return failure('invalid_detail_link', i, name);
           const url = new URL(value, document.baseURI);
           url.hash = '';
           value = url.href;

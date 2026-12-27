@@ -72,7 +72,8 @@ def catalog_tool(compiled, bindings, *, trace_dir, timeout_seconds):
             or step.record.duplicates != "deduplicate"
             or step.record.fields["product_url"].source != "href"
             or any(
-                not step.record.fields[key].normalize_whitespace for key in ("title", "price_text")
+                not step.record.all_fields[key].normalize_whitespace
+                for key in ("title", "price_text")
             )
         ):
             raise ServerConfigurationError(

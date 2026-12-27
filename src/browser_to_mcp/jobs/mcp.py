@@ -149,6 +149,13 @@ def create_job_server(directory, *, managed=False):
         for a known layout. Only a proven end means complete. At execution, pass
         count only if the user requested a number (1–500). Otherwise read the first batch.
         The default limits for these modes are 500 rows, 50 batches and 120 seconds.
+        For requested detail pages, declare all fields and use a listing href with
+        link_path_prefix as unique_by. Add task.details, for example
+        {"link":"url","path":"/jobs/*","max_visits":20,"fields":["description","pay"]}.
+        Each * matches one path segment. Public HTML only, same origin, no redirects.
+        Mark optional detail fields nullable in task.fields. Budget one extra action
+        for sampling and one per detail visit (28 total for 20 jobs in one batch).
+        A draft alone checks one detail and needs 8 actions. Never expand the scope.
         For category/listing/detail inventory replace inputs and fields with inventory containing
         categories (1–10 names), category_path_prefix and product_path_prefix (fixed directories
         ending in /). Grant browser_actions=14 and output_bytes=524288. The reviewed tool takes

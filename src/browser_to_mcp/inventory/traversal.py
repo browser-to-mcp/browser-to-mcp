@@ -2,16 +2,15 @@
 
 import asyncio
 import json
-from contextlib import contextmanager
 from time import monotonic
 from urllib.parse import urlsplit
 
 from browser_to_mcp.inventory.readers import listing_reader, read_detail, read_listing
 from browser_to_mcp.inventory.values import Inventory
+from browser_to_mcp.operations.collection import observe_visit
 from browser_to_mcp.paging import check_page_url
 from browser_to_mcp.records import cancellable_page_operation
 from browser_to_mcp.structured_outputs import OutputValidationError, RecordConflict
-from browser_to_mcp.tracing import TracePage
 
 
 def _raw(value):
@@ -41,27 +40,8 @@ class Traversal:
         self.last_visit = monotonic()
         self.local = urlsplit(self.start.url).hostname in {"localhost", "127.0.0.1", "::1"}
 
-    @contextmanager
     def observe(self, parent, number, index=None):
-        start = monotonic()
-        event = TracePage(
-            parent_index=parent,
-            page_number=number,
-            row_index=index,
-            rows_read=0,
-            records_collected=0,
-            outcome="failed",
-            duration_seconds=0,
-        )
-        try:
-            yield event
-        except asyncio.CancelledError:
-            event.outcome = "cancelled"
-            raise
-        finally:
-            event.records_collected = len(self.inventory.products)
-            event.duration_seconds = monotonic() - start
-            self.evidence.append(event)
+        return observe_visit(self.evidence, self.inventory.products, number, index, parent)
 
     async def visit(self, url):
         self.check()

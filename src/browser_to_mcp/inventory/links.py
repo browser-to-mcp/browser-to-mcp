@@ -7,19 +7,24 @@ from browser_to_mcp.paging import PagingPermissionError
 from browser_to_mcp.structured_outputs import OutputValidationError
 
 
-def allowed(start, url, scope, *, product=False):
+def in_directory(start, url, prefix):
     if not safe_url(url) or len(url) > 4096:
         return False
     base, target = urlsplit(start), urlsplit(url)
-    prefix = scope.product_path_prefix if product else scope.category_path_prefix
     return (
         (base.scheme, base.netloc) == (target.scheme, target.netloc)
         and target.path.startswith(prefix)
-        and not (product and target.path.startswith(scope.category_path_prefix))
         and not target.fragment
         and not target.query
         and "%" not in target.path
         and not any(part in {".", ".."} for part in target.path.split("/"))
+    )
+
+
+def allowed(start, url, scope, *, product=False):
+    prefix = scope.product_path_prefix if product else scope.category_path_prefix
+    return in_directory(start, url, prefix) and not (
+        product and urlsplit(url).path.startswith(scope.category_path_prefix)
     )
 
 

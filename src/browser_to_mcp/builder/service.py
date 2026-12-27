@@ -29,6 +29,11 @@ async def _inspect(browser, task):
     observation = safe_observation(await browser.inspect(), task.start_url)
     if observation.get("has_password"):
         raise JobError("task_login")
+    if task.details:
+        url, sample = await browser.sample_detail(task, observation["nodes"])
+        observation["detail"] = safe_observation(sample, url)
+        for node in observation["detail"]["nodes"]:
+            node["text"] = node["text"][:96]
     return observation
 
 
@@ -55,7 +60,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         if task.inventory:
             observation = await inventory.observe_inventory(browser, task, safe_observation)
         else:
-            if task.paging_mode:
+            if task.paging_mode or task.details:
                 await browser.goto(task.start_url, pinned=True)
             else:
                 await browser.goto(task.start_url)
@@ -151,7 +156,7 @@ async def _check_draft(context, job, task, loaded, data, observation, *, browser
     if browser is None or task.inventory:
         try:
             browser = await context.browser()
-            if task.inventory or task.paging_mode:
+            if task.inventory or task.paging_mode or task.details:
                 await browser.goto(task.start_url, pinned=True)
             else:
                 await browser.goto(task.start_url)
@@ -170,7 +175,7 @@ async def _check_draft(context, job, task, loaded, data, observation, *, browser
     try:
         groups = observation.get("sampled_groups") if task.shape == "array" else None
         preview = await browser.preview(loaded.workflow, sampled_groups=groups)
-    except PlaywrightTimeoutError:
+    except (TimeoutError, PlaywrightTimeoutError):
         raise JobError("preview_failed", reason="selector_timeout") from None
     except MissingField:
         raise JobError("preview_failed", reason="missing_field") from None
@@ -205,7 +210,7 @@ async def check_client_proposal(context, job):
 async def _check_plan(context, job, saved, proposal, *, browser=None):
     store, job_id = context.store, context.job_id
     task, _ = check_task(saved["task"])
-    loaded, data = make_candidate(task, proposal)
+    loaded, data = make_candidate(task, proposal, static_only=static_read(job))
     store.set_stage(job_id, "check_draft")
     started = monotonic()
     temporary = job.get("temporary", False)

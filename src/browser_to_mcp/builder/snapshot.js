@@ -112,8 +112,13 @@
     if (element.matches('[class*="pagin" i]')) hints.pagination_group = true;
     if (tag === 'a' || tag === 'button') {
       if (element.form || composed.closest(element, 'form,[inert],[contenteditable],[aria-hidden=true],[aria-disabled=true]') ||
-          element.matches(':disabled,[disabled],[form],[formaction],[download],[target]:not([target="_self"]),[popovertarget],[commandfor]'))
+          element.matches(':disabled,[disabled],[form],[formaction],[download],[popovertarget],[commandfor]'))
         hints.unsafe_control = true;
+      else if (element.matches('[target]:not([target="_self"])')) {
+        hints.unsafe_control = true;
+        // A direct document read never clicks the link or opens its target.
+        if (element.matches('a[href][target="_blank" i]')) hints.link_only = true;
+      }
       else if (tag === 'button' && element.type === 'button') hints.load_button = true;
       else if (element.matches('a[rel~="next"]')) hints.next_link = true;
     }

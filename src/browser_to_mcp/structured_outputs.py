@@ -8,12 +8,12 @@ from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 
 from browser_to_mcp.models import (
-    MAX_CELL_CHARS,
     MAX_RECORD_BYTES,
     OutputValue,
     ScalarValue,
     StructuredOutput,
     Workflow,
+    cell_limit,
 )
 
 EXPECTATIONS = {
@@ -121,11 +121,13 @@ def validate_record_output(
                     row[field] = None
                     continue
                 raise MissingField(field_path, "A required record field is missing or blank.")
-            if isinstance(value, str) and len(value) > MAX_CELL_CHARS:
+            if isinstance(value, str) and len(value) > cell_limit(
+                extraction and extraction.details, field
+            ):
                 raise OutputValidationError(field_path, "Record field exceeds the text limit.")
             row[field] = scalar_value(value, schema.type, field_path, typed_json=typed_json)
         converted.append(row)
-    if extraction and extraction.duplicates != "keep":
+    if definition.type == "array" and extraction and extraction.duplicates != "keep":
         seen = {}
         unique = []
         for index, row in enumerate(converted):

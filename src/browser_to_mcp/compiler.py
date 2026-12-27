@@ -22,12 +22,12 @@ from pydantic import (
 
 from browser_to_mcp.loader import LoadedWorkflow
 from browser_to_mcp.models import (
-    MAX_CELL_CHARS,
     RecordField,
     StructuredOutput,
     Workflow,
     WorkflowInput,
     WorkflowOutput,
+    cell_limit,
     schema_field_name_error,
 )
 from browser_to_mcp.runtime.budgets import input_limits
@@ -169,7 +169,10 @@ def _output_model(loaded: LoadedWorkflow) -> type[BaseModel]:
     output_fields: dict[str, tuple[Any, Any]] = {}
     for name, definition in workflow.outputs.items():
         _validate_field_name(name, f"outputs.{name}", model=StrictSchemaModel)
-        annotation = _output_type(definition, f"outputs.{name}", _class_name(workflow.name) + name)
+        details = workflow.details if name == workflow.steps[-1].id else None
+        annotation = _output_type(
+            definition, f"outputs.{name}", _class_name(workflow.name) + name, details
+        )
         output_fields[name] = (annotation, _field(..., definition))
 
     outputs_model = create_model(
@@ -189,7 +192,7 @@ def _output_model(loaded: LoadedWorkflow) -> type[BaseModel]:
     )
 
 
-def _output_type(definition, path, name):
+def _output_type(definition, path, name, details=None):
     if not isinstance(definition, StructuredOutput):
         if definition.type == "number":
             return Annotated[StrictFloat, Field(allow_inf_nan=False)]
@@ -202,7 +205,7 @@ def _output_type(definition, path, name):
             annotation = Annotated[StrictFloat, Field(allow_inf_nan=False)]
         elif schema.type == "string":
             annotation = Annotated[
-                StrictStr, Field(min_length=1, max_length=MAX_CELL_CHARS, pattern=r"\S")
+                StrictStr, Field(min_length=1, max_length=cell_limit(details, field), pattern=r"\S")
             ]
         if schema.nullable:
             annotation = annotation | None

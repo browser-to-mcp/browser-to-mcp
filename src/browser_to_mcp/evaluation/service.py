@@ -149,8 +149,10 @@ def prepare_evaluation(candidate: Path, suite_path: Path, expected_suite_sha256:
                 )
         if case.fixture_html is not None:
             # Offline HTML can prove a missing category, never a multi-document success.
-            if loaded.workflow.permissions.frame_reads:
-                raise ValueError("Frame reads require a controlled or live multi-document test.")
+            if loaded.workflow.permissions.frame_reads or loaded.workflow.details:
+                raise ValueError(
+                    "Frame reads and details require a controlled or live multi-document test."
+                )
             if loaded.workflow.inventory:
                 if not (
                     isinstance(case.expected, ExpectedError)

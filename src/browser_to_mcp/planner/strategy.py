@@ -32,7 +32,7 @@ def rank(task, view, *, static):
     )
     paths = []
     rejected = {}
-    if task.inventory:
+    if task.inventory or task.details:
         paths.append("listing_and_details")
     if task.read_profile:
         paths.append("reviewed_search")

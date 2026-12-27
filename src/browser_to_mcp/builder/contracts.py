@@ -28,6 +28,7 @@ from browser_to_mcp.models import (
     MAX_LISTING_BATCHES,
     MAX_LISTING_ROWS,
     MAX_RECORD_ROWS,
+    DetailScope,
     DynamicPagingMode,
     ListingFilter,
     Paging,
@@ -61,6 +62,11 @@ class TaskField(ClosedModel):
     description: str = Field(min_length=1, max_length=500)
     # Link boundaries are granted by the user, never selected by the model.
     link_path_prefix: str | None = Field(default=None, max_length=512)
+    nullable: StrictBool = Field(default=False, exclude_if=lambda v: not v)
+
+
+class TaskDetails(DetailScope):
+    fields: list[str] = Field(min_length=1, max_length=15)
 
 
 class TaskRequest(ClosedModel):
@@ -78,6 +84,7 @@ class TaskRequest(ClosedModel):
     inputs: dict[str, TaskInput] = Field(max_length=16)
     fields: dict[str, TaskField] = Field(min_length=1, max_length=16)
     inventory: InventoryScope | None = None
+    details: TaskDetails | None = Field(default=None, exclude_if=lambda v: v is None)
     shape: Literal["object", "array"] | None = None
     max_items: ListingLimit = 50
     filters: list[ListingFilter] = Field(
@@ -94,6 +101,24 @@ class TaskRequest(ClosedModel):
 
     @model_validator(mode="after")
     def boundaries(self):
+        if details := self.details:
+            link = self.fields.get(details.link)
+            details.check_link(link and link.link_path_prefix, self.unique_by)
+            names = set(details.fields)
+            if (
+                self.shape != "array"
+                or self.inventory
+                or self.frame_reads
+                or self.read_profile
+                or len(names) != len(details.fields)
+                or not names <= self.fields.keys() - {details.link}
+                or any(rule.field in names for rule in self.filters)
+            ):
+                raise ValueError("Choose separate detail fields for a public listing.")
+        if any(
+            f.nullable and (not details or k not in details.fields) for k, f in self.fields.items()
+        ):
+            raise ValueError("Only detail fields may be optional.")
         if self.filters and (self.inventory or self.max_pages < 2):
             raise ValueError("Listing filters require a paged listing.")
         if self.frame_reads:
@@ -178,6 +203,7 @@ class TaskRequest(ClosedModel):
             self.shape == "array"
             and not self.inputs
             and not self.inventory
+            and not self.details
             and not self.frame_reads
             and not self.resource_hosts
             and (self.max_pages == 1 or self.paging_mode == "scroll")
@@ -213,6 +239,8 @@ def check_task(value, *, automatic=False) -> tuple[TaskRequest, bytes]:
                 )
                 | value
             )
+        if isinstance(value, dict) and value.get("details") is not None:
+            value = {"timeout_seconds": 120} | value
         if isinstance(value, dict) and value.get("paging_mode") is not None:
             value = (
                 dict(max_items=MAX_LISTING_ROWS, max_pages=MAX_LISTING_BATCHES, timeout_seconds=120)
@@ -369,7 +397,7 @@ def _inventory_candidate(task, proposal):
     return check_candidate(loaded.workflow.model_dump_json(exclude_none=True))
 
 
-def make_candidate(task: TaskRequest, response: str):
+def make_candidate(task: TaskRequest, response: str, *, static_only=False):
     try:
         if not isinstance(response, str) or len(response.encode()) > 65536:
             raise ValueError
@@ -385,7 +413,19 @@ def make_candidate(task: TaskRequest, response: str):
             return _inventory_candidate(task, plan)
         if plan.reason is not None or not plan.area or not plan.record or task.shape is None:
             raise ValueError
-        if set(plan.record.fields) != set(task.fields):
+        details = plan.record.details
+        if bool(task.details) != bool(details):
+            raise ValueError
+        if details:
+            approved = task.details.model_dump(exclude={"fields"})
+            if details.model_dump(exclude={"fields"}) != approved:
+                raise ValueError
+            if set(details.fields) != set(task.details.fields):
+                raise ValueError
+            # The managed request owns this constraint, even when the draft is reused.
+            details.static_listing = static_only
+        fields = plan.record.all_fields
+        if set(fields) != set(task.fields):
             raise ValueError
         if plan.record.unique_by != task.unique_by:
             raise ValueError
@@ -395,7 +435,7 @@ def make_candidate(task: TaskRequest, response: str):
         if bool(plan.record.empty_selector) != task.allow_empty:
             raise ValueError
         for name, field in task.fields.items():
-            extraction = plan.record.fields[name]
+            extraction = fields[name]
             if extraction.path_prefix != field.link_path_prefix:
                 raise ValueError
             if (extraction.source == "href") != (field.link_path_prefix is not None):
@@ -404,7 +444,9 @@ def make_candidate(task: TaskRequest, response: str):
             raise ValueError
         outputs = {"result": {"type": task.shape}}
         properties = {
-            name: RecordField(type=field.type, description=field.description).model_dump()
+            name: RecordField(
+                type=field.type, description=field.description, nullable=field.nullable
+            ).model_dump()
             for name, field in task.fields.items()
         }
         if task.shape == "array":
@@ -454,11 +496,12 @@ def make_candidate(task: TaskRequest, response: str):
             for name, field in task.inputs.items()
         }
         if task.paging_mode:
+            limit = min(task.max_items, details.max_visits) if details else task.max_items
             inputs["count"] = dict(
                 type="integer",
                 required=False,
                 description=(
-                    f"Number of unique results requested, from 1 to {task.max_items}. "
+                    f"Number of unique results requested, from 1 to {limit}. "
                     "Omit to read only the first batch."
                 ),
             )

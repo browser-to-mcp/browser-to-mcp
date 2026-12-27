@@ -261,7 +261,7 @@ class PlaywrightReplayEngine:
         attempts: list[TraceAttempt] = []
         limit = self.overall_timeout_seconds
         try:
-            if workflow.inventory:
+            if workflow.inventory or workflow.details:
                 limit = min(limit, workflow.steps[-1].timeout_seconds)
             if workflow.http:
                 limit = min(limit, workflow.http.total_timeout_seconds)
@@ -402,6 +402,7 @@ class PlaywrightReplayEngine:
             if self._evaluation_html is not None:
                 if (
                     workflow.permissions.frame_reads
+                    or workflow.details
                     or (len(workflow.steps) != 2 and not workflow.inventory)
                     or workflow.steps[0].action != StepAction.GOTO
                     or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
@@ -430,6 +431,7 @@ class PlaywrightReplayEngine:
             boundary = BrowserBoundary(
                 workflow.permissions.allowed_domains,
                 evaluation_page=evaluation_page,
+                document_only=bool(workflow.details and workflow.details.static_listing),
                 requests_left=MAX_WEB_REQUESTS - 1 if workflow.http else None,
                 reads=reads,
                 listing=workflow.single_page_listing,
@@ -949,9 +951,11 @@ async def execute_steps(
                 response = await navigation.navigate(
                     page, workflow, step, url, allowed_domains, boundary
                 )
-                if (workflow.http or any(s.paging or s.for_each for s in workflow.steps)) and (
-                    response is None or not 200 <= response.status < 300
-                ):
+                if (
+                    workflow.http
+                    or workflow.details
+                    or any(s.paging or s.for_each for s in workflow.steps)
+                ) and (response is None or not 200 <= response.status < 300):
                     _check_boundary(boundary, step.id)
                     raise WorkflowExecutionError(
                         ExecutionFailureCategory.RUNTIME,

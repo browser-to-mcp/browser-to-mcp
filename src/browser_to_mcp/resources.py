@@ -1,10 +1,22 @@
 """Exact, reviewed subresource permissions for read-only listings."""
 
+import re
 from hashlib import sha256
 from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def public_name(host: str) -> bool:
+    """Check hostname syntax only. Callers must separately validate resolved addresses."""
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    return bool(
+        host
+        and len(host) <= 253
+        and re.fullmatch(rf"(?:{label}\.)+[a-z]{{2,63}}", host)
+        and not host.endswith((".internal", ".localhost", ".local", ".home.arpa", ".onion"))
+    )
 
 
 class ResourceHost(BaseModel):

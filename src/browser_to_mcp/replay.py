@@ -185,6 +185,7 @@ class EngineResult:
     browser_version: str
     attempts: tuple[TraceAttempt, ...] = ()
     frames: tuple[FrameNotice, ...] = ()
+    incomplete: bool = False
 
 
 class ReplayEngine(Protocol):
@@ -454,6 +455,12 @@ class PlaywrightReplayEngine:
                 execution = StepExecution(
                     process_outputs(workflow, execution.outputs), execution.actions
                 )
+                if boundary.incomplete_reason and not execution.outputs[workflow.steps[-1].id]:
+                    raise WorkflowExecutionError(
+                        ExecutionFailureCategory.PERMISSION,
+                        workflow.steps[-1].id,
+                        "A blocked request prevented verification of an empty listing.",
+                    )
                 if workflow.inventory:
                     try:
                         verify_inventory(execution.outputs, inputs)
@@ -499,6 +506,7 @@ class PlaywrightReplayEngine:
                 assertions,
                 browser_version,
                 frames=tuple(boundary.frames.notices) if boundary.frames else (),
+                incomplete=bool(boundary.incomplete_reason),
             )
 
 
@@ -724,6 +732,7 @@ async def replay_workflow(
             monotonic() - started_at,
             attempts[-1].method if attempts else "playwright",
             frames=engine_result.frames,
+            blocked=engine_result.incomplete,
         )
         if draft_preview:
             verification = as_preview(verification)

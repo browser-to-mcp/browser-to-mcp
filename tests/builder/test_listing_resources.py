@@ -7,10 +7,11 @@ from uuid import uuid4
 
 import pytest
 from builder_site import serve
+from playwright.async_api import Route
 
 from browser_to_mcp.builder.contracts import check_task
 from browser_to_mcp.jobs.candidate import check_candidate
-from browser_to_mcp.jobs.models import Budgets, JobError
+from browser_to_mcp.jobs.models import Budgets, JobError, Retrieval
 from browser_to_mcp.jobs.store import JobStore
 from browser_to_mcp.jobs.worker import execute_phase
 from browser_to_mcp.replay import replay_workflow
@@ -159,6 +160,68 @@ def test_unapproved_method_remains_fatal_even_with_a_host_grant(store, catalog_s
         assert result["blocked_resources"] == [grant | {"method": "POST"}]
         assert not result["artifact"] and "PRIVATE" not in json.dumps(result)
         assert not outside.hits
+
+
+@pytest.mark.parametrize(
+    "url,method,empty,complete",
+    [
+        ("/worker.js", "Worker", False, False),
+        ("/shared.js", "SharedWorker", True, False),
+        ("https://events.example.invalid/collect", "POST", False, False),
+        ("https://events.example.invalid/collect", "POST", True, False),
+        ("https://assets.example.invalid/jobs.js", "GET", False, False),
+        ("https://static.cloudflareinsights.com/beacon.min.js", "GET", False, True),
+    ],
+)
+def test_denied_listing_requests_preserve_only_verified_rows(
+    store, catalog_site, tmp_path, monkeypatch, url, method, empty, complete
+):
+    site, base = catalog_site
+    cards = '<p class="empty">No roles</p>' if empty else CARDS
+    if method == "POST":
+        script_tag = (
+            f'<script>fetch("{url}", {{method:"POST",credentials:"omit"}}).catch(()=>{{}})</script>'
+        )
+    elif method == "GET":
+        script_tag = f'<script src="{url}"></script>'
+    else:
+        script_tag = f'<script>new {method}("{url}")</script>'
+    site.markup = f'<main id="roles">{cards}</main>{script_tag}'
+    fetch = Route.fetch
+    sent = []
+
+    async def local_only(route, **options):
+        sent.append(route.request.url)
+        assert route.request.url == base + "/openings"
+        return await fetch(route, **options)
+
+    monkeypatch.setattr(Route, "fetch", local_only)
+    task = request(base) | {"allow_empty": True}
+    budgets = Budgets(browser_actions=8)
+    job = phase(store, store.start_task(str(uuid4()), task, budgets, retrieval=Retrieval()))
+    assert job["state"] == "waiting_for_input", job
+    expected = [method] if not complete and method in {"GET", "POST"} else []
+    assert [r["method"] for r in job.get("blocked_resources", [])] == expected
+    ctx = store.read_context(job["id"])
+    plan = PLAN | {"record": PLAN["record"] | {"empty_selector": ".empty"}}
+    store.submit_proposal(job["id"], ctx["question_id"], ctx["revision"], plan)
+    result = phase(store, job)
+    run = result["execution"]
+    if empty:
+        assert result["state"] == "failed" and not result["artifact"], result
+        assert run["verified_count"] == 0 and "result" not in run
+    else:
+        assert run["result"] == [{"title": title} for title in TITLES]
+        assert run["status"] == ("completed" if complete else "partial")
+        assert run["stop_reason"] == ("first_page" if complete else "blocked")
+        assert run["verification"]["request_satisfied"] is complete
+        assert run["verification"]["source_exhausted"] is None
+        loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
+        replay = asyncio.run(replay_workflow(loaded, [], trace_dir=tmp_path / "traces"))
+        assert replay.outputs["result"] == run["result"]
+        assert replay.verification["result"].request_satisfied is complete
+        assert replay.verification["result"].stop_reason == run["stop_reason"]
+    assert sent == [base + "/openings"] * (2 if empty else 3)
 
 
 @pytest.mark.parametrize(

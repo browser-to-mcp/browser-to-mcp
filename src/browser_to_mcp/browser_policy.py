@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from importlib.resources import files
+from typing import Literal
 from urllib.parse import parse_qsl, urlsplit
 
 from playwright.async_api import Browser, BrowserContext, Frame, Page, Response
@@ -16,7 +17,13 @@ from browser_to_mcp.access.detection import RESTRICTED, Event, Navigation, safe_
 from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
 from browser_to_mcp.planner.initial import WATCH_STYLES, InitialList
-from browser_to_mcp.resources import BlockedResource, ResourceHost, listing_resource, note_block
+from browser_to_mcp.resources import (
+    BlockedResource,
+    ResourceHost,
+    listing_resource,
+    note_block,
+    public_name,
+)
 
 SECRET_NAME = re.compile(
     r"password|passwd|token|secret|credential|authorization|session|api.?key|^code$|^key$",
@@ -88,6 +95,70 @@ def safe_url(url: str) -> bool:
         )
     except ValueError:
         return False
+
+
+def denied_listing_request(
+    url: str,
+    kind: str,
+    method: str,
+    *,
+    host: str,
+    headers: Mapping[str, str],
+    has_body: bool = False,
+    static: bool = False,
+) -> Literal["optional", "blocked_dependency", "blocked_method", "blocked_preflight"] | None:
+    """Classify an already denied request. Never grant access or inspect a POST body.
+
+    None means the caller's normal refusal applies. Only independently validated rows
+    may survive a missing dependency or a locally refused background POST.
+    """
+    fields = {key.lower(): value for key, value in headers.items()}
+    if fields.keys() & {"authorization", "cookie", "proxy-authorization"}:
+        return None
+    kind = kind.lower()
+    get = method == "GET" and not has_body
+    if get and (
+        kind in {"image", "font", "media"}
+        or (static and kind in {"script", "stylesheet", "other", "manifest"})
+    ):
+        return "optional"
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    if get and kind == "other" and parsed.path == "/favicon.ico":
+        return "optional"
+    if (
+        static
+        or parsed.scheme != "https"
+        or parsed.netloc == host
+        or not public_name(parsed.netloc)
+    ):
+        return None
+    if get and kind == "stylesheet":
+        # A font definition is not a general row-visibility stylesheet.
+        if parsed.netloc == "fonts.googleapis.com" and parsed.path in {"/css", "/css2"}:
+            return "optional"
+    if get and kind == "script":
+        if parsed.netloc == "static.cloudflareinsights.com" and re.fullmatch(
+            r"/beacon\.min\.js(?:/v[a-zA-Z0-9]+)?", parsed.path
+        ):
+            return "optional"
+        if parsed.netloc == "www.google-analytics.com" and parsed.path == "/analytics.js":
+            return "optional"
+    if get and kind in {"script", "fetch", "xhr"} and safe_url(url):
+        return "blocked_dependency"
+    if kind in {"fetch", "xhr"} and safe_url(url):
+        if method == "POST":
+            return "blocked_method"
+        if (
+            method == "OPTIONS"
+            and not has_body
+            and fields.get("origin") == f"https://{host}"
+            and fields.get("access-control-request-method") in {"GET", "POST"}
+        ):
+            return "blocked_preflight"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +233,7 @@ class BrowserBoundary:
         self._resource_hosts = frozenset(resource_hosts)
         self.observed_resource_types: set[str] = set()
         self.blocked_resources: list[BlockedResource] = []
+        self.incomplete_reason: str | None = None
         self._blocked_frames: set[Frame] = set()
         self.failure: BrowserViolation | None = None
         self.page: Page | None = None
@@ -233,9 +305,21 @@ class BrowserBoundary:
             await context.close()
             raise
 
-    def _capability(self, _source: dict, code: object) -> None:
+    def _capability(self, source: dict, code: object) -> None:
         if self.frames and code == "frame":
             self.frames.record("unsupported")
+        elif (
+            code == "worker"
+            and self._listing
+            and self.frames
+            and not self.reads
+            and self.access.status == 200
+            and self.page
+            and source.get("frame") == self.page.main_frame
+        ):
+            # The constructor threw before creating a worker. CSP also blocks its
+            # script. Never apply this exception to a running worker or a service worker.
+            self.incomplete_reason = self.incomplete_reason or "blocked_worker"
         elif isinstance(code, str):
             self.deny(code)
 
@@ -360,6 +444,27 @@ class BrowserBoundary:
         self.access.blocked(resource.resource_type)
         note_block(self.blocked_resources, item)
 
+    async def _deny_resource(self, request, resource: ResourceHost, initial_style: bool) -> None:
+        reason = None
+        if resource not in self._resource_hosts and self.access.status == 200 and self.access.host:
+            reason = denied_listing_request(
+                request.url,
+                request.resource_type,
+                request.method,
+                host=self.access.host,
+                headers=await request.all_headers(),
+                has_body=request.method != "POST" and request.post_data_buffer is not None,
+            )
+        if reason == "optional":
+            return
+        self.note_block(resource, request.method)
+        if reason:
+            self.incomplete_reason = self.incomplete_reason or reason
+        elif request.method != "GET":
+            self.deny("write_request")
+        elif initial_style:
+            self.deny("listing_styles")
+
     async def _route(self, route) -> None:
         response = None
         try:
@@ -435,13 +540,8 @@ class BrowserBoundary:
                 resource = listing_resource(request.url, request.resource_type, self.page.url)
                 if resource is not None:
                     if request.method != "GET" or resource not in self._resource_hosts:
-                        self.note_block(resource, request.method)
-                        if request.method != "GET":
-                            self.deny("write_request")
-                        elif initial_style:
-                            self.deny("listing_styles")
-                        await route.abort()
-                        return
+                        await self._deny_resource(request, resource, initial_style)
+                        return await route.abort()
                     # Only a matching subresource GET may proceed to the normal
                     # frame, redirect, download and response checks below.
                     violation = None
@@ -533,6 +633,8 @@ class BrowserBoundary:
                 # Appending a policy keeps the site's own restrictions in force.
                 headers = dict(response.headers)
                 policy = "frame-src 'none'; object-src 'none'"
+                if self._listing:
+                    policy += "; worker-src 'none'"
                 if self._document_only:
                     headers.pop("link", None)
                     styles = "'unsafe-inline'"

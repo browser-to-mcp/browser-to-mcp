@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
+from time import monotonic
 
 from playwright.async_api import Page
 
@@ -19,6 +22,30 @@ from browser_to_mcp.models import (
 )
 from browser_to_mcp.structured_outputs import OutputValidationError, RecordConflict
 from browser_to_mcp.tracing import TracePage
+
+
+@contextmanager
+def observe_visit(evidence, records, number=1, index=None, parent=None):
+    start = monotonic()
+    event = TracePage(
+        parent_index=parent,
+        page_number=number,
+        row_index=index,
+        rows_read=0,
+        records_collected=0,
+        outcome="failed",
+        duration_seconds=0,
+    )
+    try:
+        yield event
+    except asyncio.CancelledError:
+        event.outcome = "cancelled"
+        raise
+    finally:
+        event.records_collected = len(records)
+        event.duration_seconds = monotonic() - start
+        if evidence is not None:
+            evidence.append(event)
 
 
 async def visit_details(

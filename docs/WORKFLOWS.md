@@ -324,14 +324,54 @@ and missing data within a time limit. It reserves space for
 `untrusted_page.observation` within the 64 KiB limit. If complete samples
 and their evidence cannot fit, the builder reports `page_too_large`.
 After navigation it discards stale references and retries inspection once.
-Regular array listings block embedded documents before loading them, even
-on an allowed host. A hidden tracker or a separate sidebar can be skipped
-when the main page supplies the records. Each batch checks the parent
-elements again. An embed inside the results, ambiguous ordering, inline
-frames or more than 32 frame attachments stop the run with coverage
-unverified. Use a public page that displays the full listing directly.
 
-Check `read_build_job.frames` and each replay verification report's
-`frames` for distinct decisions by stage, relationship and host when
-available. Skipping a frame never proves the listing is complete.
-Temporary reads still disable page scripts and keep their stricter rules.
+### Listings inside frames
+
+By default, the browser blocks embedded pages, including ones on the same
+site. The engine checks where each frame sits. A separate chat widget can
+stay blocked while the listing runs. A hidden frame inside the rows can
+still affect the answer. Blank frames get a short wait and another check.
+
+If a public frame contains results, review its exact location once. Put
+`frame_reads` on the task, or under `permissions` in the saved workflow.
+For example, this lets the listing read one embedded job board.
+
+```yaml
+permissions:
+  allowed_domains: [careers.example.org]
+  frame_reads:
+    - parent_url: https://careers.example.org/jobs
+      selector: iframe#openings
+      url: https://board.example.org/open
+```
+
+Use fixed public HTTPS URLs, including the path and query. The selector
+must match exactly one visible frame. Use `iframe`, `iframe#id` or
+`iframe.class`. Each nested frame needs its own rule with the previous
+child URL as its parent. The proposal cannot add grants. Changing a URL
+requires a new review. Existing workflows gain no access.
+
+- Use an array listing with a fixed starting page. In-place scrolling and
+  Load more can advance the parent. Use the same row and field selectors
+  for each document. The parent area must include the frame. Inside each
+  child, selectors start at `body`.
+- Each approved child gets a separate public GET. Its HTML renders in an
+  offline, script-disabled context with no shared cookies, credentials or
+  extra resources. Redirects, login checks, downloads and payment pages
+  stop the read. Static-only requests and legacy temporary previews do
+  not support child reads.
+- Allow one extra browser action per child per inspection, preview and
+  execution batch. Each browser session allows three levels, eight child
+  requests, 32 frame observations and 1 MiB of child HTML. Each child
+  has 3 seconds and 256 KiB within a shared 10-second read budget.
+- Inspection, preview and execution check the frame again. Rows merge
+  in verified display order before applying the usual duplicate and
+  count rules. If a disposable single-page read proves 17 jobs precede a
+  blocked frame, it can return those 17 as partial. An unread frame above
+  the jobs makes the first results uncertain. A missing frame cannot
+  prove an empty listing.
+
+Check `read_build_job.frames` or the replay verification report for the
+stage, relationship, decision and, when known, host and trigger. Record
+`page_frame` separately from a main-page access denial in benchmarks.
+Use `execution.verification` to decide whether the request was satisfied.

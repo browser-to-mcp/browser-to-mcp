@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from browser_to_mcp.browser_policy import request_violation
 from browser_to_mcp.models import MAX_LISTING_SCAN_ROWS, MAX_RECORD_BYTES, MAX_RECORD_ROWS
+from browser_to_mcp.observation.shadow_dom import uses_components, with_components
 from browser_to_mcp.records import cancellable_page_operation, extract_record_snapshot
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
@@ -117,8 +118,11 @@ async def _advance_listing(page, step, previous_count, *, listing_edge=False, em
         "paging": step.paging.model_dump(),
         "previousCount": previous_count,
         "listingEdge": listing_edge,
+        "components": uses_components(step),
     }
     script = files("browser_to_mcp").joinpath("listing_advance.js").read_text("utf-8")
+    if config["components"]:
+        script = with_components(script)
     error = await cancellable_page_operation(page, page.evaluate(script, config))
     if error:
         _fail(step, "The reviewed listing could not advance safely.")
@@ -128,12 +132,12 @@ async def _advance_listing(page, step, previous_count, *, listing_edge=False, em
         await cancellable_page_operation(
             page,
             page.wait_for_function(
-                """({area, rows, paging, previousCount}) => {
-                const root = document.querySelector(area);
-                return root && (root.querySelectorAll(rows).length !== previousCount ||
-                    (paging.end_selector && [...document.querySelectorAll(paging.end_selector)]
-                        .some(el => el.checkVisibility({opacityProperty:true}))));
-            }""",
+                with_components("""({area, rows, paging, previousCount}) => {
+                    const root = composed.query(document, area)[0];
+                    return root && (composed.query(root, rows).length !== previousCount ||
+                        (paging.end_selector && composed.query(document, paging.end_selector)
+                            .some(el => el.checkVisibility({opacityProperty:true}))));
+                }"""),
                 arg=config,
                 timeout=step.timeout_seconds * 1000,
             ),

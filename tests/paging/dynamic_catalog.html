@@ -97,7 +97,34 @@
     }, 120);
   }
 
-  if (scenario === 'empty') {
+  if (scenario === 'component') {
+    // Each batch remounts both hosts. Scrolling the window does nothing here.
+    function render() {
+      const board = document.createElement('shop-board');
+      const panel = document.createElement('item-panel');
+      board.attachShadow({mode:'open'}).append(panel);
+      const view = panel.attachShadow({mode:'open'});
+      view.innerHTML = '<style>#results {height: 60px;overflow-y: auto}.product {height: 90px}</style>' +
+        '<section id="results"></section>';
+      const list = view.querySelector('#results');
+      for (let i = 0; i <= batch; i++) list.append(append(i));
+      if (batch === 2) view.innerHTML += '<p class="end">End of results</p>';
+      else {
+        const advance = () => { batch++; render(); };
+        if (scroll) list.addEventListener('scroll', advance, {once:true});
+        else {
+          const more = document.createElement('button');
+          more.className = 'more';
+          more.type = 'button';
+          more.textContent = 'Load more';
+          more.addEventListener('click', advance);
+          view.append(more);
+        }
+      }
+      document.body.replaceChildren(board);
+    }
+    render();
+  } else if (scenario === 'empty') {
     results.innerHTML = '<p class="empty">No products found</p>';
     footer.innerHTML = '<p class="end">End of results</p>';
   } else {

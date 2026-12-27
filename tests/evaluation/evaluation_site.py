@@ -15,6 +15,10 @@ def serve():
         def log_message(self, *_):
             pass
 
+        def do_POST(self):
+            self.server.posts.append(self.path)
+            self.send_error(405)
+
         def do_GET(self):
             self.server.hits.append(self.path)
             query = parse_qs(urlsplit(self.path).query)
@@ -68,7 +72,7 @@ def serve():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.base = f"http://127.0.0.1:{server.server_port}"
-    server.mode, server.hits = "normal", []
+    server.mode, server.hits, server.posts = "normal", [], []
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
     )

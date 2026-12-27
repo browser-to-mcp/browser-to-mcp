@@ -102,6 +102,9 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
         rows = await extract_records(
             page, step, output, sampled_groups=groups, frames=boundary.frames
         )
+        if boundary.initial_list and boundary.initial_list.observed:
+            if not boundary.initial_list.matches(rows):
+                raise JobError("listing_incomplete")
         if boundary.reads and not boundary.reads.covers(rows, step.record.fields):
             raise JobError("listing_incomplete")
         inspected = len(rows)

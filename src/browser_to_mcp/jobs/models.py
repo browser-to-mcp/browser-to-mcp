@@ -261,6 +261,7 @@ ReadPath = Literal[
 
 
 class Strategy(ClosedModel):
+    initial_html: bool = Field(default=False, exclude_if=lambda value: not value)
     chosen: ReadPath
     ranked: list[ReadPath] = Field(min_length=1, max_length=8)
     rejected: dict[

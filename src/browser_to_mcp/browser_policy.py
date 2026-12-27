@@ -125,6 +125,7 @@ class BrowserBoundary:
         *,
         evaluation_page: tuple[str, str] | None = None,
         document_only: bool = False,
+        initial_list=None,
         listing: bool = False,
         frame_stage: str | None = None,
         access_stage: str | None = None,
@@ -138,6 +139,7 @@ class BrowserBoundary:
         self.requests_left = requests_left
         self._evaluation_page = evaluation_page
         self._document_only = document_only
+        self.initial_list = initial_list
         self.reads = reads if not document_only and evaluation_page is None else None
         self._listing = listing and not document_only and evaluation_page is None
         self.frames = (
@@ -490,6 +492,18 @@ class BrowserBoundary:
             elif self.failure or self.access_stop or self.closing:
                 await route.abort()
             elif self._document_only or (self.frames and request.is_navigation_request()):
+                if self.initial_list and not self._has_document:
+                    initial = self.initial_list
+                    await initial.inspect(response)
+                    if initial.expected and initial.expected != initial.observed:
+                        self.deny("listing_response")
+                        return await route.abort()
+                    if initial.observed:
+                        self._document_only = True
+                        self._listing = False
+                        self._pinned_url = request.url
+                    if self.failure or self.closing or self.access_stop:
+                        return await route.abort()
                 # Apply before parsing, including for same-origin and inline frames.
                 # Appending a policy keeps the site's own restrictions in force.
                 headers = dict(response.headers)

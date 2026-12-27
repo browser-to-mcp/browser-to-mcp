@@ -71,7 +71,10 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
             raise JobError("page_unavailable") from None
         raise
     task = infer_paging(task, observation, job)
-    task_context = proposal_context(task, observation, static=static_read(job))
+    initial = browser.initial_list if job.get("retrieval") else None
+    task_context = proposal_context(task, observation, static=static_read(job) or bool(initial))
+    if initial:
+        task_context["strategy"]["initial_html"] = True
     if client and job.get("retrieval") and not job.get("recovery"):
         direct = direct_proposal(task, observation)
         if direct:
@@ -86,6 +89,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
                 **task_context,
                 "browser_seconds": monotonic() - browser_started,
             },
+            initial_list=initial,
         )
         return "proposal"
     provider_seconds = 0

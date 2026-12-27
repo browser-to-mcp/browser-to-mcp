@@ -20,6 +20,7 @@ from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
 from browser_to_mcp.observation.frames import FrameBlocked
 from browser_to_mcp.observation.network import dependencies
+from browser_to_mcp.planner.initial import InitialList
 from browser_to_mcp.planner.recovery import can_reobserve
 from browser_to_mcp.records import cancellable_page_operation, extract_records
 from browser_to_mcp.runtime.budgets import MAX_WEB_REQUESTS
@@ -130,6 +131,7 @@ class JobContext:
         boundary = BrowserBoundary(
             domains,
             document_only=document is not None,
+            initial_list=InitialList.for_job(job, task) if observe_listing else None,
             listing=listing,
             frame_stage=stage if observe_listing else None,
             access_stage=stage,
@@ -216,6 +218,11 @@ class JobBrowser:
         return self._boundary.diagnostic()
 
     @property
+    def initial_list(self):
+        initial = self._boundary.initial_list
+        return initial.observed if initial else None
+
+    @property
     def requests_left(self):
         return self._boundary.requests_left
 
@@ -271,6 +278,8 @@ class JobBrowser:
         )
         if response is None or not 200 <= response.status < 300:
             raise JobError("page_http_error")
+        if self.initial_list:
+            self._static = True
 
     async def text(self, selector):
         text = await self._call(lambda: self._page.locator(selector).inner_text(timeout=5000))
@@ -330,6 +339,8 @@ class JobBrowser:
             )
         )
         reads = self._boundary.reads
+        if self.initial_list and not self._boundary.initial_list.matches(raw):
+            raise JobError("listing_incomplete")
         if reads and not reads.covers(
             raw, step.record.fields, prefix=bool(step.paging and len(raw) == definition.max_items)
         ):

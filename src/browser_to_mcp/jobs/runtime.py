@@ -38,8 +38,17 @@ class JobContext:
         await self.resources.__aenter__()
         return self
 
-    async def __aexit__(self, *args):
-        return await self.resources.__aexit__(*args)
+    async def __aexit__(self, exc_type, error, traceback):
+        if self._browser and isinstance(error, JobError):
+            if error.code.startswith("page_") or error.code in {
+                "task_login",
+                "task_challenge",
+                "listing_not_ready",
+                "preview_failed",
+                "execution_failed",
+            }:
+                error.diagnostic = self._browser.diagnostic()
+        return await self.resources.__aexit__(exc_type, error, traceback)
 
     async def browser(self):
         if self._browser is not None:
@@ -94,6 +103,7 @@ class JobContext:
             document_only=document is not None,
             listing=listing,
             frame_stage=stage if observe_listing else None,
+            access_stage=stage,
             resource_hosts=resources,
             reads=reads,
         )
@@ -155,13 +165,18 @@ class JobBrowser:
         self.verification: dict[str, Verification] = {}
         self._context, self._page, self._boundary = context, page, boundary
 
+    def diagnostic(self):
+        return self._boundary.diagnostic()
+
     async def _call(self, operation):
         self._context.store.reserve(self._context.job_id, browser_actions=1)
         self._check_boundary()
         try:
             result = await cancellable_page_operation(self._page, operation())
             await self._boundary.check_blocked_frames()
+            await self._boundary.check_access()
         except (PlaywrightError, JobError, FrameBlocked, OutputValidationError, TimeoutError):
+            await self._boundary.check_access()
             self._check_boundary()
             raise
         finally:
@@ -178,6 +193,10 @@ class JobBrowser:
     def _check_boundary(self):
         if self._boundary.failure:
             raise JobError("page_" + self._boundary.failure.code) from None
+        if self._boundary.access_stop:
+            raise JobError(
+                "task_login" if self._boundary.access.login else "task_challenge"
+            ) from None
 
     async def goto(self, url, *, pinned=False):
         if pinned or self._boundary.reads:
@@ -213,6 +232,7 @@ class JobBrowser:
 
     async def preview(self, workflow, *, sampled_groups=None):
         """Validate the proposed fields on this page using the normal fixed extractor."""
+        self._boundary.access_stage = "preview"
         started = monotonic()
         if workflow.inventory:
             inspected = await self._preview_inventory(workflow)
@@ -267,6 +287,7 @@ class JobBrowser:
         return checked
 
     async def retrieve(self, workflow, request, groups):
+        self._boundary.access_stage = "execution"
         if frames := self._boundary.frames:
             frames.stage = "execution"
 

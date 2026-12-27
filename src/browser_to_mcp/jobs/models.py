@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from browser_to_mcp.access.diagnostics import Diagnostic
 from browser_to_mcp.browser_policy import MESSAGES as BROWSER_MESSAGES
 from browser_to_mcp.chromium import LAUNCH_MESSAGES
 from browser_to_mcp.observation.frames import MAX_FRAMES, FrameNotice
@@ -225,6 +226,7 @@ class JobError(Exception):
         self.path = path
         self.code = code
         self.message = MESSAGES[code]
+        self.diagnostic: Diagnostic | None = None
         super().__init__(self.message)
 
     def payload(self):

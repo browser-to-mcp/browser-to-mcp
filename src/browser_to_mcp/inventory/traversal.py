@@ -77,6 +77,7 @@ class Traversal:
         response = await cancellable_page_operation(
             self.page, self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
         )
+        await self.boundary.check_access()
         self.check()
         if response is None or not 200 <= response.status < 300 or self.page.url != url:
             raise OutputValidationError("steps.result", "Unexpected document or response status.")

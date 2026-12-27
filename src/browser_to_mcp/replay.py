@@ -26,6 +26,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
 from browser_to_mcp import listing_reads
+from browser_to_mcp.access.detection import RESTRICTED
 from browser_to_mcp.browser.manager import open_browser
 from browser_to_mcp.browser.providers.local import LocalChromium
 from browser_to_mcp.browser_policy import (
@@ -203,10 +204,12 @@ class PlaywrightReplayEngine:
         overall_timeout_seconds: int = 300,
         playwright_factory: Callable[[], object] | None = None,
         evaluation_html: str | None = None,
+        draft_preview: bool = False,
     ) -> None:
         if overall_timeout_seconds <= 0:
             raise ValueError("overall_timeout_seconds must be positive.")
         self._evaluation_html = evaluation_html
+        self._stage = "preview" if draft_preview else "execution"
         self.overall_timeout_seconds = overall_timeout_seconds
         self._playwright_factory = playwright_factory or async_playwright
 
@@ -403,7 +406,8 @@ class PlaywrightReplayEngine:
                 evaluation_page=evaluation_page,
                 reads=reads,
                 listing=workflow.single_page_listing,
-                frame_stage="execution" if workflow.listing else None,
+                frame_stage=self._stage if workflow.listing else None,
+                access_stage=self._stage,
                 resource_hosts=tuple(workflow.permissions.resource_hosts),
             )
             context = await session.context(boundary)
@@ -435,7 +439,12 @@ class PlaywrightReplayEngine:
             except WorkflowExecutionError as error:
                 if boundary.frames:
                     error.frames = tuple(boundary.frames.notices)
-                error.message = redact_text(error.message, workflow, inputs)
+                await boundary.check_access()
+                if boundary.access_stop or boundary.access.status in RESTRICTED:
+                    error.category = ExecutionFailureCategory.PERMISSION
+                error.message = redact_text(
+                    boundary.diagnostic().explain(error.message), workflow, inputs
+                )
                 error.browser_version = browser_version
                 if not error.actions and "execution" in locals():
                     error.actions = execution.actions
@@ -652,6 +661,7 @@ async def replay_workflow(
         inputs = parse_input_pairs(input_pairs, loaded.workflow)
         engine = PlaywrightReplayEngine(
             overall_timeout_seconds=timeout_seconds,
+            **({"draft_preview": True} if draft_preview else {}),
             **({"evaluation_html": evaluation_html} if evaluation_html is not None else {}),
         )
         engine_result = await engine.run(
@@ -976,6 +986,7 @@ async def execute_steps(
                         count=inputs.get("count") if step.paging.mode else None,
                         reads=boundary.reads if boundary else None,
                         frames=boundary.frames if boundary else None,
+                        check_access=boundary.check_access if boundary else None,
                     )
                 else:
                     outputs[step.id] = await extract_records(
@@ -1018,6 +1029,8 @@ async def execute_steps(
                     f"steps.{step.id}",
                     f"Replay does not support action '{step.action}'.",
                 )
+            if boundary:
+                await boundary.check_access()
             _check_boundary(boundary, step.id)
         except asyncio.CancelledError as error:
             error.actions = tuple(actions) + (
@@ -1128,6 +1141,10 @@ async def execute_steps(
 
 
 def _check_boundary(boundary: BrowserBoundary | None, step_id: str) -> None:
+    if boundary and boundary.access_stop and not boundary.failure:
+        raise WorkflowExecutionError(
+            ExecutionFailureCategory.PERMISSION, f"steps.{step_id}", "No results were returned."
+        )
     violation: BrowserViolation | None = boundary.failure if boundary is not None else None
     if violation:
         raise WorkflowExecutionError(

@@ -33,13 +33,13 @@ class Operation(Rule):
     def expand(self):
         from browser_to_mcp.listing_reads.contracts import Read, canonical, graphql_read
 
-        if self.pages > 1 and (
+        if (self.pages > 1 or "{page}" in self.url) and (
             self.url.count("{page}") != 1
             or not re.search(r"(?:^|&)[\w-]+=\{page\}(?:&|$)", urlsplit(self.url).query)
         ):
             raise ValueError("Only a whole numeric page parameter can vary.")
         for index in range(1, self.pages + 1):
-            url = self.url.replace("{page}", str(index)) if self.pages > 1 else self.url
+            url = self.url.replace("{page}", str(index))
             public_url(url)
             if self.kind == "public_get":
                 if self.method != "GET" or self.body is not None:

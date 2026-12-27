@@ -157,14 +157,21 @@ export function renderFrames(parent, frames) {
   if (!frames?.length) return;
   const blocked = frames.some(frame => frame.action === 'blocked');
   const panel = add(parent, 'details');
+  const prefix = frames.some(frame => frame.coverage === 'prefix');
+  const read = frames.some(frame => frame.action === 'read');
   panel.open = blocked;
-  add(panel, 'summary', blocked ? 'Embedded content · Coverage unverified' :
-    'Embedded content skipped · Main page only');
+  let summary = 'Embedded content skipped · Main page only';
+  if (read) summary = 'Reviewed embedded content read';
+  if (blocked) summary = 'Embedded content · Coverage unverified';
+  if (prefix) summary = 'Embedded content blocked · Earlier rows only';
+  add(panel, 'summary', summary);
   for (const frame of frames) {
-    const line = [frame.stage, frame.relationship, frame.host, frame.action].filter(Boolean);
-    add(panel, 'p', line.join(' · '));
+    const line = [frame.stage, frame.relationship, frame.host, frame.action];
+    if (frame.trigger) line.push(readable(frame.trigger));
+    add(panel, 'p', line.filter(Boolean).join(' · '));
   }
-  if (blocked) add(panel, 'p', 'Use a page that shows the full listing outside embeds.');
+  if (prefix) add(panel, 'p', 'Only rows above the blocked frame could be verified.');
+  else if (blocked) add(panel, 'p', 'Check the reviewed frame or use a page with the full listing.');
 }
 
 export function renderVerification(parent, reports) {

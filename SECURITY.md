@@ -49,6 +49,12 @@ the YAML and each action first. Even a GET request can change server state.
   Local demos can use HTTP between loopback hosts. Scripts also require the
   SHA-256 of the exact observed URL. These grants never permit navigation,
   additional subdomains or writes.
+- A single-page listing can keep validated rows after blocking an unknown
+  external script or an unapproved background POST to another public host.
+  The request is never sent. Verification reports `blocked` and an unknown
+  end of list, and an empty result cannot pass. Recognized analytics scripts
+  and font definitions can be skipped without changing the result. Same-host
+  writes, form submissions and reviewed search mismatches still stop the run.
 - A [reviewed public search](docs/WORKFLOWS.md#reviewed-public-searches)
   pins a versioned rule to one listing page. Only its exact scripts and data
   requests can load. The engine verifies script contents and sends fixed GET

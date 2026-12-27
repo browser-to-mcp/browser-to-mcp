@@ -147,7 +147,7 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
             raise JobError("detail_unavailable") from None
         except OutputValidationError:
             raise JobError("detail_unavailable") from None
-    if boundary.frames and boundary.frames.partial:
+    if boundary.incomplete_reason or (boundary.frames and boundary.frames.partial):
         if not result:
             raise JobError("listing_incomplete")
         reason = "blocked"

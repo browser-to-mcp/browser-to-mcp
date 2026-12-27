@@ -155,7 +155,9 @@ def listing_report(
     )
 
 
-def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method, frames=()):
+def replay_reports(
+    workflow: Workflow, inputs, outputs, actions, seconds, method, frames=(), *, blocked=False
+):
     if workflow.inventory:
         status = outputs["collection"]
         return {
@@ -198,7 +200,7 @@ def replay_reports(workflow: Workflow, inputs, outputs, actions, seconds, method
             inputs=inputs,
             inspected=inspected,
             returned=count,
-            reason=reason,
+            reason="blocked" if blocked else reason,
             seconds=seconds,
             unique=unique,
             matched=pages[-1].valid_matches if step.paging else None,

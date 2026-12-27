@@ -82,6 +82,7 @@ def test_delayed_upgrade_slots_and_repeated_mcp_reads(catalog_site, store, tmp_p
     assert "Unassigned" not in json.dumps(nodes)
     ready = preview(store, job)
     assert ready["state"] == "ready_for_review", ready
+    assert ready["report"]["strategy"]["chosen"] == "open_shadow"
     loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
     assert not loaded.workflow.permissions.frame_reads
     server = create_server([loaded], tmp_path / "calls")

@@ -360,6 +360,7 @@ def test_creation_and_repeated_mcp_reads_without_permission_questions(
     loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
     assert ready["read_profile"] == site.rule.summary()
     assert "reviewed_response" in ready["report"]["checks"]
+    assert ready["report"]["strategy"]["chosen"] == "reviewed_search"
     events = ready["dependencies"]
     assert events[0] == {"scope": "document", "event": "document", "status": 200}
     assert any(e["scope"] == "optional" for e in events)

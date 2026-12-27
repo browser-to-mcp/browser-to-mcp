@@ -113,10 +113,15 @@ async function safely(action) {
   }
 }
 async function loadReview(tool, version) {
-  review = await api('review', {
+  const next = await api('review', {
     tool_id: tool,
     version
   });
+  if (review?.tool.id !== tool || review?.version.version !== version) {
+    $('#suite').value = '';
+    $('#plan-help').hidden = true;
+  }
+  review = next;
   $('#review-tool').value = tool;
   $('#review-version').value = version;
   $('#review-approved').checked = false;
@@ -131,7 +136,8 @@ async function loadReview(tool, version) {
     pre(review.workflow.http, $('#review-data'));
   }
   pre(review, $('#review-data'));
-  $('#evaluation-form button').disabled = review.version.state !== 'draft';
+  $('#evaluate-version').disabled = review.version.state !== 'draft';
+  $('#suggest-tests').disabled = review.version.state !== 'draft' || !!$('#suite').value.trim();
   $('#publish-form button').disabled = !['tested', 'published'].includes(review.version.state);
   if (review.approval && review.tool.live !== version) button('Restore this approved version',
     async () => {
@@ -555,6 +561,26 @@ $('#review-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(() => loadReview($('#review-tool').value, Number($('#review-version').value)));
 });
+$('#suite').addEventListener('input', () => {
+  $('#plan-approved').checked = false;
+  $('#suggest-tests').disabled = review?.version.state !== 'draft' || !!$('#suite').value.trim();
+});
+$('#suggest-tests').addEventListener('click', () => safely(async () => {
+  const current = review;
+  if (!current || $('#suite').value.trim()) return;
+  const suggestion = await api('suggest-tests', {
+    tool_id: current.tool.id,
+    version: current.version.version,
+    candidate_sha256: current.version.sha
+  });
+  if (current !== review || $('#suite').value.trim()) return;
+  $('#suite').value = JSON.stringify(suggestion, null, 2);
+  $('#plan-approved').checked = false;
+  $('#suggest-tests').disabled = true;
+  $('#plan-help').hidden = false;
+  $('#plan-help').textContent = suggestion.cases.length +
+    ' suggested cases. Choose controlled, live or mixed mode. Add the original request, inputs, expected answers and their independent source. No website was opened.';
+}));
 $('#evaluation-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {

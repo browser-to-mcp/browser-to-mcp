@@ -166,13 +166,15 @@
 <div id="review-data"></div>
 <form id="evaluation-form">
 <h3>Independent expected answers</h3>
-<p>Supply expected answers independently of the draft. See the Tool Library guide for an example plan.</p>
+<p>Start with your own plan or suggest checks from the draft. Suggestions run offline and leave the answers blank.</p>
+<button id="suggest-tests" type="button" disabled>Suggest test cases</button>
+<p id="plan-help" role="status" hidden></p>
 <label>JSON test plan<textarea id="suite" rows="12" required placeholder='{"schema_version":1,"name":"catalog checks",...}'>
 </textarea>
 </label>
 <label>
 <input id="plan-approved" type="checkbox" required>I reviewed the plan and its expected answers independently.</label>
-<button disabled>Evaluate this exact version</button>
+<button id="evaluate-version" disabled>Evaluate this exact version</button>
 </form>
 <form id="publish-form">
 <label>

@@ -271,6 +271,27 @@ class InitialList:
         await page.wait_for_load_state("load")
         return await page.evaluate("() => window.__btmStylesReady()")
 
+    async def visible_group(self, page):
+        """An unrelated empty list can signal pending on a populated page."""
+        if not self.observed or not self.selection:
+            return False
+        titles = await page.evaluate(
+            """([rows, cell, size]) => {
+                const items = document.querySelectorAll(rows);
+                if (items.length !== size) return [];
+                const result = [];
+                for (const row of items) {
+                    const links = row.querySelectorAll(cell);
+                    if (links.length !== 1 || !links[0].checkVisibility(
+                        {opacityProperty: true, visibilityProperty: true})) return [];
+                    result.push(links[0].innerText.slice(0, 1024));
+                }
+                return result;
+            }""",
+            [*self.selection, len(self._titles)],
+        )
+        return [" ".join(title.split()) for title in titles] == self._titles
+
     def matches(self, rows, hidden):
         # Only the engine's exact selector can account for hidden positions.
         # The same rows must be visible at preview and at execution.

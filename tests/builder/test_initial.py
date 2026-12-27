@@ -317,6 +317,30 @@ def test_reviewed_stylesheet_can_hide_rows_but_cannot_load_scripts(store, catalo
         asyncio.run(check())
 
 
+@pytest.mark.parametrize("hide", [True, False])
+def test_empty_list_beside_linked_headings_needs_visible_evidence(store, catalog_site, hide):
+    site, base = catalog_site
+    site.markup = '<ul></ul><link rel="stylesheet" href="/jobs.css">' + linked_posts("headings")
+    site.styles["/jobs.css"] = "h2 {display: none}" if hide else "h2 {display: block}"
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, mode=None, count=2)
+            job = await call(client, "start_task_build_job", **payload)
+            done = await poll(client, job["id"])
+            if hide:
+                assert done["state"] == "failed"
+                assert not done.get("execution", {}).get("result")
+            else:
+                assert done["execution"]["result"] == [
+                    {"title": "Senior Engineer"},
+                    {"title": "Technical Writer"},
+                ]
+        assert site.hits == ["/roles", "/jobs.css"]
+
+    asyncio.run(check())
+
+
 def test_html_only_still_blocks_stylesheets(store, catalog_site):
     site, base = catalog_site
     site.markup = '<link rel="stylesheet" href="/jobs.css">' + LINKS

@@ -19,6 +19,7 @@ from browser_to_mcp.models import (
     Workflow,
     schema_field_name_error,
 )
+from browser_to_mcp.observation.permissions import validate_frame_reads
 from browser_to_mcp.url_templates import TEMPLATE_PATTERN, validate_url_template
 
 
@@ -49,6 +50,23 @@ def validate_workflow_policy(workflow: Workflow) -> None:
             "risk",
             "V0 accepts only read_only workflows.",
         )
+
+    if rules := workflow.permissions.frame_reads:
+        try:
+            if (
+                not (workflow.single_page_listing or workflow.listing_limit)
+                or workflow.permissions.read_profile
+                or workflow.permissions.downloads
+                or (workflow.inputs and not workflow.listing_limit)
+            ):
+                raise ValueError("Frame reads require a fixed browser listing.")
+            validate_frame_reads(rules, workflow.steps[0].url)
+        except ValueError as error:
+            raise WorkflowValidationError(
+                FailureCategory.PERMISSION,
+                "permissions.frame_reads",
+                "Invalid listing frame scope.",
+            ) from error
 
     key = workflow.permissions.read_profile
     if key is not None and (

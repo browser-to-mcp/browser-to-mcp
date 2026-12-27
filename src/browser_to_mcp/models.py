@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from browser_to_mcp.inventory.contracts import ForEach, Tokens
+from browser_to_mcp.observation.permissions import MAX_DOCUMENTS, FrameRead
 from browser_to_mcp.resources import ResourceHost
 
 ScalarValue = str | int | float | bool
@@ -101,6 +102,9 @@ class Permissions(StrictModel):
 
     allowed_domains: list[str] = Field(min_length=1)
     read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
+    frame_reads: list[FrameRead] = Field(
+        default_factory=list, max_length=MAX_DOCUMENTS, exclude_if=lambda rules: not rules
+    )
     resource_hosts: list[ResourceHost] = Field(
         default_factory=list, max_length=16, exclude_if=lambda value: not value
     )

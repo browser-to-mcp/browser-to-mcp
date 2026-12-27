@@ -114,6 +114,8 @@ def listing_report(
     exhausted = reason == "end"
     if preview:
         evidence, satisfied, exhausted = "preview_only", None, None
+    elif reason == "blocked":
+        evidence, satisfied, exhausted = "validated_rows", False, None
     elif reason == "record_limit":
         evidence, satisfied = "limit", False
     elif reason == "page_limit":

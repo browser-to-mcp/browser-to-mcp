@@ -258,6 +258,11 @@ def _dry_run(path: Path) -> int:
                 "manifest_digest": loaded.manifest_digest,
                 "allowed_domains": workflow_contract["permissions"]["allowed_domains"],
                 **(
+                    {"frame_reads": workflow_contract["permissions"]["frame_reads"]}
+                    if loaded.workflow.permissions.frame_reads
+                    else {}
+                ),
+                **(
                     {"resource_hosts": workflow_contract["permissions"]["resource_hosts"]}
                     if loaded.workflow.permissions.resource_hosts
                     else {}

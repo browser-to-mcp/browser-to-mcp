@@ -114,9 +114,12 @@ def create_job_server(directory, *, managed=False):
         Use static_only=true for an explicit HTML-only request. For a draft alone omit
         retrieve and temporary. Legacy temporary=true alone returns a static preview.
         Never switch a disposable read to a saved build. For dynamic array tasks,
-        reviewed public searches apply automatically. Leave read_profile and resource_hosts
-        unset. Check read_build_job for the matched rule, blocked_resources and frames.
-        Skipped embeds were never read. A blocked frame leaves order unverified. Report
+        reviewed public searches apply automatically. Only include frame_reads for explicitly
+        reviewed public HTML frames. Each rule needs parent_url, selector and url. Budget
+        one extra browser action per child per inspection, preview and execution.
+        Leave read_profile and resource_hosts unset. Check read_build_job for the matched
+        rule, blocked_resources and frames. Skipped embeds were never read. A blocked
+        frame leaves coverage unverified. Report a verified prefix as partial. Report
         missing data as unverified. Do not prompt for broader access, expand allowed_domains
         or retry a blocked POST. For first-N results, preserve page order and label the subset.
         Submit the proposal and poll read_build_job. For retrievals report execution.result,

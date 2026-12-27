@@ -376,7 +376,8 @@ class PlaywrightReplayEngine:
             evaluation_page = None
             if self._evaluation_html is not None:
                 if (
-                    (len(workflow.steps) != 2 and not workflow.inventory)
+                    workflow.permissions.frame_reads
+                    or (len(workflow.steps) != 2 and not workflow.inventory)
                     or workflow.steps[0].action != StepAction.GOTO
                     or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
                 ):
@@ -409,6 +410,7 @@ class PlaywrightReplayEngine:
                 frame_stage=self._stage if workflow.listing else None,
                 access_stage=self._stage,
                 resource_hosts=tuple(workflow.permissions.resource_hosts),
+                frame_reads=tuple(workflow.permissions.frame_reads),
             )
             context = await session.context(boundary)
             page = await context.new_page()
@@ -916,7 +918,12 @@ async def execute_steps(
                         f"steps.{step.id}.url",
                         violation.message,
                     )
-                if plan or workflow.listing_limit or workflow.permissions.read_profile:
+                if (
+                    plan
+                    or workflow.listing_limit
+                    or workflow.permissions.read_profile
+                    or workflow.permissions.frame_reads
+                ):
                     if boundary is None:
                         raise PagingPermissionError(
                             f"steps.{step.id}", "Collection needs a protected browser."

@@ -97,6 +97,8 @@ def enable(args: Namespace) -> dict:
     }
     if workflow.permissions.read_profile:
         preview["read_profile"] = listing_reads.describe(workflow.permissions.read_profile)
+    if workflow.permissions.frame_reads:
+        preview["frame_reads"] = [r.model_dump() for r in workflow.permissions.frame_reads]
     if workflow.permissions.resource_hosts:
         preview["resource_hosts"] = [r.model_dump() for r in workflow.permissions.resource_hosts]
     if args.dry_run:

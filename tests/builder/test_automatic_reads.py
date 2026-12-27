@@ -419,6 +419,10 @@ def test_creation_and_repeated_mcp_reads_without_permission_questions(
         assert "Role 0" not in str(failed)
         assert [(method, path) for method, path, *_ in site.calls[before:]] == visit + second
     registry.remove(rule.page, rule.key)
+    before = len(site.calls)
+    revoked = asyncio.run(server.call_tool("list_roles", {"count": 6}))
+    assert revoked.isError and revoked.structuredContent["path"] == "permissions.read_profile"
+    assert len(site.calls) == before
     with pytest.raises(WorkflowValidationError):
         validate_workflow_policy(loaded.workflow)
     # A reviewed draft cannot silently pick up a revised profile.
@@ -576,3 +580,12 @@ def test_access_prompt_cannot_reuse_approved_post(store, board, path):
     assert "PRIVATE" not in json.dumps(job)
     events = [e["event"] for e in job["dependencies"]]
     assert events.index("document") < events.index("blocked_post") < events.index("verification")
+
+
+def test_verification_page_cannot_use_even_an_exact_listing_request(store, board):
+    site = board()
+    site.html = "<title>Security check</title><h1>Verify you are human</h1>" + site.html
+    failed = inspect(store, site)
+    assert "verification_required" in failed["error"]["message"]
+    assert all(method == "GET" for method, *_ in site.calls)
+    assert not failed["artifact"] and "recovery" not in failed

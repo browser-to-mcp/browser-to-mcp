@@ -55,7 +55,11 @@ the YAML and each action first. Even a GET request can change server state.
   or JSON POST searches in fresh Playwright request contexts without page
   cookies, credentials, redirects or retries. Named GraphQL queries require
   the reviewed document and exact variables. No general POST grant exists.
-  Blocked resource diagnostics omit paths, parameters, bodies and headers.
+  Bundled rules ship with the package. Local overrides require an exact
+  review key and interactive terminal confirmation. Treat anyone with write
+  access to your runtime home as trusted. Neither MCP proposals nor observed
+  traffic grant permission. Blocked resource diagnostics omit paths,
+  parameters, bodies and headers.
 - Redirects, credential-bearing URLs, extra tabs, frames, workers, sockets,
   dialogs and uploads can fail a run. Review the final URL yourself if a page
   redirects. Login, writes and challenge bypass are unsupported.

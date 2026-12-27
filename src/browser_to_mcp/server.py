@@ -187,6 +187,14 @@ def _workflow_tool(
                 trace_dir=trace_dir,
                 timeout_seconds=timeout_seconds,
             )
+        except WorkflowValidationError as error:
+            # A local approval can change after tools/list on a long-lived server.
+            if error.path != "permissions.read_profile":
+                raise
+            return _result(
+                {"category": "permission", "path": error.path, "message": error.message},
+                is_error=True,
+            )
         except WorkflowExecutionError as error:
             return with_metadata(_error_result(error, workflow, kwargs), error)
 

@@ -17,7 +17,7 @@ Coverage = Literal[
 ]
 COVERAGE = tuple(Coverage.__args__)
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
-Status = Literal["passed", "failed", "blocked", "untested"]
+Status = Literal["passed", "failed", "blocked", "untested", "inconclusive"]
 Text = Annotated[str, Field(min_length=1, max_length=2000, pattern=r"\S")]
 
 
@@ -45,6 +45,7 @@ class Case(Closed):
     required: bool = True
     skip_reason: Text | None = None
     blocked_reason: Text | None = None
+    goal: Text | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def distinct(self):
@@ -55,7 +56,15 @@ class Case(Closed):
         return self
 
 
+class PlanOrigin(Closed):
+    generator: Literal["workflow-v1"]
+    candidate_sha256: Digest
+    manifest_digest: Digest
+    workflow_version: int
+
+
 class Suite(Closed):
+    proposed_for: PlanOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
     schema_version: Literal[1] = 1
     name: Text
     requirements_source: Text
@@ -84,6 +93,9 @@ class Suite(Closed):
 
 
 class Observation(Closed):
+    methods: list[Literal["http", "playwright"]] = Field(
+        default_factory=list, max_length=2, exclude_if=lambda value: not value
+    )
     case_id: str
     status: Status
     reason: str

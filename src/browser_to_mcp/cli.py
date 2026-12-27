@@ -193,7 +193,7 @@ def run(arguments: list[str] | None = None) -> int:
         return run_library(namespace)
     if namespace.command == "jobs":
         return run_jobs(namespace)
-    if namespace.command in {"evaluate", "check-evaluation"}:
+    if namespace.command in {"suggest-tests", "evaluate", "check-evaluation"}:
         return run_evaluation(namespace)
     if namespace.command == "author":
         return run_author(namespace.draft, namespace.output)

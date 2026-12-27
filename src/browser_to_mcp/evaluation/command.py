@@ -6,13 +6,25 @@ import sys
 from pathlib import Path
 
 from browser_to_mcp.compiler import SchemaCompilationError
+from browser_to_mcp.jobs.candidate import MAX_SOURCE_BYTES
 from browser_to_mcp.jobs.models import BuildReport, JobError
 from browser_to_mcp.tracing import TraceStorageError
 
-from .service import evaluate, read_json, verify_evaluation
+from .service import (
+    ReviewRequired,
+    evaluate,
+    read_bytes,
+    read_json,
+    suggest_tests,
+    verify_evaluation,
+)
 
 
 def add_evaluation_parsers(subparsers):
+    suggest = subparsers.add_parser(
+        "suggest-tests", help="Draft test cases offline. Fill in independent answers before use."
+    )
+    suggest.add_argument("candidate", type=Path)
     for name, help_text in (
         ("evaluate", "Test a draft against separately prepared expected answers."),
         ("check-evaluation", "Verify saved draft evidence without browsing or publishing."),
@@ -39,6 +51,10 @@ def add_evaluation_parsers(subparsers):
 
 def run_evaluation(namespace):
     try:
+        if namespace.command == "suggest-tests":
+            data = read_bytes(namespace.candidate, MAX_SOURCE_BYTES)
+            print(json.dumps(suggest_tests(data), indent=2))
+            return 0
         if namespace.command == "evaluate":
             generation = (
                 BuildReport.model_validate(read_json(namespace.generation_report))
@@ -60,6 +76,9 @@ def run_evaluation(namespace):
             )
         print(report.model_dump_json())
         return 0 if report.eligible else 1
+    except ReviewRequired as error:
+        print(json.dumps({"status": "inconclusive", "message": str(error)}), file=sys.stderr)
+        return 2
     except TraceStorageError as error:
         print(
             json.dumps({"status": "error", "category": error.code, "message": str(error)}),

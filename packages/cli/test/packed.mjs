@@ -254,6 +254,10 @@ test('install and exercise the release outside the checkout', async (t) => {
   for (const starter of starters) {
     assert.equal(JSON.parse(run('validate', join('starters', starter))).status, 'valid');
   }
+  const plan = JSON.parse(run('suggest-tests', join('starters', 'wikipedia_search.yaml')));
+  assert.equal(plan.proposed_for.generator, 'workflow-v1');
+  assert.equal(plan.mode, null);
+  assert.ok(plan.cases.length > 0 && plan.cases.every((item) => item.expected === null));
   const invalid = spawnSync(cli, ['validate', 'missing.yaml'], options);
   assert.equal(invalid.status, 2);
   assert.equal(JSON.parse(invalid.stderr).status, 'invalid');

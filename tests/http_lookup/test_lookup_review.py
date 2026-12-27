@@ -65,6 +65,12 @@ def test_publication_is_bound_to_the_exact_lookup(tmp_path, site, launches):
     evidence = tmp_path / "evidence"
     report = asyncio.run(evaluate(source, suite, evidence, pin))
     assert report.eligible, report.blockers
+    assert [case.methods for case in report.observations] == [
+        ["http"],
+        ["http"],
+        ["http", "playwright"],
+        [],
+    ]
     launches.assert_awaited_once()
     review = library.attach_tests(tool, 1, evidence, pin)
     assert review["version"]["state"] == "tested"

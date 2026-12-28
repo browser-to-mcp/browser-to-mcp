@@ -38,9 +38,13 @@ and the package copies of the README and license are generated.
 [CI](.github/workflows/test.yml) runs only the example checks in the Test
 workflow for PRs limited to the [documentation allowlist](scripts/ci_matrix.py).
 The root README ships with npm, so changing it runs the full suite. Mixed or
-unknown changes and pushes to `main` run all six Python groups, the npm package
+unknown changes and pushes to `main` run all eight Python groups, the npm package
 check and the clean Debian install. The final Pytest check rejects unexpected
 skips. Lint and reference workflow validation run on both paths.
+
+New builder files run in the builder group by default. Longer retrieval and
+creation tests run in the retrieval and journey groups. Paging has its own
+group. New top-level test directories run in core.
 
 To rebalance tests, compare the JUnit times in several recent
 `browser-to-mcp-test-evidence-<group>` artifacts (retained for 14 days).

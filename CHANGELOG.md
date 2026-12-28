@@ -41,8 +41,9 @@
   version library with approval, rollback, retirement and audit history.
 - Support bounded pagination, single-page catalogs and a shared
   `collect_catalog` tool. Include [book, laptop and clothing examples](examples/catalog/).
-- Run the full CI suite in six parallel groups. Check documented examples
-  separately on Markdown-only pull requests.
+- Run Python tests in eight parallel groups. Split long builder and paging
+  checks while keeping each measured journey on one runner. Check documented
+  examples separately on pull requests limited to approved documentation files.
 
 ## 0.0.1a1 - 2026-07-27
 

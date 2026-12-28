@@ -18,25 +18,50 @@ DOCS_ONLY = {
     "docs/WORKFLOWS.md",
 }
 
-# Keep session-scoped measurements for each 90-call journey on a single runner.
-CATALOG = "tests/release/test_catalog_journey.py"
+# Split by whole files using recent JUnit durations. Only move known files out
+# of builder so new tests there are collected without updating this list.
+BUILD_JOURNEYS = (
+    "tests/builder/test_build.py",
+    "tests/builder/test_builder_interfaces.py",
+    "tests/builder/test_client_creation.py",
+    "tests/builder/test_planner.py",
+)
+RETRIEVAL = (
+    "tests/builder/test_automatic_reads.py",
+    "tests/builder/test_initial.py",
+    "tests/builder/test_listing_details.py",
+    "tests/builder/test_retrieval.py",
+)
 SHARED_CATALOG = "tests/builder/test_shared_catalog.py"
-# Balance whole files using CI JUnit times. Keep each report with its original group.
-# Anything outside these directories (including interface and jobs) runs in core.
-PARTITIONED = ("builder", "evaluation", "library", "authoring", "paging", "recorder", "release")
+
+# Keep the two session-scoped 90-call journeys in their original report groups.
+CATALOG = "tests/release/test_catalog_journey.py"
+PARTITIONED = (
+    "builder",
+    "evaluation",
+    "library",
+    "interface",
+    "authoring",
+    "paging",
+    "recorder",
+    "release",
+)
 
 
 def select_groups(changes: list[str]) -> dict[str, list[str]]:
     if changes and DOCS_ONLY.issuperset(changes):
         return {"docs": ["tests/test_demo_docs.py", "tests/test_outputs.py"]}
 
+    moved = (*BUILD_JOURNEYS, *RETRIEVAL, SHARED_CATALOG)
     return {
         "core": ["tests", *(f"--ignore=tests/{directory}" for directory in PARTITIONED)],
-        "builder": ["tests/builder", f"--ignore={SHARED_CATALOG}"],
-        "evaluation": ["tests/evaluation", "tests/library"],
-        "journey": ["tests/authoring", "tests/paging"],
+        "builder": ["tests/builder", *(f"--ignore={path}" for path in moved)],
+        "retrieval": list(RETRIEVAL),
+        "evaluation": ["tests/evaluation", "tests/library", "tests/interface"],
+        "journey": ["tests/authoring", "tests/recorder", *BUILD_JOURNEYS],
+        "paging": ["tests/paging"],
         "search": ["tests/release", f"--ignore={CATALOG}"],
-        "catalog": [CATALOG, SHARED_CATALOG, "tests/recorder"],
+        "catalog": [CATALOG, SHARED_CATALOG],
     }
 
 

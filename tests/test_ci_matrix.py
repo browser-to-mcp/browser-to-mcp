@@ -35,37 +35,56 @@ def test_unclassified_or_mixed_changes_keep_all_groups(changes):
     assert set(select_groups(changes)) == {
         "core",
         "builder",
+        "retrieval",
         "evaluation",
         "journey",
+        "paging",
         "search",
         "catalog",
     }
 
 
+def owners(path):
+    for name, args in select_groups([]).items():
+        excluded = (arg.removeprefix("--ignore=") for arg in args if arg.startswith("--ignore="))
+        if any(path.is_relative_to(root) for root in excluded):
+            continue
+        for target in args:
+            if not target.startswith("--") and path.is_relative_to(target):
+                yield name
+
+
 def test_every_test_file_has_exactly_one_group():
-    groups = select_groups([])
     root = Path(__file__).parents[1]
-    files = {path.relative_to(root) for path in (root / "tests").rglob("test_*.py")}
-    files.add(Path("tests/future/test_example.py"))
-    for path in files:
-        owners = []
-        for name, args in groups.items():
-            targets = {Path(arg) for arg in args if not arg.startswith("--")}
-            excluded = {
-                Path(arg.removeprefix("--ignore=")) for arg in args if arg.startswith("--ignore=")
-            }
-            if any(path.is_relative_to(p) for p in targets) and not any(
-                path.is_relative_to(p) for p in excluded
-            ):
-                owners.append(name)
-        assert len(owners) == 1, (path, owners)
+    for path in (root / "tests").rglob("test_*.py"):
+        matches = list(owners(path.relative_to(root)))
+        assert len(matches) == 1, (path, matches)
+    for args in select_groups([]).values():
+        for target in args:
+            assert (root / target.removeprefix("--ignore=")).exists(), target
+
+
+@pytest.mark.parametrize(
+    ("path", "group"),
+    [
+        ("tests/builder/test_retrieval.py", "retrieval"),
+        ("tests/builder/test_client_creation.py", "journey"),
+        ("tests/builder/test_shared_catalog.py", "catalog"),
+        ("tests/builder/test_new_listing.py", "builder"),
+        ("tests/builder/future/test_example.py", "builder"),
+        ("tests/paging/test_future.py", "paging"),
+        ("tests/future/test_example.py", "core"),
+    ],
+)
+def test_parallel_groups_keep_new_files_and_isolate_long_reads(path, group):
+    assert list(owners(Path(path))) == [group]
 
 
 def test_session_reports_keep_their_artifact_groups():
-    groups = select_groups([])
-    assert "tests/authoring" in groups["journey"]
-    assert "tests/release" in groups["search"]
-    assert "tests/release/test_catalog_journey.py" in groups["catalog"]
+    assert list(owners(Path("tests/authoring/test_journey.py"))) == ["journey"]
+    assert list(owners(Path("tests/evaluation/test_evaluation.py"))) == ["evaluation"]
+    assert list(owners(Path("tests/release/test_release_journey.py"))) == ["search"]
+    assert list(owners(Path("tests/release/test_catalog_journey.py"))) == ["catalog"]
 
 
 @pytest.mark.parametrize(

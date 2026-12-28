@@ -166,12 +166,9 @@ MESSAGES = {
     ),
     "page_unavailable": (
         "The page could not be read under the browser policy. Check the URL, access, and required "
-        "hosts. No redirects, login, challenge bypass, or automatic retry is supported."
+        "hosts. Redirects, login and challenge bypass are unsupported."
     ),
-    "page_timeout": (
-        "The starting page did not load within the navigation time limit. "
-        "No automatic retry was made."
-    ),
+    "page_timeout": "The starting page did not load within the navigation time limit.",
     "invalid_request": "Use valid job arguments and declared limits.",
     "invalid_request_key": (
         "Use a fresh lowercase, hyphenated UUIDv4 for request_key. "

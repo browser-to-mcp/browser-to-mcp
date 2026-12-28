@@ -15,6 +15,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from browser_to_mcp.access.detection import RESTRICTED, Event, Navigation, safe_host
 from browser_to_mcp.access.diagnostics import Diagnostic
+from browser_to_mcp.access.transport import fetch_public
 from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
 from browser_to_mcp.planner.initial import WATCH_STYLES, InitialList
 from browser_to_mcp.resources import (
@@ -34,7 +35,7 @@ READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 MESSAGES = {
     "http_error": (
         "The page returned an unsuccessful response. Results are unverified. "
-        "Check the public URL and access. No automatic retry was made."
+        "Check the public URL and access."
     ),
     "listing_operation": "An unreviewed listing operation was blocked. Results are unverified.",
     "listing_response": "The script or data changed. Listing completeness is unverified.",
@@ -520,6 +521,15 @@ class BrowserBoundary:
                 self.domains,
                 navigation=request.is_navigation_request(),
             )
+            first_listing = (
+                self.frames is not None
+                and not self._document_only
+                and not self._has_document
+                and self._document_request_id is None
+                and request.is_navigation_request()
+                and request.method == "GET"
+                and request.post_data_buffer is None
+            )
             if self.access_stage and request.is_navigation_request():
                 self._document_request_id = id(request)
                 self.access = Navigation(None if violation else safe_host(request.url))
@@ -600,9 +610,20 @@ class BrowserBoundary:
             if self._pinned_url and request.resource_type in {"image", "media"}:
                 await route.abort()
                 return
+
             # continue_ follows redirect chains without rerouting their later hops.
             # Fetch one response only; never release a redirect to the browser.
-            response = await route.fetch(max_redirects=0, max_retries=0, timeout=30000)
+            async def send(timeout):
+                return await route.fetch(max_redirects=0, max_retries=0, timeout=timeout)
+
+            if first_listing and not {
+                "authorization",
+                "cookie",
+                "proxy-authorization",
+            }.intersection(await request.all_headers()):
+                response = await fetch_public(self, send, timeout_ms=30000)
+            else:
+                response = await send(30000)
             if navigation is not self.access:
                 await route.abort()
                 return

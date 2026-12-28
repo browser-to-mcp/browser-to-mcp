@@ -100,6 +100,9 @@ def serve(*, tls=None):
         def do_GET(self):
             self.server.hits.append(self.path)
             self.server.headers_seen.append(self.headers)
+            if self.server.mode == "stall":
+                self.server.release.wait(10)
+                return
             if self.path.startswith("/stall"):
                 self.server.release.wait(10)
             url = urlsplit(self.path)

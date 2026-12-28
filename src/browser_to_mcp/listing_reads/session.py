@@ -115,7 +115,8 @@ class ListingSession:
             ):
                 raise ValueError("Unexpected status or download")
             body = await response.body()
-            if len(body) > 1048576:
+            limit = (2 if read and read.method == "GET" else 1) * 1024 * 1024
+            if len(body) > limit:
                 raise ValueError("Response too large")
             reply = {"content-type": mime}
             if script:

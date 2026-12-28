@@ -154,6 +154,75 @@ def phase(store, job_id):
     return store.read(job_id)
 
 
+@pytest.mark.parametrize(
+    "case", ["public", "missing_cors", "denied", "bad_json", "too_large"]
+)
+def test_reviewed_feed_on_a_separate_origin(store, board, monkeypatch, case):
+    site = board("get")
+    received = []
+    padding = {"public": 1_400_000, "too_large": 2_100_000}.get(case, 0)
+    payload = json.dumps({**site.response, "unused": "x" * padding}).encode()
+
+    class Feed(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            received.append((self.path, self.headers))
+            self.send_response(403 if case == "denied" else 200)
+            if case != "missing_cors":
+                self.send_header("Access-Control-Allow-Origin", site.base)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}" if case == "bad_json" else payload)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Feed) as feed:
+        url = f"http://127.0.0.1:{feed.server_port}/openings"
+        thread = threading.Thread(target=feed.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            site.script = site.script.replace("/api?limit=25", url)
+            site.rule = replace(
+                site.rule,
+                requests=(Read(url, "fetch"),),
+                scripts=(
+                    (site.base + "/render.js", hashlib.sha256(site.script.encode()).hexdigest()),
+                ),
+            )
+            monkeypatch.setattr(listing_reads, "PROFILES", (site.rule,))
+            job = inspect(store, site, single=True)
+            if case == "public":
+                ctx = store.read_context(job["id"])
+                plan = dict(
+                    status="draft",
+                    area="#roles",
+                    record=dict(
+                        rows="article",
+                        fields={"title": {"selector": ":scope"}},
+                        unique_by="title",
+                        duplicates="deduplicate",
+                    ),
+                )
+                store.submit_proposal(job["id"], ctx["question_id"], ctx["revision"], plan)
+                ready = phase(store, job["id"])
+                assert ready["state"] == "ready_for_review", ready.get("error")
+                loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
+                server = create_server([loaded], trace_dir=None)
+                response = asyncio.run(server.call_tool("list_roles", {}))
+                assert not response.isError
+                rows = response.structuredContent["outputs"]["result"]
+                assert [row["title"] for row in rows] == list(dict.fromkeys(NAMES))
+            else:
+                assert job["state"] == "failed" and not job.get("artifact")
+            assert len(received) == (3 if case == "public" else 1)
+            for path, headers in received:
+                assert path == "/openings" and headers["Origin"] == site.base
+                assert "Cookie" not in headers and "Authorization" not in headers
+        finally:
+            feed.shutdown()
+            thread.join(timeout=3)
+
+
 def inspect(store, site, *, single=False, ask_shape=False, field="title"):
     task = dict(
         name="list_roles",

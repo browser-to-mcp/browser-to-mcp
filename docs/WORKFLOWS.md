@@ -351,7 +351,8 @@ about side effects. If you cannot confirm a public read, stop.
 - List requests in order. Use `public_get` without a body, `documented_search`
   with a fixed JSON search body, or `graphql_query` with one named query and
   fixed variables. The latter two use POST. Only a whole query value `{page}`
-  can vary, from 1 through `pages` (50 requests maximum).
+  can vary, from 1 through `pages` (50 requests maximum). Each reviewed GET
+  accepts up to 2 MiB of JSON. Scripts and POST responses keep their 1 MiB limit.
 - Set the response path, title key, visible title selector, batch size and optional
   total key. Test multiple batches, duplicates and blocked writes on local fixtures.
   Never include credentials, headers or captured traffic.

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from browser_to_mcp.jobs.models import JobError
+from browser_to_mcp.runtime.usage import count_model_request
 
 MAX_RESPONSE_BYTES = 1048576
 MAX_PROMPT_BYTES = 131072
@@ -26,6 +27,7 @@ async def post_json(url, payload, *, headers=None, transport=None):
         async with httpx.AsyncClient(
             timeout=60, follow_redirects=False, trust_env=False, transport=transport
         ) as client:
+            count_model_request()
             async with client.stream("POST", url, json=payload, headers=headers) as response:
                 if response.status_code != 200:
                     raise JobError("provider_unavailable")

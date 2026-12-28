@@ -6,6 +6,8 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from playwright.async_api import async_playwright
 
+from browser_to_mcp.runtime.usage import count_browser_request
+
 from .lifecycle import close_resource, drain
 from .providers.base import Provider
 from .providers.interactive import InteractiveChromium
@@ -26,6 +28,7 @@ async def open_browser(
         provider = InteractiveChromium() if interactive else LocalChromium()
     capabilities = provider.capabilities
     if capabilities.environment != "local":
+        count_browser_request(local=False)
         raise ValueError("Only local execution is supported; hosted execution is unavailable.")
     if not capabilities.sandboxed or not capabilities.isolated:
         raise ValueError("An isolated, sandboxed browser is required.")
@@ -39,6 +42,7 @@ async def open_browser(
             raise TimeoutError
         async with asyncio.timeout_at(deadline):
             playwright = await resources.enter_async_context(playwright_factory())
+            count_browser_request(local=True)
             browser = await provider.launch(playwright)
             resources.push_async_callback(close_resource, browser)
         session = BrowserSession(playwright, browser, resources)

@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from anyio import CancelScope
 from playwright.async_api import Error as PlaywrightError
@@ -11,7 +12,10 @@ from playwright.async_api import Error as PlaywrightError
 from browser_to_mcp.browser.manager import open_browser
 from browser_to_mcp.browser.providers.base import Capabilities
 from browser_to_mcp.browser_policy import BrowserBoundary
+from browser_to_mcp.builder.provider import post_json
 from browser_to_mcp.chromium import ChromiumLaunchError
+from browser_to_mcp.jobs.models import JobError
+from browser_to_mcp.runtime.usage import ReplayUsage, measure_usage
 
 
 class FakeProvider:
@@ -54,6 +58,40 @@ def test_unsupported_provider_never_receives_a_call(capabilities):
     provider.preflight.assert_not_called()
     provider.factory.assert_not_called()
     provider.launch.assert_not_called()
+
+
+def test_usage_counts_attempts_only_in_their_own_replay():
+    async def local():
+        with measure_usage() as usage:
+            async with FakeProvider().open():
+                await barrier.wait()
+        return usage
+
+    async def rejected():
+        hosted = FakeProvider()
+        hosted.capabilities = Capabilities("hosted", True, True)
+        transport = httpx.MockTransport(lambda _: httpx.Response(403))
+        with measure_usage() as usage:
+            await barrier.wait()
+            with pytest.raises(ValueError, match="hosted execution is unavailable"):
+                async with hosted.open():
+                    pytest.fail("unexpected hosted launch")
+            with pytest.raises(JobError):
+                await asyncio.create_task(post_json("https://model.test", {}, transport=transport))
+        hosted.launch.assert_not_called()
+        return usage
+
+    async def run():
+        local_usage, rejected_usage = await asyncio.gather(local(), rejected())
+        assert local_usage == ReplayUsage(
+            local_browser_launches=1, hosted_browser_requests=0, model_requests=0
+        )
+        assert rejected_usage == ReplayUsage(
+            local_browser_launches=0, hosted_browser_requests=1, model_requests=1
+        )
+
+    barrier = asyncio.Barrier(2)
+    asyncio.run(run())
 
 
 def test_missing_display_stops_before_startup(monkeypatch):

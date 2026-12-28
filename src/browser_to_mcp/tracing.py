@@ -23,6 +23,7 @@ from browser_to_mcp.models import (
 )
 from browser_to_mcp.planner.recovery import classify
 from browser_to_mcp.runtime.budgets import MAX_ATTEMPTS
+from browser_to_mcp.runtime.usage import ReplayUsage
 from browser_to_mcp.verification.completeness import Verification
 
 TRACE_STORAGE_MESSAGE = (
@@ -134,6 +135,7 @@ class TraceMetadata(BaseModel):
     browser_version: str
     platform: str
     publication: dict[str, str | int] | None = None
+    usage: ReplayUsage | None = Field(default=None, exclude_if=lambda value: value is None)
     evaluation_fixture_sha256: str | None = None
 
 

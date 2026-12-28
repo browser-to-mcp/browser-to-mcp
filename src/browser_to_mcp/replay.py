@@ -53,6 +53,7 @@ from browser_to_mcp.operations.continuation import Continuation
 from browser_to_mcp.paging import PagingPermissionError
 from browser_to_mcp.planner.recovery import HTTP_FALLBACK
 from browser_to_mcp.runtime.budgets import MAX_ATTEMPTS, MAX_WEB_REQUESTS, input_limits
+from browser_to_mcp.runtime.usage import ReplayUsage, measure_usage
 from browser_to_mcp.structured_outputs import (
     OutputValidationError,
     RecordConflict,
@@ -678,6 +679,7 @@ async def replay_workflow(
     assertions: tuple[AssertionResult, ...] = ()
     attempts: tuple[TraceAttempt, ...] = ()
     browser_version = "unknown"
+    usage = None
 
     def save_failure(error: WorkflowExecutionError, *, cancelled=False):
         error.verification = failed_reports(
@@ -704,6 +706,7 @@ async def replay_workflow(
             else browser_version,
             error=error,
             verification=error.verification,
+            usage=usage,
         )
 
     try:
@@ -714,11 +717,12 @@ async def replay_workflow(
             **({"draft_preview": True} if draft_preview else {}),
             **({"evaluation_html": evaluation_html} if evaluation_html is not None else {}),
         )
-        engine_result = await engine.run(
-            loaded.workflow,
-            inputs,
-            _failure_screenshot_path(trace_dir, run_id),
-        )
+        with measure_usage() as usage:
+            engine_result = await engine.run(
+                loaded.workflow,
+                inputs,
+                _failure_screenshot_path(trace_dir, run_id),
+            )
         attempts = getattr(engine_result, "attempts", ())
         browser_version = engine_result.browser_version
         outputs = engine_result.execution.outputs
@@ -783,6 +787,7 @@ async def replay_workflow(
         browser_version=browser_version,
         attempts=attempts,
         verification=verification,
+        usage=usage,
     )
     return ReplayResult(
         verification=verification,
@@ -809,6 +814,7 @@ def _persist_trace(
     outputs: dict[str, OutputValue],
     assertions: tuple[AssertionResult, ...],
     browser_version: str,
+    usage: ReplayUsage | None,
     error: WorkflowExecutionError | None = None,
     attempts: tuple[TraceAttempt, ...] = (),
     evaluation_fixture_sha256: str | None = None,
@@ -835,6 +841,7 @@ def _persist_trace(
         else 1,
         status=TraceStatus.FAILED if error else TraceStatus.COMPLETED,
         metadata=TraceMetadata(
+            usage=usage,
             evaluation_fixture_sha256=evaluation_fixture_sha256,
             run_id=run_id,
             started_at=started_at_utc,

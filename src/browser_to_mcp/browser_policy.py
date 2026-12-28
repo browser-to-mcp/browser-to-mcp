@@ -214,6 +214,7 @@ class BrowserBoundary:
         *,
         evaluation_page: tuple[str, str] | None = None,
         document_only: bool = False,
+        static_prefix: bool = False,
         initial_list: InitialList | None = None,
         listing: bool = False,
         frame_stage: str | None = None,
@@ -231,6 +232,7 @@ class BrowserBoundary:
         self.initial_list = initial_list
         self.reads = reads if not document_only and evaluation_page is None else None
         self._listing = listing and not document_only and evaluation_page is None
+        static_prefix = static_prefix and document_only and not frame_reads
         self.frames = (
             ListingFrames(
                 frame_stage,
@@ -240,9 +242,11 @@ class BrowserBoundary:
                 self.check_access,
                 lambda: self.failure or self.access_stop or self.closing,
             )
-            if frame_stage and not document_only and evaluation_page is None
+            if frame_stage and (not document_only or static_prefix) and evaluation_page is None
             else None
         )
+        if self.frames:
+            self.frames.static_prefix = static_prefix
         self.access_stage = access_stage or frame_stage
         self.access = Navigation()
         self._document_request_id = None
@@ -436,6 +440,15 @@ class BrowserBoundary:
 
     def _navigation(self, frame) -> None:
         if self.frames and self.page and frame != self.page.main_frame:
+            # Inline HTML can commit without a network request. Only the parent
+            # snapshot can prove a usable prefix, never the navigation event.
+            if (
+                self.frames.static_prefix
+                and frame.url == "about:srcdoc"
+                and frame in self.frames.active
+            ):
+                self.frames.partial = True
+                return
             # Chromium can commit an inert blank before applying frame-src.
             # The embedding is checked again alongside the actual listing.
             if frame.url not in ("", "about:blank", "chrome-error://chromewebdata/"):

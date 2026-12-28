@@ -78,6 +78,7 @@ def _host(value):
 class ListingFrames:
     def __init__(self, stage, deny, rules=(), charge=None, check_access=None, stopped=None):
         self.allow_prefix = False
+        self.static_prefix = False
         self.partial = False
         self.reader = None
         if rules:
@@ -140,7 +141,11 @@ class ListingFrames:
             self.record("uncertain")
         pending = False
         for item in observations[:MAX_FRAMES]:
-            if self.allow_prefix and not self.reader and item["relationship"] == "trailing":
+            if (
+                (self.allow_prefix or self.static_prefix)
+                and not self.reader
+                and item["relationship"] == "trailing"
+            ):
                 self.truncated(item.get("host"), "unapproved")
                 pending = True
             elif item["relationship"] != "approved":
@@ -163,7 +168,7 @@ class ListingFrames:
                 catch {{ return {{...view, embeddings:[{{relationship:'limit'}}]}}; }}
             }}
             return {{...view, embeddings: ({EMBEDDINGS})(null, {MAX_FRAMES}, null, [],
-                {str(self.allow_prefix).lower()}, elements)}};
+                {str(self.allow_prefix).lower()}, elements, {str(self.static_prefix).lower()})}};
         }}"""
 
     def guard(self, script):
@@ -175,7 +180,7 @@ class ListingFrames:
                 if (config.components || {str(bool(self.active)).lower()})
                     elements = composed.frames();
                 frames = inspect(config.area, {MAX_FRAMES}, config.rows, [],
-                    {str(self.allow_prefix).lower()}, elements);
+                    {str(self.allow_prefix).lower()}, elements, {str(self.static_prefix).lower()});
             }} catch (error) {{
                 if (error.message === 'component_limit')
                     return config.readyOnly ? true : {{error:'component_limit', frames:[]}};

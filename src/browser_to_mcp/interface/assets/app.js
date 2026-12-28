@@ -74,7 +74,8 @@ function showBlockedResources(el, job) {
   panel.open = job.state === 'failed';
   add(panel, 'summary', 'Blocked resources (' + job.blocked_resources.length + ')');
   el.append(panel);
-  const retry = !job.read_profile && ['task_missing_data', 'listing_not_ready', 'preview_failed'].includes(job.error?.code);
+  const retry = !job.read_profile && !job.retrieval?.static_only &&
+    ['task_missing_data', 'listing_not_ready', 'preview_failed'].includes(job.error?.code);
   add(panel, 'p', 'Stylesheets affect appearance. Scripts and data requests may load listings. A blocked request alone cannot prove it was needed.');
   for (const resource of job.blocked_resources) {
     const {host, resource_type: type, method} = resource;
@@ -127,6 +128,9 @@ async function loadReview(tool, version) {
   $('#review-approved').checked = false;
   $('#plan-approved').checked = false;
   $('#review-data').replaceChildren();
+  if (review.workflow?.permissions?.static_only) {
+    add($('#review-data'), 'p', 'HTML only. This tool reads one page with site scripts and external resources turned off.');
+  }
   if (review.read_profile) {
     add($('#review-data'), 'h3', 'Reviewed public listing requests');
     for (const resource of review.read_profile.resources) add($('#review-data'), 'p', resource);

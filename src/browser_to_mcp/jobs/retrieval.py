@@ -66,10 +66,16 @@ def prepare_listing(task, generation: str, request: Retrieval):
     return checked, data, infer
 
 
+def static_retrieval(job):
+    """Only an explicit retrieval can set the saved HTML-only restriction."""
+    return bool(job.get("retrieval") and job["retrieval"]["static_only"])
+
+
 def static_read(job):
-    if request := job.get("retrieval"):
-        return request["static_only"]
-    return job.get("temporary", False)
+    # Legacy preview-only jobs also disable scripts, but never save a workflow.
+    if not job.get("retrieval"):
+        return job.get("temporary", False)
+    return static_retrieval(job)
 
 
 async def execute_listing(page, workflow, *, count, boundary, check_boundary, groups, context):

@@ -257,4 +257,6 @@ def _tool_description(workflow: Workflow) -> str:
     )
     if workflow.permissions.downloads:
         boundary += " Declared downloads are permitted."
+    if workflow.permissions.static_only:
+        boundary += " Reads one HTML page with site scripts and external resources disabled."
     return f"{workflow.description} {boundary}"

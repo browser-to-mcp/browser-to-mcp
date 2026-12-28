@@ -95,6 +95,8 @@ def enable(args: Namespace) -> dict:
         "checks": [case.id for case in suite.cases],
         "library": str(args.directory.absolute()),
     }
+    if workflow.permissions.static_only:
+        preview["static_only"] = True
     if workflow.permissions.read_profile:
         preview["read_profile"] = listing_reads.describe(
             workflow.permissions.read_profile, workflow.steps[0].url

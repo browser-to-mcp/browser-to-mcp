@@ -34,7 +34,7 @@ from .models import (
     State,
     Usage,
 )
-from .retrieval import prepare_listing, static_read
+from .retrieval import prepare_listing, static_read, static_retrieval
 
 RETENTION_SECONDS = 7 * 86400
 MAX_JOBS = 1000
@@ -257,6 +257,11 @@ class JobStore:
         }[kind]
         if len(data) > limit or _digest(data) != expected:
             raise JobError("invalid_candidate")
+        if kind == "draft" and static_retrieval(job):
+            # Older plain-list drafts can have a valid digest but no saved restriction.
+            loaded, _ = check_candidate(data.decode("utf-8"))
+            if not loaded.workflow.static_listing:
+                raise JobError("missing_static_restriction")
         return data
 
     def start(self, request_key: str, source: str, budgets: Budgets):
@@ -486,7 +491,7 @@ class JobStore:
         unsupported = None
         try:
             loaded, _ = make_candidate(
-                check_task(context["task"])[0], data.decode(), static_only=static_read(job)
+                check_task(context["task"])[0], data.decode(), static_only=static_retrieval(job)
             )
             if loaded.manifest_digest == job.get("failed_manifest"):
                 unsupported = "repeated_proposal"

@@ -303,6 +303,7 @@ class Interface:
             or job["error"]["code"]
             not in {"task_missing_data", "listing_not_ready", "preview_failed"}
             or job.get("read_profile")
+            or job.get("retrieval", {}).get("static_only")
             or resource not in job.get("blocked_resources", [])
             or resource["method"] != "GET"
         ):

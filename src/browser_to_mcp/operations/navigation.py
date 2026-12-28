@@ -22,10 +22,15 @@ async def navigate(
         navigation=True,
     ):
         raise PagingPermissionError(f"steps.{step.id}.url", problem.message)
+    if workflow.static_listing and (boundary is None or not boundary.document_only):
+        raise PagingPermissionError(
+            f"steps.{step.id}", "HTML-only listings require a browser with scripts disabled."
+        )
     if (
         any(item.search for item in workflow.steps)
         or workflow.inventory
         or workflow.details
+        or workflow.permissions.static_only
         or any(item.paging for item in workflow.steps)
         or workflow.permissions.read_profile
         or workflow.permissions.frame_reads

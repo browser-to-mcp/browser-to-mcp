@@ -161,6 +161,7 @@ def build_workflow(
     frame_reads: list[FrameRead] | None = None,
     resource_hosts: list[ResourceHost] | None = None,
     read_profile: str | None = None,
+    static_only: bool = False,
 ) -> LoadedWorkflow:
     raw = dict(
         name=name,
@@ -170,6 +171,7 @@ def build_workflow(
         manifest={"version": 1},
         permissions={
             "allowed_domains": domains,
+            "static_only": static_only,
             "resource_hosts": resource_hosts or [],
             "frame_reads": frame_reads or [],
             "read_profile": read_profile,

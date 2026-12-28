@@ -105,6 +105,8 @@ class Permissions(StrictModel):
     """Capabilities granted to a workflow before browser execution."""
 
     allowed_domains: list[str] = Field(min_length=1)
+    # Leave the identity of previously reviewed workflows unchanged.
+    static_only: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
     frame_reads: list[FrameRead] = Field(
         default_factory=list, max_length=MAX_DOCUMENTS, exclude_if=lambda rules: not rules
@@ -605,6 +607,11 @@ class Workflow(StrictModel):
     @property
     def details(self) -> DetailRead | None:
         return self.steps[-1].record.details if self.listing else None
+
+    @property
+    def static_listing(self) -> bool:
+        """Detail workflows already store this restriction on their detail rule."""
+        return self.permissions.static_only or bool(self.details and self.details.static_listing)
 
     @property
     def resumable(self) -> bool:

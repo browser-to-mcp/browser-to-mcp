@@ -432,7 +432,7 @@ class PlaywrightReplayEngine:
             boundary = BrowserBoundary(
                 workflow.permissions.allowed_domains,
                 evaluation_page=evaluation_page,
-                document_only=bool(workflow.details and workflow.details.static_listing),
+                document_only=workflow.static_listing,
                 requests_left=MAX_WEB_REQUESTS - 1 if workflow.http else None,
                 reads=reads,
                 listing=workflow.single_page_listing,
@@ -963,6 +963,7 @@ async def execute_steps(
                 if (
                     workflow.http
                     or workflow.details
+                    or workflow.permissions.static_only
                     or any(s.paging or s.for_each for s in workflow.steps)
                 ) and (response is None or not 200 <= response.status < 300):
                     _check_boundary(boundary, step.id)
@@ -1026,6 +1027,8 @@ async def execute_steps(
                     f"Replay does not support action '{step.action}'.",
                 )
             if boundary:
+                if workflow.static_listing:
+                    await boundary.check_blocked_frames()
                 await boundary.check_access()
             _check_boundary(boundary, step.id)
         except asyncio.CancelledError as error:

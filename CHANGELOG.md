@@ -14,6 +14,13 @@
 
 ## Unreleased
 
+- Keep scripts off when a saved HTML-only search runs again. Older drafts
+  that lost this restriction must be rebuilt.
+- Use Chromium for eligible [public feeds](docs/WORKFLOWS.md#read-titles-in-feed-order)
+  and temporary HTML reads. Show the feed transport and explain whether the
+  page or the feed refused access. Stop on a 403 during a feed-only read.
+- Support a [separately approved HTTPS listing](docs/WORKFLOWS.md#read-a-public-json-listing)
+  that reads one JSON response without launching a browser.
 - Start submitted Codex jobs automatically and support temporary single-page
   previews without retaining a workflow. Identify Chromium launch crashes and
   refresh matching MCP registrations when reconnecting after an npm upgrade.

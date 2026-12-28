@@ -31,18 +31,27 @@ retries, unknown steps, uploads and script instructions.
 
 ### Temporary listing failures
 
-The engine can repeat the first anonymous page GET or the first reviewed JSON
+The routed engine can repeat the first anonymous page GET or the first reviewed JSON
 GET in a dynamic listing. It keeps the same browser and request budget. A
 temporary connection or gateway failure allows up to three attempts, with
 waits of 2 and 5 seconds. A rate limit needs a valid `Retry-After`. The engine
 stops if the wait exceeds 10 seconds or cannot fit the remaining time.
 
-An empty 403 with no sign of a challenge or other restriction gets one
-recheck on the first attempt. A denial message or login prompt stops the
+For dynamic listings without `feed_only`, a first 403 can be rechecked once
+only when the response has a single unambiguous zero length, no body and
+no restriction signals. A denial message or login prompt stops the
 read. The engine never repeats a workflow step, form submission, POST,
 detail visit or model call to recover a failed GET. HTML-only reads still
 fetch the page once. On a final 403 the diagnostic reports which request
 failed, how many attempts ran and why retries stopped.
+
+### Disposable static listings
+
+An eligible single-page, fixed public HTTPS listing with `static_only=true`
+uses one native Chromium document GET. This requires one exact host, no
+extra resources, frame grants, details, inputs or feed. The browser blocks
+subresources, redirects and site scripts. A page can load without usable
+jobs. Check execution evidence before interpreting the result.
 
 ## Inputs and outputs
 
@@ -432,8 +441,24 @@ The profile must have no scripts. Declare only a string field named `title`
 with the reviewed text selector. Leave inputs, paging and detail reads out.
 
 The engine checks the exact HTML page first with site scripts disabled.
-A sign-in prompt, verification challenge or 403 stops the run. The feed
-receives no cookies. Redirects and missing cross-origin permission stop the read.
+For one reviewed cross-origin HTTPS fetch on standard ports, Chromium now
+sends both GETs from one isolated page. The engine checks the destination
+and approval before releasing each request and intercepts responses before
+redirects. Only the engine receives the JSON, limited to 2 MiB. Each GET
+runs at most once. A refusal never triggers another transport. Check
+`metadata.feed_transport` in the trace for `chromium`. Other feed profiles
+retain the separate request client, reported as `isolated_http`.
+
+Only a verified page can start the feed request. The check for login,
+verification and automatic redirects has three seconds before the read
+and three seconds before releasing the result. A timeout
+(`page_check_timeout`) or incomplete check (`page_check_failed`) stops the run.
+A 403 on either request ends the run. The error tells you whether the page
+or the feed refused access, how many times the engine tried and whether it
+could confirm an empty response. An explicit verification request appears as
+`verification_required`. If the cause is unclear, it says `unknown`.
+The error leaves out response text and header values. The feed receives no
+cookies. Redirects and missing cross-origin permission stop the read.
 
 Check `verification.result.evidence` for `feed_order` if your output is named
 `result`. This confirms titles in the order the feed returned them. It cannot

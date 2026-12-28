@@ -102,6 +102,10 @@ class Profile:
                 raise ValueError("Invalid public listing URL")
 
     @property
+    def supports_title_feed(self) -> bool:
+        return not self.scripts and len(self.requests) == 1 and self.requests[0].method == "GET"
+
+    @property
     def key(self) -> str:
         digest = sha256(canonical(asdict(self)).encode()).hexdigest()
         return f"{self.name}@{digest}"

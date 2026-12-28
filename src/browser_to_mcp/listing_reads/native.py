@@ -37,13 +37,12 @@ RESTRICTED_HEADERS = {
 
 def eligible(profile) -> bool:
     """Do not use a page permission as an implicit feed grant."""
-    if profile.scripts or len(profile.requests) != 1:
+    if not profile.supports_title_feed:
         return False
     read = profile.requests[0]
     page, feed = urlsplit(profile.page), urlsplit(read.url)
     return (
-        read.method == "GET"
-        and read.resource == "fetch"
+        read.resource == "fetch"
         and page.scheme == feed.scheme == "https"
         and page.netloc != feed.netloc
         and page.netloc == page.hostname

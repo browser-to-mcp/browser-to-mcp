@@ -158,9 +158,7 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
         title = record.fields.get("title") if record else None
         if (
             not profile
-            or profile.scripts
-            or len(profile.requests) != 1
-            or profile.requests[0].method != "GET"
+            or not profile.supports_title_feed
             or not workflow.single_page_listing
             or workflow.inputs
             or not title

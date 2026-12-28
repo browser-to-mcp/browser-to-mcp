@@ -12,6 +12,8 @@ from browser_to_mcp.evaluation.service import _source_version
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "builder"))
 
+EXPECTED_REPLAYS = 3 * 3 * 10  # layouts × cases × attempts per case
+
 
 @pytest.fixture(autouse=True)
 def no_live_provider(monkeypatch):
@@ -65,20 +67,29 @@ def measured_report(tmp_path_factory, variable, interface):
     finally:
         builds, runs = report["builds"], report["runs"]
         seconds = sorted(r["seconds"] for r in runs)
+        passed = sum(r["matched"] for r in runs)
         report["finished_at"] = datetime.now(UTC).isoformat()
+        report["replay_summary"] = {
+            "requested": EXPECTED_REPLAYS,
+            "attempted": len(runs),
+            "passed": passed,
+            "failed": len(runs) - passed,
+            "missing": max(0, EXPECTED_REPLAYS - len(runs)),
+            "total_seconds": round(math.fsum(seconds), 3),
+        }
         report["gates"] = {
             "controlled_creation": len(builds) == 9 and sum(b["matched"] for b in builds) >= 8,
             "controlled_first_result": len(builds) == 9
             and sum(b["matched"] and b["seconds"] <= 600 for b in builds) >= 8,
-            "controlled_correctness": len(runs) == 90 and all(r["matched"] for r in runs),
-            "controlled_latency": len(runs) == 90
+            "controlled_correctness": len(runs) == EXPECTED_REPLAYS and passed == len(runs),
+            "controlled_latency": len(runs) == EXPECTED_REPLAYS
             and seconds[math.ceil(0.95 * len(seconds)) - 1] <= 10,
             "complete_journeys": len(report["journeys"]) == 3
             and all(j["matched"] for j in report["journeys"]),
             "model_cost": "unmeasured; no inference performed",
             "live_creation": "pending real-model trials (#62)",
-            "human_baseline_and_newcomer": "pending (#48)",
-            "repeat_use": "pending real users (#57/#66)",
+            "human_baseline_and_newcomer": "pending (#66)",
+            "repeat_use": "pending real users (#66)",
             "release": "pending; controlled checks alone do not complete #66",
         }
         report["latency_seconds"] = {

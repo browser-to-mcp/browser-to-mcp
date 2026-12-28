@@ -36,7 +36,7 @@ from browser_to_mcp.replay import (
     render_template,
     render_url_template,
 )
-from browser_to_mcp.tracing import redact_text
+from browser_to_mcp.tracing import WorkflowTrace, redact_text
 from browser_to_mcp.validation import FailureCategory, WorkflowValidationError
 
 WORKFLOW_PATH = Path(__file__).parents[1] / "workflows" / "hn_search.yaml"
@@ -1128,6 +1128,15 @@ def test_replay_writes_redacted_success_trace(
     assert trace["actions"][0]["duration_seconds"] >= 0
     assert trace["metadata"]["manifest_digest"] == loaded.manifest_digest
     assert trace["metadata"]["playwright_version"] != ""
+    assert trace["metadata"].pop("usage") == {
+        "local_browser_launches": 1,
+        "hosted_browser_requests": 0,
+        "model_requests": 0,
+    }
+    # Older evidence has no measurements. Never interpret that as zero requests.
+    older = WorkflowTrace.model_validate(trace)
+    assert older.metadata.usage is None
+    assert "usage" not in older.model_dump()["metadata"]
 
 
 def test_replay_redacts_failure_and_omits_sensitive_screenshot(
@@ -1150,6 +1159,7 @@ def test_replay_redacts_failure_and_omits_sensitive_screenshot(
     assert trace["inputs"] == {"query": "[REDACTED]"}
     assert trace["error"]["category"] == "runtime"
     assert trace["error"]["path"] == "steps.search"
+    assert trace["metadata"]["usage"]["local_browser_launches"] == 1
     assert trace["error"]["screenshot_path"] is None
     assert trace["screenshots"] == []
     assert list(tmp_path.glob("*.png")) == []

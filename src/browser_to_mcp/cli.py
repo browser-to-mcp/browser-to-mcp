@@ -272,17 +272,8 @@ def _dry_run(path: Path) -> int:
                     if loaded.workflow.permissions.resource_hosts
                     else {}
                 ),
-                **(
-                    {
-                        "read_profile": listing_reads.describe(
-                            loaded.workflow.permissions.read_profile, loaded.workflow.steps[0].url
-                        )
-                    }
-                    if loaded.workflow.permissions.read_profile
-                    else {}
-                ),
+                **listing_reads.review(loaded.workflow),
                 "inputs": workflow_contract["inputs"],
-                **({"feed_only": True} if loaded.workflow.permissions.feed_only else {}),
                 **({"http": workflow_contract["http"]} if loaded.workflow.http else {}),
                 "steps": [
                     {

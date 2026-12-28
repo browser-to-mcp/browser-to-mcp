@@ -93,6 +93,10 @@
 </label>
 <label>Allowed website hostnames, separated by commas<input name="domains" required placeholder="example.org">
 </label>
+<label><input name="feed_only" type="checkbox" aria-describedby="feed-hint">Read distinct titles from a reviewed feed</label>
+<p id="feed-hint">Use the exact approved page and only its hostname. The builder reads one batch with site scripts off, without an AI call. Jobs can share titles and may appear in a different order on screen.</p>
+<fieldset id="page-options">
+<legend class="visually-hidden">Page extraction options</legend>
 <fieldset>
 <legend>Values that change between runs</legend>
 <div id="input-rows">
@@ -129,6 +133,7 @@
 </label>
 <p>Connected assistant: no additional model installation is required. The assistant supplies a proposal through the build-jobs MCP connection. Its model cost remains unknown to this worker.</p>
 <p>Provider mode: public task/page data is sent to the provider configured in the trusted worker environment. Never enter credentials here. Configure rates and credentials before starting the interface.</p>
+</fieldset>
 <details>
 <summary>Resource budgets</summary>
 <div class="grid">

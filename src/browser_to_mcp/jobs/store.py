@@ -262,11 +262,29 @@ class JobStore:
             loaded, _ = check_candidate(data.decode("utf-8"))
             if not loaded.workflow.static_listing:
                 raise JobError("missing_static_restriction")
+        if kind == "draft" and job.get("feed_only"):
+            # The operator can revoke the profile while the draft awaits review.
+            loaded, _ = check_candidate(data.decode("utf-8"))
+            permissions = loaded.workflow.permissions
+            if not permissions.feed_only or (
+                job.get("read_profile") and permissions.read_profile != job["read_profile"]["key"]
+            ):
+                raise JobError("invalid_candidate")
         return data
 
     def start(self, request_key: str, source: str, budgets: Budgets):
-        _, data = check_candidate(source)
-        return self._start(request_key, data, budgets, kind="prepare_workflow", phase="prepare")
+        loaded, data = check_candidate(source)
+        workflow = loaded.workflow
+        return self._start(
+            request_key,
+            data,
+            budgets,
+            kind="prepare_workflow",
+            phase="prepare",
+            feed_duplicates=(
+                workflow.steps[-1].record.duplicates if workflow.permissions.feed_only else None
+            ),
+        )
 
     def read_task(self, job, *, resolve_profile=False):
         """Apply the saved shape and pinned rule without rewriting the request receipt."""
@@ -321,6 +339,7 @@ class JobStore:
             generation=generation,
             infer_paging=infer_paging,
             read_profile=checked.read_profile,
+            feed_duplicates="deduplicate" if checked.feed_only else None,
             retrieval=retrieval,
         )
 
@@ -335,6 +354,7 @@ class JobStore:
         generation=None,
         infer_paging=False,
         read_profile=None,
+        feed_duplicates=None,
         retrieval=None,
     ):
         _identifier(request_key, error="invalid_request_key")
@@ -391,9 +411,17 @@ class JobStore:
             if retrieval:
                 job["retrieval"] = retrieval.model_dump()
             if read_profile:
-                job["read_profile"] = listing_reads.describe(
-                    read_profile, json.loads(data)["start_url"]
-                )
+                try:
+                    job["read_profile"] = listing_reads.describe(
+                        read_profile, json.loads(data)["start_url"]
+                    )
+                except ValueError:
+                    raise JobError(
+                        "invalid_feed_task" if feed_duplicates else "invalid_task"
+                    ) from None
+            if feed_duplicates:
+                job["feed_only"] = True
+                job["feed_duplicates"] = feed_duplicates
             if generation is not None:
                 job["generation"] = generation
             if self.temporary:
@@ -623,6 +651,8 @@ class JobStore:
 
     def _set_question(self, job, kind, resume_phase, ready):
         prompt, choices = QUESTION_TEXT[kind]
+        if kind == "review_draft" and job.get("feed_only"):
+            prompt = f"{listing_reads.feed_notice(job['feed_duplicates'])} {prompt}"
         job["question"] = dict(id=str(uuid4()), kind=kind, prompt=prompt, choices=choices)
         job.pop("progress", None)
         job["resume_phase"] = resume_phase

@@ -108,6 +108,11 @@ MESSAGES = {
         "input definitions, and output fields. Use public data only. "
         "Choose object or array, or answer the shape question."
     ),
+    "invalid_feed_task": (
+        "Choose the exact page and hostname of a reviewed feed with one public GET and no "
+        "scripts. Request only a text field named title, with no inputs or paging. "
+        "Check that the approved profile has not changed."
+    ),
     "invalid_inventory_proposal": (
         "Submit only the inventory selectors for category links, a numbered listing "
         "with rating tokens, and all required detail fields. Keep paths and limits in the task."
@@ -339,6 +344,7 @@ class JobSnapshot(ClosedModel):
     read_profile: dict[str, str | list[str]] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    feed_only: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
     dependencies: list[dict[str, str | int]] = Field(
         default_factory=list, max_length=16, exclude_if=lambda items: not items
     )

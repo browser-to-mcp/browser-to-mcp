@@ -435,6 +435,9 @@ call it with `{"count":20}` for the first 20 distinct results. Check
 
 ### Read titles in feed order
 
+To create a draft without writing YAML, use the
+[title feed option in the builder](AUTHORING.md#build-a-draft-for-distinct-titles-from-a-reviewed-feed).
+
 For a fixed single-page listing, set `permissions.feed_only: true` alongside
 `permissions.read_profile` to read one approved public JSON GET directly.
 The profile must have no scripts. Declare only a string field named `title`

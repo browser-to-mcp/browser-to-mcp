@@ -50,6 +50,8 @@ class ListingSession:
         self.allowed = 1
         self.pending = False
         self.titles: list[str] = []
+        self._title_navigation = None
+        self._title_page = None
 
     def advance(self):
         # An early page prefetch cannot spend the caller's next scroll.
@@ -123,8 +125,7 @@ class ListingSession:
                 or self.pending
                 or self.pages
                 or self.scripts
-                or len(self.profile.requests) != 1
-                or self.profile.requests[0].method != "GET"
+                or not self.profile.supports_title_feed
                 or boundary.access.status != 200
             ):
                 raise ValueError("Feed unavailable")
@@ -142,22 +143,34 @@ class ListingSession:
                 await boundary.native_listing.read()
             else:
                 await self._send(None, boundary, read.url, read=read)
-            if code := await _page_check(boundary, page, self.profile.page):
-                boundary.deny(code)
-                raise ValueError("Final page check failed")
-            if (
-                not self.titles
-                or self.pending
-                or boundary.failure
-                or boundary.closing
-                or boundary.access is not navigation
-                or not listing_reads.matches(self.profile.key, self.profile.page)
-            ):
-                raise ValueError("Unverified listing")
-            return [{"title": title} for title in self.titles]
+            self._title_navigation = navigation
+            self._title_page = page
+            return await self.verified_titles(boundary)
         except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
             boundary.deny("listing_response")
             raise
+
+    async def verified_titles(self, boundary):
+        """Recheck a title batch without giving a retrieval a second network request."""
+        if self._title_page is None or self._title_page is not boundary.page:
+            boundary.deny("blocked_navigation")
+            raise ValueError("Unverified page")
+        if code := await _page_check(boundary, self._title_page, self.profile.page):
+            boundary.deny(code)
+            raise ValueError("Final page check failed")
+        if (
+            not boundary.feed_only
+            or boundary.reads is not self
+            or self._title_navigation is not boundary.access
+            or not self.titles
+            or self.pending
+            or boundary.failure
+            or boundary.closing
+            or not listing_reads.matches(self.profile.key, self.profile.page)
+        ):
+            boundary.deny("listing_response")
+            raise ValueError("Unverified listing")
+        return [{"title": title} for title in self.titles]
 
     async def _send(self, route, boundary, url, *, script=None, read=None):
         # Use an isolated, single-use Playwright request context. Never forward

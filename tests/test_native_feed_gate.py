@@ -65,6 +65,23 @@ def methods(cdp):
     return [call.args[0] for call in cdp.send.await_args_list]
 
 
+def test_title_draft_uses_the_native_gate_before_navigation(monkeypatch):
+    boundary, cdp = setup(monkeypatch, feed=True)
+    job = JobBrowser(Mock(), boundary.page, boundary, listing=True)
+
+    async def goto(url, **kwargs):
+        assert "Fetch.enable" in methods(cdp)
+        handler = cdp.on.call_args.args[1]
+        await handler(request())
+        await handler(response(request(), ("Content-Type", "text/html")))
+        return SimpleNamespace(status=200)
+
+    boundary.page.goto = AsyncMock(side_effect=goto)
+    asyncio.run(job.goto(URL))
+    boundary.page.context.new_cdp_session.assert_awaited_once_with(boundary.page)
+    assert boundary.native_listing.document_ready
+
+
 @pytest.mark.parametrize("case", ["valid", "challenge", "wrong_page", "setup_error", "revoked"])
 def test_disposable_static_job_has_one_native_request(monkeypatch, case):
     b, cdp = setup(monkeypatch)

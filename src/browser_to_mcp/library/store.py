@@ -246,13 +246,8 @@ class Library:
                 "SELECT * FROM approvals WHERE tool=? AND version=?", (tool, version)
             ).fetchone()
         loaded, _ = check_candidate(record.pop("source"))
-        key = loaded.workflow.permissions.read_profile
         return {
-            **(
-                {"read_profile": listing_reads.describe(key, loaded.workflow.steps[0].url)}
-                if key
-                else {}
-            ),
+            **listing_reads.review(loaded.workflow),
             "tool": meta,
             "version": record,
             "workflow": loaded.workflow.model_dump(mode="json"),

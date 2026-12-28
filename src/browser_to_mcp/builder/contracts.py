@@ -75,6 +75,7 @@ class TaskRequest(ClosedModel):
     description: str = Field(min_length=1, max_length=4000)
     allowed_domains: list[str] = Field(min_length=1, max_length=16)
     read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
+    feed_only: StrictBool = Field(default=False, exclude_if=lambda v: not v)
     frame_reads: list[FrameRead] = Field(
         default_factory=list, max_length=MAX_DOCUMENTS, exclude_if=lambda rules: not rules
     )
@@ -186,9 +187,11 @@ class TaskRequest(ClosedModel):
                     raise ValueError("Use a fixed, absolute product-link path prefix.")
         if self.shape == "object" and (self.max_pages != 1 or self.allow_empty):
             raise ValueError("A single record cannot page or allow an empty list.")
-        if self.shape is None and (self.max_pages > 1 or self.allow_empty):
+        if self.shape is None and (self.max_pages > 1 or self.allow_empty or self.feed_only):
             self.shape = "array"
-        if self.read_profile is not None and (
+        if self.feed_only:
+            self._bind_title_feed()
+        elif self.read_profile is not None and (
             not self.supports_profile()
             or not listing_reads.matches(self.read_profile, self.start_url)
         ):
@@ -197,6 +200,27 @@ class TaskRequest(ClosedModel):
         if SECRET_VALUE.search(text) or ASSIGNMENT.search(text):
             raise ValueError("Supply public task data only.")
         return self
+
+    def _bind_title_feed(self):
+        if (
+            not self.supports_profile()
+            or self.max_pages != 1
+            or self.allowed_domains != [urlsplit(self.start_url).hostname]
+            or self.allow_empty
+            or set(self.fields) != {"title"}
+            or self.fields["title"].type != "string"
+            or self.fields["title"].link_path_prefix
+        ):
+            raise ValueError("Choose one fixed listing and a single text field named title.")
+        profile = listing_reads.lookup(self.start_url)
+        if (
+            not profile
+            or not profile.supports_title_feed
+            or self.read_profile not in (None, profile.key)
+        ):
+            raise ValueError("A matching, reviewed title feed is required.")
+        self.read_profile = profile.key
+        self.unique_by = "title"
 
     def supports_profile(self):
         return (
@@ -254,7 +278,7 @@ def check_task(value, *, automatic=False) -> tuple[TaskRequest, bytes]:
         ):
             value = {"max_items": MAX_LISTING_ROWS} | value
         task = TaskRequest.model_validate(value)
-        if automatic and task.supports_profile():
+        if automatic and not task.read_profile and task.supports_profile():
             if profile := listing_reads.lookup(task.start_url):
                 task.read_profile = profile.key
         data = json.dumps(
@@ -267,6 +291,8 @@ def check_task(value, *, automatic=False) -> tuple[TaskRequest, bytes]:
             raise ValueError
         return task, data
     except (ValidationError, ValueError, TypeError, RecursionError):
+        if isinstance(value, dict) and value.get("feed_only") is True:
+            raise JobError("invalid_feed_task") from None
         raise JobError("invalid_task") from None
 
 
@@ -397,16 +423,41 @@ def _inventory_candidate(task, proposal):
     return check_candidate(loaded.workflow.model_dump_json(exclude_none=True))
 
 
-def make_candidate(task: TaskRequest, response: str, *, static_only=False):
-    try:
-        if not isinstance(response, str) or len(response.encode()) > 65536:
+def _title_plan(task: TaskRequest) -> Proposal:
+    profile = listing_reads.lookup(task.start_url)
+    if not profile or profile.key != task.read_profile:
+        raise JobError("invalid_feed_task")
+    # The record schema requires a scope. Feed-only extraction never queries the DOM.
+    return Proposal(
+        status="draft",
+        area="body",
+        record=RecordExtraction(
+            rows=":scope",
+            fields={"title": {"selector": profile.title_selector}},
+            duplicates="deduplicate",
+            unique_by="title",
+        ),
+    )
+
+
+def _proposal(task: TaskRequest, response: str | None, static_only: bool) -> Proposal:
+    if task.feed_only:
+        if response is not None or static_only:
             raise ValueError
-        try:
-            plan = Proposal.model_validate_json(response)
-        except ValidationError as error:
-            if task.inventory:
-                raise _inventory_error(error.errors(include_input=False)[0]["loc"]) from None
-            raise
+        return _title_plan(task)
+    if not isinstance(response, str) or len(response.encode()) > 65536:
+        raise ValueError
+    try:
+        return Proposal.model_validate_json(response)
+    except ValidationError as error:
+        if task.inventory:
+            raise _inventory_error(error.errors(include_input=False)[0]["loc"]) from None
+        raise
+
+
+def make_candidate(task: TaskRequest, response: str | None = None, *, static_only=False):
+    try:
+        plan = _proposal(task, response, static_only)
         if plan.status == "unsupported":
             raise JobError("task_" + (plan.reason or "ambiguous"))
         if task.inventory or plan.inventory:
@@ -522,6 +573,7 @@ def make_candidate(task: TaskRequest, response: str, *, static_only=False):
             resource_hosts=task.resource_hosts,
             frame_reads=task.frame_reads,
             read_profile=task.read_profile,
+            feed_only=task.feed_only,
             static_only=static_only and details is None,
         )
         # The same normalization and credential checks as manually supplied job drafts.

@@ -123,7 +123,7 @@ def test_completed_check_allows_one_reviewed_read(boundary):
     assert boundary.failure is None
 
 
-@pytest.mark.parametrize("case", ["timeout", "login", "revoked", "navigation"])
+@pytest.mark.parametrize("case", ["timeout", "login", "revoked", "navigation", "replaced_tab"])
 def test_unverified_final_page_withholds_rows(boundary, monkeypatch, case):
     client = boundary.reads.factory.new_context.return_value
     response = client.fetch.return_value
@@ -136,6 +136,8 @@ def test_unverified_final_page_withholds_rows(boundary, monkeypatch, case):
         boundary.page.locator().count.side_effect = [0, 1]
     elif case == "revoked":
         client.dispose.side_effect = lambda: monkeypatch.setattr(listing_reads, "PROFILES", ())
+    elif case == "replaced_tab":
+        client.dispose.side_effect = lambda: setattr(boundary, "page", Mock(url=boundary.page.url))
     else:
         client.dispose.side_effect = lambda: setattr(boundary, "access", Navigation(status=200))
     with pytest.raises(ValueError):

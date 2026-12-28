@@ -161,6 +161,7 @@ def build_workflow(
     frame_reads: list[FrameRead] | None = None,
     resource_hosts: list[ResourceHost] | None = None,
     read_profile: str | None = None,
+    feed_only: bool = False,
     static_only: bool = False,
 ) -> LoadedWorkflow:
     raw = dict(
@@ -175,6 +176,7 @@ def build_workflow(
             "resource_hosts": resource_hosts or [],
             "frame_reads": frame_reads or [],
             "read_profile": read_profile,
+            "feed_only": feed_only,
         },
         inputs=inputs,
         steps=steps,

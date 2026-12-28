@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from anyio import CancelScope
 from playwright.async_api import Error as PlaywrightError
 
 from browser_to_mcp.browser.manager import open_browser
@@ -123,6 +124,33 @@ def test_disconnect_during_close_waits_for_cleanup():
         resume.set()
         with pytest.raises(asyncio.CancelledError):
             await task
+        provider.assert_closed()
+
+    asyncio.run(exercise())
+
+
+def test_mcp_cancellation_waits_for_all_browser_resources():
+    async def exercise():
+        provider = FakeProvider()
+        closed = []
+
+        def close(name):
+            async def finish(*args):
+                await asyncio.sleep(0)
+                closed.append(name)
+
+            return finish
+
+        provider.context.close.side_effect = close("context")
+        provider.browser.close.side_effect = close("browser")
+        provider.driver.__aexit__.side_effect = close("driver")
+        with CancelScope() as scope:
+            async with provider.open() as session:
+                await session.context(provider.boundary)
+                scope.cancel()
+                await asyncio.sleep(0)
+        assert scope.cancelled_caught
+        assert closed == ["context", "browser", "driver"]
         provider.assert_closed()
 
     asyncio.run(exercise())

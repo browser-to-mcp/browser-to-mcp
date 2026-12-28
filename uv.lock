@@ -44,6 +44,7 @@ name = "browser-to-mcp"
 version = "0.0.1a1"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "httpx" },
     { name = "mcp" },
     { name = "playwright" },
@@ -60,6 +61,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4,<5" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", specifier = ">=1.27,<2" },
     { name = "playwright", specifier = ">=1.61.0,<2" },

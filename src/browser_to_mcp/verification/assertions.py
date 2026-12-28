@@ -53,7 +53,11 @@ def propose_tests(compiled: CompiledWorkflow, candidate_sha256: str):
     add(
         "example",
         "demonstration",
-        "Check the requested values and order against an independent example for "
+        (
+            "Check every title and position in feed order against an independent list for "
+            if workflow.permissions.feed_only
+            else "Check the requested values and order against an independent example for "
+        )
         + ", ".join(fields)[:1500]
         + ".",
     )
@@ -100,7 +104,18 @@ def propose_tests(compiled: CompiledWorkflow, candidate_sha256: str):
             f"Reject an invalid {name} before browsing.",
             {name: {} if workflow.inputs[name].type == "array" else []},
         )
-    if arrays:
+    if workflow.permissions.feed_only:
+        rule = workflow.steps[-1].record.duplicates
+        add("changed", "changed_page", "Change the feed and check the new list in feed order.")
+        add("duplicates", "changed_page", f"Repeat a title and check the draft's {rule} rule.")
+        add("incomplete", "changed_page", "Remove a title from one feed row. Expect a refusal.")
+        add("empty", "zero_results", "Supply a valid empty feed and check the exact refusal.")
+        add(
+            "denied",
+            "changed_page",
+            "Use a restricted test page. Check that the feed stays unread.",
+        )
+    elif arrays:
         rules = [
             f"{step.record.duplicates} by {step.record.unique_by or 'whole row'}"
             for step in workflow.steps
@@ -132,12 +147,17 @@ def propose_tests(compiled: CompiledWorkflow, candidate_sha256: str):
             "Verify two or more batches, including overlap, the final row and the end marker.",
             {name: min(2, limit.maximum) for name, limit in limits.items()},
         )
-    add("changed", "changed_page", "Move or remove the result area and check the expected failure.")
-    add(
-        "malformed",
-        "changed_page",
-        "Supply a malformed field. Check types, zero, false and currency where applicable.",
-    )
+    if not workflow.permissions.feed_only:
+        add(
+            "changed",
+            "changed_page",
+            "Move or remove the result area and check the expected failure.",
+        )
+        add(
+            "malformed",
+            "changed_page",
+            "Supply a malformed field. Check types, zero, false and currency where applicable.",
+        )
     if len(cases) > 100:
         raise ValueError("This workflow exceeds the supported test plan size.")
     covered = {c["covers"][0] for c in cases}

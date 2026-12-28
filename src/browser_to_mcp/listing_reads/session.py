@@ -38,6 +38,10 @@ async def _page_check(boundary, page, expected_url: str) -> str | None:
     return "restricted_page" if count or boundary.access_stop else None
 
 
+class EmptyFeed(ValueError):
+    """The reviewed response was fully parsed and contained zero titles."""
+
+
 class ListingSession:
     def __init__(self, profile: Profile, request_factory, *, batches: int):
         self.profile = profile
@@ -139,7 +143,14 @@ class ListingSession:
                     raise ValueError("Request limit reached")
                 boundary.requests_left -= 1
             read = self.profile.requests[0]
-            if boundary.native_listing:
+            if boundary.evaluation_feed is not None:
+                if not listing_reads.matches(self.profile.key, self.profile.page):
+                    raise ValueError("Listing profile changed")
+                titles, self.total = self.profile.batch(boundary.evaluation_feed, 0)
+                self.titles.extend(titles)
+                self.pages += 1
+                self.pending = False
+            elif boundary.native_listing:
                 await boundary.native_listing.read()
             else:
                 await self._send(None, boundary, read.url, read=read)
@@ -162,7 +173,7 @@ class ListingSession:
             not boundary.feed_only
             or boundary.reads is not self
             or self._title_navigation is not boundary.access
-            or not self.titles
+            or self.pages != 1
             or self.pending
             or boundary.failure
             or boundary.closing
@@ -170,6 +181,9 @@ class ListingSession:
         ):
             boundary.deny("listing_response")
             raise ValueError("Unverified listing")
+        if not self.titles:
+            boundary.deny("listing_response")
+            raise EmptyFeed("Unverified listing")
         return [{"title": title} for title in self.titles]
 
     async def _send(self, route, boundary, url, *, script=None, read=None):

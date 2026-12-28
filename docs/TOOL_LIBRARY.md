@@ -28,6 +28,50 @@ The report shows which checks used HTTP, Chromium (`playwright`) or both.
 If the draft or answers change during testing, review the changes and run
 again with a fresh plan hash. Inconclusive results cannot approve a draft.
 
+### Check a title feed
+
+For a [title feed draft](WORKFLOWS.md#read-titles-in-feed-order), write down
+the expected titles in order using a separate source. Apply the draft's
+duplicate rule. For example, the builder keeps the first occurrence of each
+title. Two jobs can have the same title.
+
+Use `controlled` if you run a test site that serves a different response for
+each check. For an approved website, use `mixed`. Keep one demonstration on
+the real page. Give each remaining example its own `fixture_html` page and
+`fixture_feed` JSON object. These examples run offline with scripts disabled.
+Use invented public data because the library keeps a copy of the plan.
+
+Here is a changed list for a profile that reads `jobs[].role` into `result`.
+Match your profile's field names and include a total if it requires one.
+
+```json
+{
+  "id": "changed",
+  "covers": ["changed_page"],
+  "inputs": {},
+  "fixture_html": "<main></main>",
+  "fixture_feed": {"jobs": [{"role": "Writer"}, {"role": "Editor"}, {"role": "Writer"}]},
+  "expected": {
+    "outcome": "outputs",
+    "outputs": {"result": [{"title": "Writer"}, {"title": "Editor"}]}
+  }
+}
+```
+
+Check a different successful list, duplicate titles, a row missing its
+title, a valid empty list and a restricted page. For the empty check use
+`"covers": ["zero_results"]` and `"fixture_feed": {"jobs": []}`. If your
+extraction step is named `result`, the expected refusal is
+`{"outcome":"error","category":"permission","path":"steps.result"}`.
+A blocked request or broken response cannot prove an empty feed. If a live
+page refuses access, stop and review the failure.
+
+Review `report.md` and the saved traces before publishing. An offline trace
+shows `feed_transport` as `fixture`. A passing `feed_order` check verifies the
+returned titles and their positions. Coverage stays partial. It says nothing
+about how many jobs exist or where they appear on screen. Changing the draft,
+the reviewed profile or the answers requires a fresh check and approval.
+
 ### Local example
 
 Start the [local catalog](WORKFLOWS.md#local-catalog) and leave it running.

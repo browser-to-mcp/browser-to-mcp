@@ -217,6 +217,7 @@ class BrowserBoundary:
         notify: Callable[[str], None] | None = None,
         *,
         evaluation_page: tuple[str, str] | None = None,
+        evaluation_feed: bytes | None = None,
         document_only: bool = False,
         static_prefix: bool = False,
         initial_list: InitialList | None = None,
@@ -233,13 +234,22 @@ class BrowserBoundary:
         self.domains = list(domains)
         self.requests_left = requests_left
         self._evaluation_page = evaluation_page
+        if evaluation_feed is not None and (
+            evaluation_page is None or not feed_only or not reads or document_only
+        ):
+            raise ValueError("Feed fixtures require an offline feed-only listing.")
+        self.evaluation_feed = evaluation_feed
         self._document_only = document_only
         self.initial_list = initial_list
-        self.reads = reads if not document_only and evaluation_page is None else None
+        self.reads = (
+            reads
+            if not document_only and (evaluation_page is None or evaluation_feed is not None)
+            else None
+        )
         self.feed_only = feed_only
         self.native_listing = (
             NativeListing(self)
-            if feed_only and self.reads and eligible(self.reads.profile)
+            if feed_only and evaluation_page is None and self.reads and eligible(self.reads.profile)
             else None
         )
         self._listing = listing and not document_only and evaluation_page is None
@@ -649,6 +659,8 @@ class BrowserBoundary:
                     self.deny("blocked_request")
                     await route.abort()
                 else:
+                    if self.evaluation_feed is not None:
+                        self._main_response(navigation, 200)
                     await route.fulfill(
                         status=200, content_type="text/html; charset=utf-8", body=markup
                     )

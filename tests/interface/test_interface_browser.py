@@ -179,6 +179,33 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
             "result": {"status": "failed", "category": "permission", "message": "Blocked"},
         },
         {
+            "id": "titles",
+            "kind": "run",
+            "state": "completed",
+            "result": {
+                "verification": {
+                    "result": dict(
+                        stage="execution",
+                        scope="feed",
+                        evidence="feed_order",
+                        request_satisfied=False,
+                        stop_reason="feed_only",
+                        inspected=3,
+                        returned=2,
+                        unique_records=2,
+                        method="playwright",
+                        duration_seconds=0.25,
+                    )
+                }
+            },
+        },
+        {
+            "id": "title-checks",
+            "kind": "evaluate",
+            "state": "completed",
+            "result": {"report": {"eligible": True, "verification_scope": "feed_order"}},
+        },
+        {
             "id": "preview-error",
             "kind": "preview",
             "state": "completed",
@@ -259,6 +286,16 @@ def test_library_filters_and_results_keep_web_content_inert(tmp_path):
             await expect(page.locator("#run-list article").nth(2).locator(".badge")).to_have_text(
                 "failed"
             )
+            titles = page.locator('#run-list [data-key="titles"]')
+            await expect(titles.locator(".badge")).to_have_text("partial")
+            await expect(titles.locator(".warning")).to_contain_text(
+                "Feed order only · Partial coverage · 3 inspected · 2 distinct titles"
+            )
+            checks = page.locator('#run-list [data-key="title-checks"]')
+            await expect(checks.locator(".warning")).to_contain_text(
+                "Checks cover titles in feed order only. Coverage is partial."
+            )
+            await expect(checks).to_contain_text("Review before publishing")
             failed = page.locator("#run-list article").last
             await expect(failed.locator(".badge")).to_have_text("failed")
             await expect(failed).to_contain_text("Preview only · Coverage unverified · blocked")

@@ -139,6 +139,47 @@ limited to the observed URL by `script_url_sha256`. This grant applies to the
 new build and its draft. Keep `allowed_domains` unchanged. Adding a host
 cannot authorize a POST.
 
+### Build a draft for distinct titles from a reviewed feed
+
+Choose **Read distinct titles from a reviewed feed** under **New task**.
+Enter the exact reviewed page and only its hostname. The builder gets the feed
+address from the approved profile. It checks the page with site scripts off
+and reads one batch, even if the page has no visible job cards.
+
+For MCP, call `start_task_build_job` with a fresh `request_key`, a budget of
+at least three browser actions and a task like this one. Replace the example
+page and host with a [reviewed listing](WORKFLOWS.md#review-a-new-listing-locally).
+
+```json
+{
+  "name": "list_titles",
+  "description": "Read distinct job titles in feed order",
+  "start_url": "https://jobs.example.test/board",
+  "allowed_domains": ["jobs.example.test"],
+  "feed_only": true,
+  "shape": "array",
+  "inputs": {},
+  "fields": {"title": {"description": "Job title"}}
+}
+```
+
+Leave `read_profile` unset. The builder saves its exact version in the draft.
+The profile must allow one public GET with no scripts. Extra fields, other
+requests, paging and HTML-only mode are incompatible with this choice.
+If the page or feed refuses access, the job stops.
+
+For a draft alone, omit `retrieve` and `temporary`. Check `read_build_job` for
+the review question. This path needs no model proposal. Keeping the draft saves
+it privately. Publication still requires independent evaluation and approval.
+For results and a draft together, use `retrieve=true`, `temporary=false` and at
+least four browser actions. Execution checks the same batch again without a
+second feed request.
+
+The builder normalizes spaces and keeps each title the first time it appears.
+“Designer”, “Writer”, “Designer” becomes “Designer”, “Writer”. Different jobs
+can share a title. The result is partial because screen order and full coverage
+are unverified.
+
 ## Temporary reads
 
 Ask for the results you need, for example “Find the first 20 distinct job

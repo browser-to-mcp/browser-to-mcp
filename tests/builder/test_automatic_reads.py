@@ -15,6 +15,7 @@ from browser_to_mcp.jobs.candidate import check_candidate
 from browser_to_mcp.jobs.models import Budgets, JobError
 from browser_to_mcp.jobs.worker import execute_phase
 from browser_to_mcp.listing_reads.contracts import Profile, Read, canonical, graphql_read
+from browser_to_mcp.replay import WorkflowExecutionError, replay_workflow
 from browser_to_mcp.server import create_server
 from browser_to_mcp.validation import WorkflowValidationError, validate_workflow_policy
 
@@ -225,6 +226,16 @@ def test_reviewed_feed_on_a_separate_origin(store, board, monkeypatch, case):
             else:
                 assert job["state"] == "failed" and not job.get("artifact")
             assert len(received) == {"public": 3, "recover": 4}.get(case, 1)
+            if case != "recover":
+                raw = feed_workflow(site, monkeypatch)
+                loaded, _ = check_candidate(json.dumps(raw))
+                if case == "public":
+                    result = asyncio.run(replay_workflow(loaded, []))
+                    assert result.verification["result"].evidence == "feed_order"
+                else:
+                    with pytest.raises(WorkflowExecutionError):
+                        asyncio.run(replay_workflow(loaded, []))
+                assert len(received) == (4 if case == "public" else 2)
             for path, headers in received:
                 assert path == "/openings" and headers["Origin"] == site.base
                 assert "Cookie" not in headers and "Authorization" not in headers
@@ -709,3 +720,162 @@ def test_abort_feed_retry_if_a_challenge_appears_during_the_wait(store, board):
     job = inspect(store, site, single=True)
     assert "verification_required" in job["error"]["message"]
     assert [path for _, path, *_ in site.calls].count(site.fail_path) == 1
+
+
+def feed_workflow(site, monkeypatch):
+    site.rule = replace(site.rule, scripts=())
+    monkeypatch.setattr(listing_reads, "PROFILES", (site.rule,))
+    step = dict(
+        risk="read_only", timeout_seconds=10, idempotency="safe", retry="none", confirmation="never"
+    )
+    return dict(
+        name="read_titles",
+        description="Distinct titles in feed order",
+        version=1,
+        risk="read_only",
+        manifest={"version": 1},
+        permissions=dict(allowed_domains=["127.0.0.1"], read_profile=site.rule.key, feed_only=True),
+        inputs={},
+        steps=[
+            dict(step, id="open", action="goto", url=site.rule.page),
+            dict(
+                step,
+                id="result",
+                action="extract_records",
+                selector="main",
+                record=dict(
+                    rows="article",
+                    fields={"title": {"selector": ":scope"}},
+                    unique_by="title",
+                    duplicates="deduplicate",
+                ),
+            ),
+        ],
+        outputs=dict(
+            result=dict(
+                type="array",
+                items=dict(type="object", properties={"title": {"type": "string"}}),
+                max_items=25,
+            )
+        ),
+        success=[dict(id="check_result", assertion="output_not_empty", field="result")],
+    )
+
+
+def test_feed_only_without_site_scripts(board, monkeypatch):
+    site = board("get")
+    raw = feed_workflow(site, monkeypatch)
+    site.html += "<script>location='/apply'</script><article>Wrong title</article>"
+    loaded, _ = check_candidate(json.dumps(raw))
+    result = asyncio.run(replay_workflow(loaded, []))
+    assert site.calls == [("GET", "/board", b"", None), ("GET", "/api?limit=25", b"", None)]
+    assert [row["title"] for row in result.outputs["result"]] == list(dict.fromkeys(NAMES))
+    report = result.verification["result"]
+    assert report.scope == "feed"
+    assert (report.stop_reason, report.evidence) == ("feed_only", "feed_order")
+    assert (report.inspected, report.returned) == (25, 24)
+    assert report.request_satisfied is False and report.source_exhausted is None
+    del raw["permissions"]["feed_only"]
+    original, data = check_candidate(json.dumps(raw))
+    assert b"feed_only" not in data and original.manifest_digest != loaded.manifest_digest
+
+
+@pytest.mark.parametrize("case", ["post", "scroll", "missing", "script", "selector", "revoked"])
+def test_feed_only_requires_exact_title_profile(board, monkeypatch, case):
+    site = board(case if case in {"post", "scroll"} else "get")
+    initial = site.rule
+    raw = feed_workflow(site, monkeypatch)
+    if case == "missing":
+        del raw["permissions"]["read_profile"]
+    elif case == "script":
+        monkeypatch.setattr(listing_reads, "PROFILES", (initial,))
+        raw["permissions"]["read_profile"] = initial.key
+    elif case == "selector":
+        raw["steps"][1]["record"]["fields"]["title"]["selector"] = "a"
+    elif case == "revoked":
+        monkeypatch.setattr(listing_reads, "PROFILES", ())
+    with pytest.raises(JobError):
+        check_candidate(json.dumps(raw))
+    assert not site.calls
+
+
+@pytest.mark.parametrize(
+    "case", ["page", "login", "challenge", "refresh", "redirect", "feed", "empty", "malformed"]
+)
+def test_feed_only_stops_on_unverified_data(board, monkeypatch, case):
+    site = board("get")
+    loaded, _ = check_candidate(json.dumps(feed_workflow(site, monkeypatch)))
+    feed = "/api?limit=25"
+    if case in {"page", "feed"}:
+        site.fail_path = "/board" if case == "page" else feed
+        site.failures = [403]
+    elif case == "login":
+        site.html = '<input type="password">'
+    elif case == "challenge":
+        site.html = "<title>Security check</title><h1>Verify you are human</h1>"
+    elif case == "refresh":
+        site.html = '<meta http-equiv="refresh" content="4;url=/apply">'
+    elif case == "redirect":
+        site.redirect = feed
+    elif case == "empty":
+        site.response = {"data": {"roles": []}, "total": 0}
+    elif case == "malformed":
+        site.response = {"error": "PRIVATE"}
+    with pytest.raises(WorkflowExecutionError) as failure:
+        asyncio.run(replay_workflow(loaded, []))
+    if case in {"page", "feed"}:
+        assert f"{case} attempts=1, retries=0" in failure.value.message
+    assert "PRIVATE" not in failure.value.message
+    expected = ["/board"] if case in {"page", "login", "challenge", "refresh"} else ["/board", feed]
+    assert [call[1] for call in site.calls] == expected
+
+
+@pytest.mark.parametrize("case", ["revoked", "cancelled"])
+def test_feed_only_closes_isolated_client(board, monkeypatch, case):
+    from unittest.mock import AsyncMock, Mock
+
+    from browser_to_mcp.browser_policy import BrowserBoundary
+
+    site = board("get")
+    feed_workflow(site, monkeypatch)
+    client = AsyncMock()
+    client.fetch.side_effect = asyncio.CancelledError
+    factory = AsyncMock()
+    factory.new_context.return_value = client
+    reads = listing_reads.start_session(site.rule.key, site.rule.page, factory, 1)
+    boundary = BrowserBoundary(["127.0.0.1"], reads=reads, feed_only=True)
+    boundary.access.document(200)
+    from browser_to_mcp.access.detection import SIGNAL_KEYS
+
+    boundary.page = Mock(
+        url=site.rule.page, evaluate=AsyncMock(return_value=dict.fromkeys(SIGNAL_KEYS, False))
+    )
+    boundary.page.is_closed.return_value = False
+    boundary.page.locator.return_value.count = AsyncMock(return_value=0)
+    if case == "revoked":
+        monkeypatch.setattr(listing_reads, "PROFILES", ())
+        with pytest.raises(ValueError):
+            asyncio.run(reads.read_titles(boundary))
+        client.fetch.assert_not_awaited()
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(reads.read_titles(boundary))
+        client.fetch.assert_awaited_once()
+    client.dispose.assert_awaited_once()
+    assert not reads.titles
+
+
+def test_feed_only_large_title_batch_without_a_total(board, monkeypatch):
+    site = board("get")
+    site.rule = replace(site.rule, records=("listings",), title="title", batch_size=500, total=None)
+    raw = feed_workflow(site, monkeypatch)
+    raw["outputs"]["result"]["max_items"] = 500
+    loaded, _ = check_candidate(json.dumps(raw))
+    titles = [f"Example position {i}" for i in range(363)]
+    site.response = {"listings": [{"title": t, "other": "unused"} for t in titles + titles[:2]]}
+    result = asyncio.run(replay_workflow(loaded, []))
+    assert result.outputs["result"] == [{"title": t} for t in titles]
+    assert result.verification["result"].inspected == 365
+    site.response["listings"] *= 2
+    with pytest.raises(WorkflowExecutionError):
+        asyncio.run(replay_workflow(loaded, []))

@@ -85,6 +85,8 @@ from browser_to_mcp.verification.completeness import (
     replay_reports,
 )
 
+RUNTIME_VIOLATIONS = {"network_error", "page_check_timeout", "page_check_failed"}
+
 
 class ExecutionFailureCategory(StrEnum):
     """Stable failures surfaced by replay without changing workflow validation errors."""
@@ -219,6 +221,7 @@ class PlaywrightReplayEngine:
         self._stage = "preview" if draft_preview else "execution"
         self.overall_timeout_seconds = overall_timeout_seconds
         self._playwright_factory = playwright_factory or async_playwright
+        self.feed_transport = None
 
     async def run(
         self,
@@ -229,6 +232,12 @@ class PlaywrightReplayEngine:
         """Bound the complete run while allowing cancellation to clean up normally."""
 
         validate_workflow_policy(workflow)
+        if workflow.http_listing and (inputs or self._evaluation_html is not None):
+            raise WorkflowExecutionError(
+                ExecutionFailureCategory.INPUT,
+                "inputs",
+                "HTTP listings cannot accept caller inputs or HTML fixtures.",
+            )
         inputs = _checked_limits(workflow, inputs)
         resume = None
         if workflow.resumable:
@@ -314,6 +323,7 @@ class PlaywrightReplayEngine:
             attempts.append(
                 TraceAttempt(
                     method=method,
+                    attempt_limit=1 if config.listing_only else MAX_ATTEMPTS,
                     duration_seconds=monotonic() - started,
                     outcome=outcome,
                     path=path,
@@ -335,10 +345,16 @@ class PlaywrightReplayEngine:
                 record("http", str(error.category))
                 raise
             record("http", "invalid_output", error.path)
+            if config.listing_only:
+                if isinstance(error, WorkflowExecutionError):
+                    raise
+                raise WorkflowExecutionError(
+                    ExecutionFailureCategory.ASSERTION, error.path, error.message
+                ) from None
             reason = f"HTTP failed at {error.path}. {error.message}"
         except LookupError as error:
             record("http", error.code)
-            if not error.recoverable or error.code not in HTTP_FALLBACK:
+            if config.listing_only or not error.recoverable or error.code not in HTTP_FALLBACK:
                 category = (
                     ExecutionFailureCategory.PERMISSION
                     if error.code in {"restricted", "redirect", "blocked_destination"}
@@ -405,6 +421,7 @@ class PlaywrightReplayEngine:
                 if (
                     workflow.permissions.frame_reads
                     or workflow.details
+                    or workflow.permissions.feed_only
                     or (len(workflow.steps) != 2 and not workflow.inventory)
                     or workflow.steps[0].action != StepAction.GOTO
                     or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
@@ -436,12 +453,15 @@ class PlaywrightReplayEngine:
                 document_only=workflow.static_listing,
                 requests_left=MAX_WEB_REQUESTS - 1 if workflow.http else None,
                 reads=reads,
+                feed_only=workflow.permissions.feed_only,
                 listing=workflow.single_page_listing,
                 frame_stage=self._stage if workflow.listing else None,
                 access_stage=self._stage,
                 resource_hosts=tuple(workflow.permissions.resource_hosts),
                 frame_reads=tuple(workflow.permissions.frame_reads),
             )
+            if boundary.feed_only:
+                self.feed_transport = "chromium" if boundary.native_listing else "isolated_http"
             context = await session.context(boundary)
             page = await context.new_page()
             try:
@@ -681,6 +701,8 @@ async def replay_workflow(
     browser_version = "unknown"
     usage = None
 
+    engine = None
+
     def save_failure(error: WorkflowExecutionError, *, cancelled=False):
         error.verification = failed_reports(
             loaded.workflow,
@@ -707,6 +729,7 @@ async def replay_workflow(
             error=error,
             verification=error.verification,
             usage=usage,
+            feed_transport=getattr(engine, "feed_transport", None),
         )
 
     try:
@@ -788,6 +811,7 @@ async def replay_workflow(
         attempts=attempts,
         verification=verification,
         usage=usage,
+        feed_transport=getattr(engine, "feed_transport", None),
     )
     return ReplayResult(
         verification=verification,
@@ -819,6 +843,7 @@ def _persist_trace(
     attempts: tuple[TraceAttempt, ...] = (),
     evaluation_fixture_sha256: str | None = None,
     verification: dict[str, Verification] | None = None,
+    feed_transport: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Return a saved trace path or a safe diagnostic for storage failure."""
 
@@ -842,6 +867,7 @@ def _persist_trace(
         status=TraceStatus.FAILED if error else TraceStatus.COMPLETED,
         metadata=TraceMetadata(
             usage=usage,
+            feed_transport=feed_transport,
             evaluation_fixture_sha256=evaluation_fixture_sha256,
             run_id=run_id,
             started_at=started_at_utc,
@@ -1090,7 +1116,7 @@ async def execute_steps(
             if violation:
                 category = (
                     ExecutionFailureCategory.RUNTIME
-                    if violation.code == "network_error"
+                    if violation.code in RUNTIME_VIOLATIONS
                     else ExecutionFailureCategory.PERMISSION
                 )
                 message = violation.message
@@ -1155,7 +1181,7 @@ def _check_boundary(boundary: BrowserBoundary | None, step_id: str) -> None:
     if violation:
         raise WorkflowExecutionError(
             ExecutionFailureCategory.RUNTIME
-            if violation.code == "network_error"
+            if violation.code in RUNTIME_VIOLATIONS
             else ExecutionFailureCategory.PERMISSION,
             f"steps.{step_id}",
             violation.message,

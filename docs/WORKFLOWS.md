@@ -22,7 +22,7 @@ stop reasons and allowed hosts before reviewing the new version for publication.
 | `paging` | Next link, scroll or Load more and finite budgets | Returns ordered rows plus a status object. Optional filters run before counting distinct records. |
 | `for_each` | Approved categories, listing and detail selectors | Visits bounded detail pages, checks UPCs, filters, ranks and totals inventory. |
 | `download` | Existing explicit download grant | Returns a filename. Unavailable in reviewed searches. |
-| `http` | Reviewed public lookup | Shares the deadline with at most one browser fallback. Access restrictions stop the run. |
+| `http` | Reviewed public lookup | A single item may use one browser fallback. An [independent listing](#read-a-public-json-listing) uses one GET only. |
 
 The builder can observe visible controls and suggest a way to advance.
 Only the reviewed workflow determines what replay can do. The CLI and MCP
@@ -31,17 +31,27 @@ retries, unknown steps, uploads and script instructions.
 
 ### Temporary listing failures
 
-The engine can repeat the first anonymous page GET or the first reviewed JSON
+The routed engine can repeat the first anonymous page GET or the first reviewed JSON
 GET in a dynamic listing. It keeps the same browser and request budget. A
 temporary connection or gateway failure allows up to three attempts, with
 waits of 2 and 5 seconds. A rate limit needs a valid `Retry-After`. The engine
 stops if the wait exceeds 10 seconds or cannot fit the remaining time.
 
-An empty 403 with no sign of a challenge or other restriction gets one
-recheck on the first attempt. A denial message or login prompt stops the
+For dynamic listings without `feed_only`, a first 403 can be rechecked once
+only when the response has a single unambiguous zero length, no body and
+no restriction signals. A denial message or login prompt stops the
 read. The engine never repeats a workflow step, form submission, POST,
 detail visit or model call to recover a failed GET. HTML-only reads still
-fetch the page once.
+fetch the page once. On a final 403 the diagnostic reports which request
+failed, how many attempts ran and why retries stopped.
+
+### Disposable static listings
+
+An eligible single-page, fixed public HTTPS listing with `static_only=true`
+uses one native Chromium document GET. This requires one exact host, no
+extra resources, frame grants, details, inputs or feed. The browser blocks
+subresources, redirects and site scripts. A page can load without usable
+jobs. Check execution evidence before interpreting the result.
 
 ## Inputs and outputs
 
@@ -177,6 +187,53 @@ reviewed site. The trace lists `attempts` with timings and outcomes, plus
 Run `uv run python tests/http_lookup/benchmark.py` for a local comparison
 using fictional books. It measures replay time and browser launches for
 browser-only runs, complete JSON replies and replies missing the price.
+
+## Read a public JSON listing
+
+Use a separate local workflow only when the provider permits direct anonymous
+access to this exact HTTPS endpoint. A browser listing, a `read_profile` and a
+page refusal grant no such permission. This mode never opens a page and cannot
+run as a fallback. Review the URL, fields and limits with
+`browser-to-mcp dry-run catalog.yaml` before replay.
+
+```yaml
+name: public_catalog
+description: Read one response from a public catalog.
+version: 1
+manifest: {version: 1}
+risk: read_only
+permissions: {allowed_domains: [api.example.org]}
+inputs: {}
+steps: []
+http:
+  listing_only: true
+  url: https://api.example.org/catalog
+  fields: {books: items}
+  timeout_seconds: 3
+  total_timeout_seconds: 5
+outputs:
+  books:
+    type: array
+    max_items: 50
+    items:
+      properties:
+        title: {type: string}
+        qty: {type: integer}
+success:
+  - {id: rows, assertion: output_matches_schema, field: books}
+```
+
+The example expects `{"items":[{"title":"Maps","qty":12}]}` with the
+`application/json` media type. Each row must exactly match the declared fields.
+Rows stay in response order, including duplicates. Empty lists, invalid rows,
+over-limit responses (256 KiB or the reviewed row limit), redirects and access
+denials fail the entire run. No retries, credentials, browser steps or paging
+are available. The result covers only that response. It cannot establish that
+the provider has no more records.
+
+The usual independent evaluation and approval still apply before publication.
+Use a controlled service for empty and changed-response checks. HTML fixtures
+cannot test a JSON endpoint.
 
 ## Save an HTML-only list
 
@@ -375,6 +432,38 @@ check these values against the search response in display order.
 Use a scroll task with a stable unique key and
 call it with `{"count":20}` for the first 20 distinct results. Check
 `collection.stop_reason`. Reaching the requested count proves only a subset.
+
+### Read titles in feed order
+
+For a fixed single-page listing, set `permissions.feed_only: true` alongside
+`permissions.read_profile` to read one approved public JSON GET directly.
+The profile must have no scripts. Declare only a string field named `title`
+with the reviewed text selector. Leave inputs, paging and detail reads out.
+
+The engine checks the exact HTML page first with site scripts disabled.
+For one reviewed cross-origin HTTPS fetch on standard ports, Chromium now
+sends both GETs from one isolated page. The engine checks the destination
+and approval before releasing each request and intercepts responses before
+redirects. Only the engine receives the JSON, limited to 2 MiB. Each GET
+runs at most once. A refusal never triggers another transport. Check
+`metadata.feed_transport` in the trace for `chromium`. Other feed profiles
+retain the separate request client, reported as `isolated_http`.
+
+Only a verified page can start the feed request. The check for login,
+verification and automatic redirects has three seconds before the read
+and three seconds before releasing the result. A timeout
+(`page_check_timeout`) or incomplete check (`page_check_failed`) stops the run.
+A 403 on either request ends the run. The error tells you whether the page
+or the feed refused access, how many times the engine tried and whether it
+could confirm an empty response. An explicit verification request appears as
+`verification_required`. If the cause is unclear, it says `unknown`.
+The error leaves out response text and header values. The feed receives no
+cookies. Redirects and missing cross-origin permission stop the read.
+
+Check `verification.result.evidence` for `feed_order` if your output is named
+`result`. This confirms titles in the order the feed returned them. It cannot
+verify screen order, distinct job identities or full coverage. These results
+alone cannot pass the publication checks. Omit the option for normal page reads.
 
 ### Review a new listing locally
 

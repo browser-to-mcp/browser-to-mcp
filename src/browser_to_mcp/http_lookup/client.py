@@ -118,7 +118,7 @@ def _check_envelope(data: dict, mapped_keys: Collection[str]) -> None:
         raise LookupError("api_error", "The API reported an error.")
 
 
-async def _read(response: httpx.Response, body: bytearray) -> None:
+async def _read(response: httpx.Response, body: bytearray, *, listing_only: bool = False) -> None:
     headers = response.headers
     status = response.status_code
     if 300 <= status < 400:
@@ -132,6 +132,8 @@ async def _read(response: httpx.Response, body: bytearray) -> None:
     media = headers.get("content-type", "").partition(";")[0].strip().lower()
     if media in {"text/html", "application/xhtml+xml"}:
         raise _restricted()
+    if listing_only and media != "application/json":
+        raise LookupError("invalid_shape", "Expected an application/json listing.")
     if headers.get("content-encoding", "identity").lower() != "identity":
         raise LookupError("encoded", "Encoded HTTP responses are not supported.")
     if int(headers.get("content-length", "0")) > MAX_BYTES:
@@ -145,13 +147,18 @@ async def _read(response: httpx.Response, body: bytearray) -> None:
 
 
 async def fetch_json(
-    url: str, domains: list[str], *, timeout_seconds: float, mapped_keys: Collection[str] = ()
+    url: str,
+    domains: list[str],
+    *,
+    timeout_seconds: float,
+    mapped_keys: Collection[str] = (),
+    listing_only: bool = False,
 ) -> dict:
     """Keep the bounded body available until the HTTP attempt has finished closing."""
     body = bytearray()
     try:
         async with asyncio.timeout(timeout_seconds):
-            await _request(url, domains, body)
+            await _request(url, domains, body, listing_only)
     except (TimeoutError, httpx.TimeoutException) as timeout:
         # Closing a rejected response can itself hit the transport or asyncio deadline.
         for cause in _causes(timeout):
@@ -166,7 +173,14 @@ async def fetch_json(
                 if not error.recoverable:
                     raise error from None
         raise LookupError("timeout", "The endpoint timed out.", recoverable=True) from None
-    return _decode(body, mapped_keys)
+    data = _decode(body, mapped_keys)
+    if listing_only:
+        for key in mapped_keys:
+            if isinstance(rows := data.get(key), list):
+                for row in rows:
+                    if isinstance(row, dict):
+                        _check_envelope(row, row.keys())
+    return data
 
 
 def _causes(error: BaseException | None) -> Iterator[BaseException]:
@@ -189,9 +203,9 @@ def _connection_refused(error: BaseException) -> bool:
     return False
 
 
-async def _request(url: str, domains: list[str], body: bytearray) -> None:
+async def _request(url: str, domains: list[str], body: bytearray, listing_only: bool) -> None:
     try:
-        validate_endpoint(url, domains)
+        validate_endpoint(url, domains, listing_only=listing_only)
         endpoint = httpx.URL(url)
         host = endpoint.raw_host.decode("ascii")
         address = await resolve_address(
@@ -228,7 +242,7 @@ async def _request(url: str, domains: list[str], body: bytearray) -> None:
                     ) from None
                 raise
             try:
-                await _read(response, body)
+                await _read(response, body, listing_only=listing_only)
             finally:
                 await response.aclose()
     except (httpx.TimeoutException, TimeoutError):

@@ -12,6 +12,7 @@ from browser_to_mcp.models import (
     MAX_RECORD_ROWS,
     Confirmation,
     Idempotency,
+    Permissions,
     Retry,
     Risk,
     StepAction,
@@ -50,6 +51,22 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
             "risk",
             "V0 accepts only read_only workflows.",
         )
+
+    if workflow.http_listing:
+        # No browser permissions or steps can be inherited from a reviewed page.
+        domains = workflow.permissions.allowed_domains
+        if (
+            workflow.steps
+            or workflow.inputs
+            or workflow.permissions != Permissions(allowed_domains=domains)
+        ):
+            raise WorkflowValidationError(
+                FailureCategory.PERMISSION,
+                "http.listing_only",
+                "An independent listing requires no steps, inputs or browser permissions.",
+            )
+        _validate_http(workflow)
+        return set()
 
     if workflow.permissions.static_only and (
         not workflow.single_page_listing
@@ -113,6 +130,10 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
             ) from error
 
     key = workflow.permissions.read_profile
+    try:
+        profile = listing_reads.lookup(workflow.steps[0].url) if key else None
+    except ValueError:
+        profile = None
     if key is not None and (
         workflow.permissions.resource_hosts
         or workflow.http
@@ -124,13 +145,37 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
             workflow.single_page_listing
             or (workflow.steps[1].paging and workflow.steps[1].paging.mode == "scroll")
         )
-        or not listing_reads.matches(key, workflow.steps[0].url)
+        or not profile
+        or profile.key != key
     ):
         raise WorkflowValidationError(
             FailureCategory.PERMISSION,
             "permissions.read_profile",
             "Unknown or changed listing profile. Rebuild and review this workflow.",
         )
+    if workflow.permissions.feed_only:
+        record = workflow.steps[-1].record
+        title = record.fields.get("title") if record else None
+        if (
+            not profile
+            or profile.scripts
+            or len(profile.requests) != 1
+            or profile.requests[0].method != "GET"
+            or not workflow.single_page_listing
+            or workflow.inputs
+            or not title
+            or len(record.fields) != 1
+            or title.source != "text"
+            or title.selector != profile.title_selector
+            or title.text_before
+            or not title.normalize_whitespace
+            or record.empty_selector
+        ):
+            raise WorkflowValidationError(
+                FailureCategory.PERMISSION,
+                "permissions.feed_only",
+                "Feed-only reads require one reviewed GET without scripts and only a title field.",
+            )
     if workflow.permissions.resource_hosts and not workflow.single_page_listing:
         raise WorkflowValidationError(
             FailureCategory.PERMISSION,
@@ -227,7 +272,7 @@ def validate_workflow_policy(workflow: Workflow) -> None:
         name_error = schema_field_name_error(name)
         if name_error:
             raise WorkflowValidationError(FailureCategory.SCHEMA, f"outputs.{name}", name_error)
-        if inventory or name in paging_status:
+        if inventory or name in paging_status or workflow.http_listing:
             continue
         producer = producers.get(name)
         if producer is None or producer.action not in {
@@ -273,12 +318,12 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                             "Mapped class tokens require an integer field.",
                         )
                 elif (
-                    extraction.source != "text" and definition.record_fields[field].type != "string"
-                ):
+                    extraction.source != "text" or workflow.permissions.feed_only
+                ) and definition.record_fields[field].type != "string":
                     raise WorkflowValidationError(
                         FailureCategory.SCHEMA,
                         f"steps.{name}.record.fields.{field}",
-                        "Title attributes and links require string fields.",
+                        "Titles and links require string fields.",
                     )
             if producer.record.unique_by is not None and (
                 definition.record_fields[producer.record.unique_by].nullable
@@ -357,13 +402,30 @@ def _validate_http(workflow: Workflow) -> None:
             FailureCategory.POLICY, "http", "HTTP lookups support one item without downloads."
         )
     try:
-        validate_endpoint(lookup.url, workflow.permissions.allowed_domains)
+        validate_endpoint(
+            lookup.url, workflow.permissions.allowed_domains, listing_only=lookup.listing_only
+        )
     except ValueError as error:
         raise WorkflowValidationError(FailureCategory.PERMISSION, "http.url", str(error)) from None
     if set(TEMPLATE_PATTERN.findall(lookup.url)) != set(workflow.inputs):
         raise WorkflowValidationError(
             FailureCategory.SCHEMA, "http.url", "Bind every declared input in the HTTP endpoint."
         )
+    if lookup.listing_only:
+        output = next(iter(workflow.outputs.values()))
+        if (
+            len(workflow.outputs) != 1
+            or not isinstance(output, StructuredOutput)
+            or output.type != "array"
+            or output.allow_empty
+            or output.sensitive
+            or any(field.sensitive for field in output.record_fields.values())
+        ):
+            raise WorkflowValidationError(
+                FailureCategory.SCHEMA,
+                "http.fields",
+                "Map one JSON key to a nonempty array of public records.",
+            )
     for definition in workflow.inputs.values():
         if not definition.required or definition.sensitive:
             raise WorkflowValidationError(

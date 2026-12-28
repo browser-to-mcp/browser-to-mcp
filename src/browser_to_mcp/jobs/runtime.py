@@ -164,6 +164,8 @@ class JobContext:
                         frames.reader.refused = notice["trigger"]
         if document:
             boundary.expect_document(document)
+            if listing and not reads and not frame_reads and not task.inputs:
+                boundary.enable_static_listing(document)
         context = await session.context(boundary)
         page = await context.new_page()
         self._browser = JobBrowser(
@@ -285,6 +287,8 @@ class JobBrowser:
             self._boundary.expect_document(url)
 
         async def navigate():
+            if self._static and self._boundary.native_listing:
+                return await self._boundary.native_listing.goto(self._page, url, 30000)
             response = await self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
             if self.initial_list and not await self._boundary.initial_list.styles_ready(self._page):
                 self._boundary.deny("listing_styles")

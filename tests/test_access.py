@@ -6,6 +6,7 @@ import pytest
 
 from browser_to_mcp.access.classification import Reason, classify
 from browser_to_mcp.access.detection import Event, Navigation, safe_host
+from browser_to_mcp.access.transport import record_denial
 from browser_to_mcp.browser_policy import BrowserBoundary
 
 
@@ -80,3 +81,24 @@ def test_preflight_is_not_a_server_denial_or_login_wall():
 )
 def test_host_only(url, expected):
     assert safe_host(url) == expected
+
+
+@pytest.mark.parametrize("target", ["page", "feed"])
+def test_challenge_requires_a_matching_403_on_the_same_document(target):
+    nav = Navigation("example.test")
+    record_denial(
+        nav,
+        {"cf-mitigated": "challenge", "set-cookie": "PRIVATE"},
+        target=target,
+        attempt=1,
+        feed_only=True,
+    )
+    nav.document(200)
+    assert classify(nav, None) is None
+    nav.dependency("https://feed.example.test/PRIVATE", 403)
+    assert classify(nav, None) == (Reason.VERIFY if target == "feed" else Reason.DEPENDENCY)
+    nav.document(403)
+    assert classify(nav, None) == (Reason.VERIFY if target == "page" else Reason.DENIED)
+    nav.document(429)
+    assert classify(nav, None) == Reason.LIMITED
+    assert "PRIVATE" not in repr(nav) and "cf-mitigated" not in repr(nav)

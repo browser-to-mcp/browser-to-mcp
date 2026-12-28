@@ -57,7 +57,11 @@ def test_wait_for_http_date(monkeypatch):
 
 def reply(status):
     return SimpleNamespace(
-        status=status, headers={}, body=AsyncMock(return_value=b""), dispose=AsyncMock()
+        status=status,
+        headers={"content-length": "0"},
+        headers_array=[{"name": "Content-Length", "value": "0"}],
+        body=AsyncMock(return_value=b""),
+        dispose=AsyncMock(),
     )
 
 
@@ -140,6 +144,39 @@ def test_one_recheck_after_empty_403_even_if_the_next_error_is_transient(listing
     assert boundary.requests_left == 1
 
 
+@pytest.mark.parametrize(
+    ("statuses", "headers", "body", "reason"),
+    [
+        ([403], {}, b"PRIVATE", "403 response was not empty"),
+        ([403], {"set-cookie": "PRIVATE"}, b"", "response headers prevent retry"),
+        ([403, 403], {}, b"", "a 403 after a retry is final"),
+        ([502, 403], {}, b"", "a 403 after a retry is final"),
+        ([502, 503, 403], {}, b"", "a 403 after a retry is final"),
+    ],
+)
+@pytest.mark.parametrize("target", ["page", "feed"])
+def test_denied_read_reports_attempts_without_response_data(
+    listing, statuses, headers, body, reason, target
+):
+    boundary, _ = listing
+    responses = [reply(status) for status in statuses]
+    responses[-1].headers.update(headers)
+    responses[-1].headers_array.extend({"name": k, "value": v} for k, v in headers.items())
+    responses[-1].body.return_value = body
+    send = AsyncMock(side_effect=responses)
+    url = boundary.page.url if target == "feed" else None
+    response = asyncio.run(transport.fetch_public(boundary, send, timeout_ms=30000, page_url=url))
+    if target == "feed":
+        boundary.access.document(200)
+        boundary.access.dependency("https://data.example.org/PRIVATE", response.status)
+    else:
+        boundary.access.document(response.status)
+    message = boundary.diagnostic().explain("failed")
+    assert send.await_count == len(statuses)
+    assert f"{target} attempts={len(statuses)}, retries={len(statuses) - 1}" in message
+    assert reason in message and "PRIVATE" not in message
+
+
 def test_profile_removed_before_retry(listing, monkeypatch):
     boundary, sleep = listing
     rule = SimpleNamespace(key="example", page=boundary.page.url)
@@ -151,3 +188,85 @@ def test_profile_removed_before_retry(listing, monkeypatch):
     assert boundary.failure.code == "listing_response"
     sleep.assert_awaited_once_with(2)
     send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("target", ["page", "feed"])
+@pytest.mark.parametrize(
+    ("headers", "indication"),
+    [
+        ({}, "unknown"),
+        ({"cf-mitigated": "challenge"}, "verification_required"),
+        ({"cf-mitigated": "PRIVATE"}, "unknown"),
+        ({"www-authenticate": "Basic realm=PRIVATE"}, "authentication_requested"),
+        ({"x-kernel-proxy-error": "network_policy_denied"}, "provider_denied"),
+        ({"set-cookie": "PRIVATE", "x-PRIVATE": "PRIVATE"}, "unknown"),
+    ],
+)
+def test_feed_only_denial_reports_only_fixed_signals(listing, target, headers, indication):
+    boundary, sleep = listing
+    boundary.feed_only = True
+    denied = reply(403)
+    denied.headers.update(headers)
+    denied.headers_array.extend({"name": k, "value": v} for k, v in headers.items())
+    send = AsyncMock(return_value=denied)
+    url = boundary.page.url if target == "feed" else None
+    assert (
+        asyncio.run(transport.fetch_public(boundary, send, timeout_ms=30000, page_url=url))
+        is denied
+    )
+    send.assert_awaited_once()
+    sleep.assert_not_awaited()
+    denied.body.assert_not_awaited()
+    boundary.access.document(200 if url else 403)
+    if url:
+        boundary.access.dependency("https://data.example.org/PRIVATE", 403)
+    message = boundary.diagnostic().explain("failed")
+    assert f"{target} attempts=1, retries=0" in message
+    assert "feed-only reads stop on 403" in message
+    assert "body=empty" in message and f"indication={indication}" in message
+    assert "PRIVATE" not in message
+    assert all(key not in message for key in headers)
+    if indication in {"verification_required", "provider_denied"}:
+        assert f"[{indication}, execution" in message
+    else:
+        assert ("[blocked_dependency," if url else "[access_denied,") in message
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ([], "unknown_length"),
+        ([("content-length", "3")], "nonzero_or_invalid"),
+        ([("content-length", "0"), ("content-length", "0")], "duplicate_headers"),
+        ([("transfer-encoding", "chunked"), ("content-length", "0")], "unknown_length"),
+    ],
+)
+def test_unconfirmed_empty_denial_is_final(listing, fields, expected):
+    boundary, sleep = listing
+    denied = reply(403)
+    denied.headers = dict(fields)
+    denied.headers_array = [{"name": k, "value": v} for k, v in fields]
+    send = AsyncMock(return_value=denied)
+    assert asyncio.run(transport.fetch_public(boundary, send, timeout_ms=30000)) is denied
+    send.assert_awaited_once()
+    denied.body.assert_not_awaited()
+    sleep.assert_not_awaited()
+    assert f"body={expected}" in boundary.access.denial.detail
+
+
+@pytest.mark.parametrize("initial", [[], [502]])
+def test_challenge_always_stops_without_reading_body(listing, initial):
+    boundary, sleep = listing
+    denied = reply(403)
+    denied.headers["cf-mitigated"] = "challenge"
+    denied.headers_array.append({"name": "cf-mitigated", "value": "challenge"})
+    send = AsyncMock(side_effect=[*(reply(status) for status in initial), denied])
+    assert asyncio.run(transport.fetch_public(boundary, send, timeout_ms=30000)) is denied
+    denied.body.assert_not_awaited()
+    assert send.await_count == len(initial) + 1
+    assert sleep.await_count == len(initial)
+    boundary.access.document(403)
+    message = boundary.diagnostic().explain("failed")
+    assert "[verification_required, execution" in message
+    assert f"page attempts={len(initial) + 1}, retries={len(initial)}" in message
+    assert "HTTP response 403" in message and "cf-mitigated" not in message

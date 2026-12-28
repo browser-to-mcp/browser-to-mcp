@@ -8,6 +8,7 @@ from .detection import Navigation
 EXPLANATIONS = {
     Reason.DENIED: "The site denied access before we could verify the requested results. "
     "Choose a permitted public page.",
+    Reason.PROVIDER: "The response indicates a browser provider policy denial.",
     Reason.LOGIN: "The site requires sign-in. Choose a page available without an account.",
     Reason.LIMITED: "The site limited requests. Wait before making a new request.",
     Reason.VERIFY: "The site requires verification. We stopped at that step. "
@@ -36,17 +37,31 @@ class Diagnostic:
             )
         if reason is None:
             return original
+        denial = nav.confirmed_denial
+        explanation = EXPLANATIONS[reason]
+        if denial:
+            target = "The page" if denial.target == "page" else "The approved feed"
+            if reason == Reason.VERIFY:
+                explanation = f"{target} requires verification. We stopped the request."
+            elif reason == Reason.PROVIDER:
+                explanation = f"{target} request was refused by the browser provider's policy."
+            elif reason == Reason.DEPENDENCY:
+                explanation = "The page opened, but the approved feed denied access."
         facts = [self.stage, nav.host or "unknown host"]
         if nav.status:
             facts.append(f"HTTP response {nav.status}")
-        if nav.required and reason == Reason.DEPENDENCY:
+        if nav.required and (reason == Reason.DEPENDENCY or (denial and denial.target == "feed")):
             resource = nav.required
             facts.append(f"resource {resource.host or 'unknown host'}")
             if resource.status:
                 facts.append(f"resource HTTP {resource.status}")
         if self.policy:
             facts.append(f"policy={self.policy}")
-        diagnosis = f"{EXPLANATIONS[reason]} Results are unverified. [{reason}, {', '.join(facts)}]"
+        if denial:
+            facts.append(denial.detail)
+        diagnosis = f"{explanation} Results are unverified. [{reason}, {', '.join(facts)}]"
+        if denial and reason in {Reason.VERIFY, Reason.PROVIDER, Reason.DEPENDENCY}:
+            return diagnosis
         if reason in {Reason.UNKNOWN, Reason.REDIRECT}:
             return f"{original} {diagnosis}"
         if self.policy == "http_error":

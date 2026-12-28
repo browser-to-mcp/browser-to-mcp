@@ -1,5 +1,6 @@
 """Read a declared text or listing output without changing the active document."""
 
+import asyncio
 from collections.abc import Callable
 
 from playwright.async_api import Page
@@ -36,6 +37,11 @@ async def records(
     output = step.record.listing_output(workflow.outputs[step.id])
     frames = boundary.frames if boundary else None
     reads = boundary.reads if boundary else None
+    if workflow.permissions.feed_only:
+        if not reads:
+            raise ValueError("Feed-only extraction requires the reviewed listing session.")
+        async with asyncio.timeout(step.timeout_seconds):
+            return {step.id: await reads.read_titles(boundary)}
     if paging := step.paging:
         rows, status = await collect_pages(
             page,

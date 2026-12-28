@@ -5,13 +5,16 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 from importlib.resources import files
+from typing import Literal
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as BrowserTimeout
 
 from browser_to_mcp.capabilities.detection import ListingSignals
 
 SIGNALS = files("browser_to_mcp.access").joinpath("signals.js").read_text("utf-8")
+SIGNAL_KEYS = ("verificationHeading", "verificationTitle", "widget", "loginPrompt", "password")
 RESTRICTED = {401, 403, 429}
 
 
@@ -35,6 +38,15 @@ class Event:
     host: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Denial:
+    """Only fixed labels and counters survive a refused request."""
+
+    target: Literal["page", "feed"]
+    indication: str
+    detail: str
+
+
 @dataclass(slots=True)
 class Navigation:
     """Replace on navigation. Late callbacks retain only the previous object."""
@@ -49,6 +61,18 @@ class Navigation:
     blocked_data: bool = False
     authorization_preflight: bool = False
     verification_request: bool = False
+    denial: Denial | None = None
+
+    @property
+    def confirmed_denial(self) -> Denial | None:
+        """Never attribute a failed feed request to the document or vice versa."""
+        if not self.denial:
+            return None
+        if self.denial.target == "page":
+            return self.denial if self.status == 403 else None
+        if self.status == 200 and self.required and self.required.status == 403:
+            return self.denial
+        return None
 
     def document(self, status: int):
         self.status = status
@@ -73,16 +97,24 @@ class Navigation:
         if re.search(r"(?:^|/)(?:captcha|challenge|human-verification)(?:/|$)", path, re.I):
             self.verification_request = True
 
-    async def inspect(self, page):
+    async def inspect(self, page, *, strict: bool = False) -> bool:
+        """Return whether the access check completed without a challenge or login."""
         if not self.status or not 200 <= self.status < 300 or self.verification or self.login:
-            return
+            return False
         try:
-            async with asyncio.timeout(0.5):
+            # Strict feed checks have an outer deadline covering both browser operations.
+            async with asyncio.timeout(None if strict else 0.5):
                 flags = await page.evaluate(SIGNALS)
-        except (PlaywrightError, TimeoutError):
-            return
-        if not isinstance(flags, dict):
-            return
+        except (TimeoutError, BrowserTimeout):
+            if strict:
+                raise TimeoutError("Page check timed out") from None
+            return False
+        except PlaywrightError:
+            return False
+        if not isinstance(flags, dict) or (
+            strict and not all(isinstance(flags.get(key), bool) for key in SIGNAL_KEYS)
+        ):
+            return False
         # Require independent signals. A blocked POST, a word or a script cannot
         # establish a challenge. Never echo strings returned by an untrusted page.
         heading = flags.get("verificationHeading") is True
@@ -94,3 +126,5 @@ class Navigation:
         self.login |= flags.get("loginPrompt") is True and flags.get("password") is True
         if self.verification or self.login:
             self.events.append(Event("verification" if self.verification else "login"))
+            return False
+        return True

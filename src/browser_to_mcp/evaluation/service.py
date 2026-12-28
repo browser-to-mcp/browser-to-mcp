@@ -17,10 +17,16 @@ from time import monotonic
 
 from pydantic import ValidationError
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.jobs.candidate import MAX_SOURCE_BYTES, check_candidate
 from browser_to_mcp.models import StructuredOutput
-from browser_to_mcp.replay import WorkflowExecutionError, render_input_pairs, replay_workflow
+from browser_to_mcp.replay import (
+    WorkflowExecutionError,
+    evaluation_fixture_digest,
+    render_input_pairs,
+    replay_workflow,
+)
 from browser_to_mcp.tracing import TraceStorageError, WorkflowTrace, has_sensitive_outputs
 from browser_to_mcp.verification.accuracy import difference as _difference
 from browser_to_mcp.verification.assertions import origin, propose_tests
@@ -34,6 +40,7 @@ from .models import (
     SourceVersion,
     Suite,
 )
+from .titles import verified_feed
 
 
 def digest(data: bytes) -> str:
@@ -132,6 +139,7 @@ def prepare_evaluation(candidate: Path, suite_path: Path, expected_suite_sha256:
     if not loaded.workflow.inventory and suite.timeout_seconds > 120:
         raise ValueError("Only inventory evaluations may exceed 120 seconds per case.")
     examples = [c for c in suite.cases if "demonstration" in c.covers]
+    feed_only = loaded.workflow.permissions.feed_only
     for case in suite.cases:
         if suite.proposed_for:
             invalid = "invalid_input" in case.covers
@@ -142,12 +150,17 @@ def prepare_evaluation(candidate: Path, suite_path: Path, expected_suite_sha256:
             if (
                 "changed_page" in case.covers
                 and not case.fixture_html
+                and not (feed_only and suite.mode == "controlled")
                 and any(_exact(case.inputs, demo.inputs) for demo in examples)
             ):
                 raise ReviewRequired(
                     f"Inconclusive. Provide a separate example or fixture for {case.id}."
                 )
         if case.fixture_html is not None:
+            if feed_only and case.fixture_feed is None:
+                raise ValueError("Feed-only checks require paired fixture_html and fixture_feed.")
+            if not feed_only and case.fixture_feed is not None:
+                raise ValueError("Only feed-only drafts can use fixture_feed.")
             # Offline HTML can prove a missing category, never a multi-document success.
             if loaded.workflow.permissions.frame_reads or loaded.workflow.details:
                 raise ValueError(
@@ -180,22 +193,36 @@ def _inputs(compiled, case):
         return None
 
 
-def _score(case, trace, mode):
+def _score(case, trace, mode, *, workflow=None):
     if any(report.stage == "preview" for report in trace.verification.values()):
         return "failed", "A draft preview cannot verify an evaluation case."
+    feed_only = workflow is not None and workflow.permissions.feed_only
+    if feed_only:
+        if (
+            trace.error is not None
+            and trace.error.category in {"permission", "runtime"}
+            and mode in {"live", "mixed"}
+            and case.fixture_html is None
+        ):
+            return "blocked", "Could not read the live page or feed. No titles were verified."
+        if not verified_feed(workflow, case, trace):
+            return "failed", "The trace does not verify the reviewed feed and its outcome."
     if trace.status == "completed":
         if trace.error is not None:
             return "failed", "A completed trace contains an error."
         if not isinstance(case.expected, ExpectedOutputs):
             return "failed", "The tool returned data when a refusal was required."
-        for report in trace.verification.values():
-            if report.evidence == "unknown" or report.conflicts:
-                return "failed", "Record coverage could not be verified."
-            if report.request_satisfied is not True and report.source_exhausted is not True:
-                return "failed", "A safety limit interrupted the requested collection."
+        if not feed_only:
+            for report in trace.verification.values():
+                if report.evidence in {"unknown", "feed_order"} or report.conflicts:
+                    return "failed", "Record coverage could not be verified."
+                if report.request_satisfied is not True and report.source_exhausted is not True:
+                    return "failed", "A safety limit interrupted the requested collection."
         mismatch = _difference(trace.outputs, case.expected.outputs)
         if mismatch:
             return "failed", f"Expected value, type, fields or row order differs at {mismatch}."
+        if feed_only:
+            return "passed", "Every returned title matched its expected position in feed order."
         return "passed", "Every expected output value and type matched."
     if trace.outputs or trace.error is None:
         return "failed", "A failed run returned partial data or has no error reason."
@@ -263,6 +290,24 @@ def _coverage_blockers(workflow, suite, observations):
     ]
     if not demonstrations:
         blockers.append("demonstration: a known successful result is required.")
+    if workflow.permissions.feed_only:
+        if not any(
+            c.required
+            and "changed_page" in c.covers
+            and isinstance(c.expected, ExpectedOutputs)
+            and all(not _exact(c.expected.outputs, d.expected.outputs) for d in demonstrations)
+            for c in suite.cases
+        ):
+            blockers.append("changed_page: check a different title list in feed order.")
+        if not any(
+            c.required
+            and "zero_results" in c.covers
+            and isinstance(c.expected, ExpectedError)
+            and c.expected.category == "permission"
+            and c.expected.path == f"steps.{workflow.steps[-1].id}"
+            for c in suite.cases
+        ):
+            blockers.append("zero_results: check the refusal for a valid empty feed.")
     for name in workflow.inputs:
         if not any(
             c.required
@@ -380,6 +425,7 @@ def _save_report(report, directory):
     lines = [
         f"# {report.workflow}: {'passed' if report.eligible else 'not ready'}",
         "",
+        *([listing_reads.FEED_SCOPE, ""] if report.verification_scope else []),
         f"Candidate: `{report.candidate_sha256}`",
         f"Plan: `{report.suite_sha256}`",
         f"Mode: {report.mode}",
@@ -435,6 +481,8 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
     observations = []
     source = _source_version()
     trace_storage_failed = False
+    permissions = loaded.workflow.permissions
+    pinned = suite.proposed_for is not None or permissions.feed_only
 
     def still_approved():
         # The plan includes the independent answer snapshot. Never adopt edits mid-run.
@@ -442,6 +490,10 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
             return (
                 read_bytes(suite_path) == suite_data
                 and read_bytes(candidate, MAX_SOURCE_BYTES) == candidate_data
+                and (
+                    not permissions.feed_only
+                    or listing_reads.matches(permissions.read_profile, loaded.workflow.steps[0].url)
+                )
             )
         except (OSError, ValueError):
             return False
@@ -450,7 +502,7 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
     try:
         async with asyncio.timeout(suite.wall_seconds):
             for case in suite.cases:
-                if suite.proposed_for and not still_approved():
+                if pinned and not still_approved():
                     changed = True
                     break
                 if case.skip_reason or case.blocked_reason:
@@ -493,6 +545,11 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                             if case.fixture_html is not None
                             else {}
                         ),
+                        **(
+                            {"evaluation_feed": case.feed_bytes}
+                            if case.fixture_feed is not None
+                            else {}
+                        ),
                     )
                 except asyncio.CancelledError:
                     retained = set(traces.glob("*.json")) - previous_traces
@@ -521,7 +578,7 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                 trace_path = Path(trace_path)
                 data = read_bytes(trace_path)
                 trace = WorkflowTrace.model_validate(_json(data))
-                status, reason = _score(case, trace, suite.mode)
+                status, reason = _score(case, trace, suite.mode, workflow=loaded.workflow)
                 observations.append(
                     Observation(
                         case_id=case.id,
@@ -534,6 +591,8 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                         trace_sha256=digest(data),
                     )
                 )
+                if permissions.feed_only and status == "blocked":
+                    break
     finally:
         completed = {o.case_id for o in observations}
         observations += [
@@ -547,12 +606,15 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
             for c in suite.cases
             if c.id not in completed
         ]
-        if changed or (suite.proposed_for and not still_approved()):
+        if changed or (pinned and not still_approved()):
             for observation in observations:
                 observation.status = "inconclusive"
-                observation.reason = "The draft or approved answers changed. Review and recheck."
+                observation.reason = (
+                    "The draft, profile or approved answers changed. Review and recheck."
+                )
         blockers = _coverage_blockers(loaded.workflow, suite, observations)
         report = Report(
+            verification_scope="feed_order" if permissions.feed_only else None,
             candidate_sha256=candidate_hash,
             manifest_digest=loaded.manifest_digest,
             workflow=loaded.workflow.name,
@@ -597,10 +659,14 @@ def verify_evaluation(candidate, suite_path, directory, expected_suite_sha256):
         or report.workflow != loaded.workflow.name
         or report.suite_sha256 != expected_suite_sha256
         or report.mode != suite.mode
+        or report.verification_scope
+        != ("feed_order" if loaded.workflow.permissions.feed_only else None)
     ):
         raise ValueError("This report belongs to a different candidate or test plan.")
     if [o.case_id for o in report.observations] != [c.id for c in suite.cases]:
         raise ValueError("The report must contain every planned case exactly once, in order.")
+    feed_only = loaded.workflow.permissions.feed_only
+    used_traces = set()
     for case, observation in zip(suite.cases, report.observations, strict=True):
         if observation.status != "passed":
             continue
@@ -621,6 +687,9 @@ def verify_evaluation(candidate, suite_path, directory, expected_suite_sha256):
             continue
         if not observation.trace_file or not observation.trace_sha256:
             raise ReviewRequired(f"Inconclusive. Missing trace evidence for {case.id}.")
+        if feed_only and observation.trace_file in used_traces:
+            raise ValueError("Each feed check requires a separate trace.")
+        used_traces.add(observation.trace_file)
         try:
             data = read_bytes(directory / observation.trace_file)
         except FileNotFoundError:
@@ -631,18 +700,18 @@ def verify_evaluation(candidate, suite_path, directory, expected_suite_sha256):
         if (
             trace.metadata.manifest_digest != loaded.manifest_digest
             or (
-                bool(suite.proposed_for or observation.methods)
+                bool(suite.proposed_for or observation.methods or feed_only)
                 and observation.methods != _methods(trace)
             )
             or trace.metadata.workflow_name != loaded.workflow.name
             or trace.metadata.workflow_version != loaded.workflow.version
             or trace.metadata.run_id != Path(observation.trace_file).stem
             or trace.metadata.evaluation_fixture_sha256
-            != (digest(case.fixture_html.encode()) if case.fixture_html is not None else None)
+            != evaluation_fixture_digest(case.fixture_html, case.feed_bytes)
             or trace.metadata.python_version != report.source.python
             or trace.metadata.playwright_version != report.source.playwright
             or not _exact(trace.inputs, values)
-            or _score(case, trace, suite.mode)[0] != "passed"
+            or _score(case, trace, suite.mode, workflow=loaded.workflow)[0] != "passed"
             or observation.outcome != ("outputs" if trace.status == "completed" else "error")
         ):
             raise ValueError("The trace identity, inputs or actual outcome do not match.")

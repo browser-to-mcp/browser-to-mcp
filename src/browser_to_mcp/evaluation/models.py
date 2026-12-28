@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from browser_to_mcp.jobs.models import BuildReport
+from browser_to_mcp.listing_reads import canonical
+from browser_to_mcp.listing_reads.native import MAX_BYTES as MAX_FEED_BYTES
 
 Coverage = Literal[
     "demonstration",
@@ -42,10 +44,15 @@ class Case(Closed):
     inputs: dict[str, JsonValue]
     expected: Annotated[ExpectedOutputs | ExpectedError, Field(discriminator="outcome")]
     fixture_html: Annotated[str, Field(min_length=1, max_length=65536)] | None = None
+    fixture_feed: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda v: v is None)
     required: bool = True
     skip_reason: Text | None = None
     blocked_reason: Text | None = None
     goal: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def feed_bytes(self) -> bytes | None:
+        return canonical(self.fixture_feed).encode() if self.fixture_feed is not None else None
 
     @model_validator(mode="after")
     def distinct(self):
@@ -53,6 +60,10 @@ class Case(Closed):
             raise ValueError("Coverage labels must be unique.")
         if self.skip_reason and self.blocked_reason:
             raise ValueError("Choose either skipped or blocked.")
+        if self.fixture_feed is not None and self.fixture_html is None:
+            raise ValueError("A fixture feed needs its own offline page.")
+        if self.fixture_feed is not None and len(self.feed_bytes) > MAX_FEED_BYTES:
+            raise ValueError("A feed fixture must fit within 2 MiB after JSON encoding.")
         return self
 
 
@@ -117,6 +128,9 @@ class SourceVersion(Closed):
 
 class Report(Closed):
     schema_version: Literal[1] = 1
+    verification_scope: Literal["feed_order"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     candidate_sha256: Digest
     manifest_digest: Digest
     workflow: str

@@ -21,6 +21,10 @@ __all__ = [
 ]
 
 PROFILES = (decode(files("browser_to_mcp.knowledge").joinpath("micro1.json").read_bytes()),)
+FEED_SCOPE = (
+    "Checks cover only the returned titles in feed order. Coverage remains partial. "
+    "A pass cannot establish screen order, a count of unique jobs or that every job was shown."
+)
 
 
 def lookup(page: str) -> Profile | None:
@@ -65,6 +69,7 @@ def review(workflow: Workflow) -> dict[str, object]:
     if workflow.permissions.feed_only:
         fields["feed_only"] = True
         fields["feed_notice"] = feed_notice(workflow.steps[-1].record.duplicates)
+        fields["evaluation_scope"] = FEED_SCOPE
     return fields
 
 

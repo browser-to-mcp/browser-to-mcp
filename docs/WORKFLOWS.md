@@ -465,8 +465,9 @@ cookies. Redirects and missing cross-origin permission stop the read.
 
 Check `verification.result.evidence` for `feed_order` if your output is named
 `result`. This confirms titles in the order the feed returned them. It cannot
-verify screen order, distinct job identities or full coverage. These results
-alone cannot pass the publication checks. Omit the option for normal page reads.
+verify screen order, distinct job identities or full coverage. A reviewer can
+[test and approve the titles in feed order](TOOL_LIBRARY.md#check-a-title-feed).
+The result stays partial after approval. Omit the option for normal page reads.
 
 ### Review a new listing locally
 

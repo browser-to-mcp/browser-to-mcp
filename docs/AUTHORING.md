@@ -178,7 +178,8 @@ second feed request.
 The builder normalizes spaces and keeps each title the first time it appears.
 “Designer”, “Writer”, “Designer” becomes “Designer”, “Writer”. Different jobs
 can share a title. The result is partial because screen order and full coverage
-are unverified.
+are unverified. [Check the saved draft against independent answers](TOOL_LIBRARY.md#check-a-title-feed)
+before approving that version for reuse.
 
 ## Temporary reads
 

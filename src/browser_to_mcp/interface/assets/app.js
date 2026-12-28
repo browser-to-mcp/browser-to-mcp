@@ -134,6 +134,7 @@ async function loadReview(tool, version) {
   if (review.read_profile) {
     add($('#review-data'), 'h3', 'Reviewed public listing requests');
     if (review.feed_notice) add($('#review-data'), 'p', review.feed_notice);
+    if (review.evaluation_scope) add($('#review-data'), 'p', review.evaluation_scope);
     for (const resource of review.read_profile.resources) add($('#review-data'), 'p', resource);
   }
   if (review.workflow?.http) {

@@ -177,6 +177,7 @@ export function renderFrames(parent, frames) {
 export function renderVerification(parent, reports) {
   for (const [key, report] of Object.entries(reports || {})) {
     const preview = report.stage === 'preview';
+    const feedOrder = report.evidence === 'feed_order';
     const count = report.requested_count;
     const scope = count == null ? String(report.returned) : report.returned + ' of ' + count;
     const details = [readable(key)];
@@ -184,16 +185,21 @@ export function renderVerification(parent, reports) {
     if (failedPreview)
       details.push('Preview only', 'Coverage unverified', readable(report.stop_reason));
     else if (preview) details.push('Preview only', scope + ' checked');
+    else if (feedOrder) details.push(scope + ' returned', 'Feed order only', 'Partial coverage');
     else if (report.request_satisfied == null) details.push('Coverage unverified');
     else details.push(scope + ' returned', report.request_satisfied ?
       'Requested scope verified' : 'Requested scope not reached');
     if (report.inspected != null) details.push(report.inspected + ' inspected');
-    if (report.unique_records != null) details.push(report.unique_records + ' unique');
+    if (report.unique_records != null) {
+      const unit = report.scope === 'feed' ?
+        (report.unique_records === 1 ? ' distinct title' : ' distinct titles') : ' unique';
+      details.push(report.unique_records + unit);
+    }
     if (report.valid_matches != null && report.valid_matches !== report.inspected)
       details.push(report.valid_matches + ' matching');
     if (report.conflicts) details.push('Conflicting records');
     if (report.source_exhausted === true) details.push('Source exhausted');
-    if (!preview) details.push(readable(report.stop_reason));
+    if (!preview && !feedOrder) details.push(readable(report.stop_reason));
     details.push(readable(report.method), report.duration_seconds.toFixed(2) + ' s');
     const verified = preview ? !failedPreview : report.request_satisfied;
     add(parent, 'p', details.join(' · '), verified ? 'summary' : 'warning');
@@ -229,6 +235,8 @@ export function renderResult(parent, op) {
   renderRecovery(parent, result.recovery);
   renderVerification(parent, result.verification);
   if (result.report) {
+    if (result.report.verification_scope === 'feed_order')
+      add(parent, 'p', 'Checks cover titles in feed order only. Coverage is partial.', 'warning');
     add(parent, 'p', result.report.eligible ? 'Evaluation passed. Review before publishing.' :
       'Evaluation did not pass. Check the results before trying again.');
   }

@@ -134,6 +134,9 @@ class JobContext:
         boundary = BrowserBoundary(
             domains,
             document_only=document is not None,
+            static_prefix=bool(
+                document and job.get("temporary") and job.get("retrieval") and not task.details
+            ),
             initial_list=InitialList.for_job(job, task) if observe_listing else None,
             listing=listing,
             frame_stage=stage if observe_listing else None,
@@ -153,7 +156,7 @@ class JobContext:
             and not task.paging_mode
         ):
             frames = boundary.frames
-            frames.allow_prefix = True
+            frames.allow_prefix = not frames.static_prefix
             for notice in job.get("frames", []):
                 if notice.get("coverage") == "pending":
                     frames.partial = True

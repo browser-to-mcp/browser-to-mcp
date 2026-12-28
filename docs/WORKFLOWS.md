@@ -546,6 +546,12 @@ site. The engine checks where each frame sits. A separate chat widget can
 stay blocked while the listing runs. A hidden frame inside the rows can
 still affect the answer. Blank frames get a short wait and another check.
 
+For a disposable HTML-only listing, the engine can keep rows that appear
+before a single visible inline frame (`srcdoc`). Every selected row must
+come before the frame in the page structure and sit entirely above it on
+screen. The result is marked partial. The engine never reads the frame or
+uses a blocked frame to conclude that a listing is empty.
+
 If a public frame contains results, review its exact location once. Put
 `frame_reads` on the task, or under `permissions` in the saved workflow.
 For example, this lets the listing read one embedded job board.

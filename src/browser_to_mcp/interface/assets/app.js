@@ -133,6 +133,7 @@ async function loadReview(tool, version) {
   }
   if (review.read_profile) {
     add($('#review-data'), 'h3', 'Reviewed public listing requests');
+    if (review.feed_notice) add($('#review-data'), 'p', review.feed_notice);
     for (const resource of review.read_profile.resources) add($('#review-data'), 'p', resource);
   }
   if (review.workflow?.http) {
@@ -511,6 +512,15 @@ $('#all-runs').addEventListener('click', () => show('runs'));
 $('#add-input').addEventListener('click', () => row('input'));
 $('#add-field').addEventListener('click', () => row('field'));
 row('field');
+const feedOnly = $('#task-form [name=feed_only]');
+const pageOptions = $('#page-options');
+function updateReadMode() {
+  pageOptions.disabled = feedOnly.checked;
+  pageOptions.hidden = feedOnly.checked;
+  $('#feed-hint').hidden = !feedOnly.checked;
+}
+feedOnly.addEventListener('change', updateReadMode);
+updateReadMode();
 const maxItems = $('#task-form [name=max_items]');
 const maxPages = $('#task-form [name=max_pages]');
 let userSetMaxItems = false;
@@ -524,13 +534,14 @@ maxPages.addEventListener('input', () => {
 $('#task-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {
-    const f = new FormData(event.target),
-      mode = f.get('generation');
-    const task = {
-      name: f.get('name'),
-      start_url: f.get('start_url'),
-      description: f.get('description'),
-      allowed_domains: f.get('domains').split(',').map(s => s.trim()).filter(Boolean),
+    const f = new FormData(event.target);
+    const mode = feedOnly.checked ? 'client' : f.get('generation');
+    const options = feedOnly.checked ? {
+      feed_only: true,
+      shape: 'array',
+      inputs: {},
+      fields: {title: {description: 'Listing title'}}
+    } : {
       inputs: rows('#input-rows', true),
       fields: rows('#field-rows', false),
       shape: f.get('shape') || null,
@@ -538,6 +549,13 @@ $('#task-form').addEventListener('submit', event => {
       max_items: Number(f.get('max_items')),
       max_pages: Number(f.get('max_pages')),
       allow_empty: f.has('allow_empty')
+    };
+    const task = {
+      name: f.get('name'),
+      start_url: f.get('start_url'),
+      description: f.get('description'),
+      allowed_domains: f.get('domains').split(',').map(s => s.trim()).filter(Boolean),
+      ...options
     };
     if (f.has('caller_page_limit')) task.max_pages_input = 'max_pages';
     const budgets = {};

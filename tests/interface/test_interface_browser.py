@@ -89,6 +89,56 @@ def test_run_form_omits_optional_page_limit_and_accepts_explicit_override(tmp_pa
         asyncio.run(exercise(server))
 
 
+def test_title_feed_form_uses_only_the_approved_page_and_one_title_field(tmp_path):
+    async def exercise(server):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page()
+            submitted = []
+
+            async def api(route):
+                request = route.request.post_data_json
+                if request["operation"] == "start":
+                    submitted.append(request["arguments"])
+                    await route.fulfill(json={"id": "draft"})
+                else:
+                    await route.fallback()
+
+            await page.route("**/api", api)
+            await page.goto(server.url)
+            await page.get_by_role("button", name="New task", exact=True).click()
+            await page.get_by_label("Tool name", exact=True).fill("list_titles")
+            await page.get_by_label("Starting URL", exact=True).fill("https://jobs.example.test/")
+            await page.get_by_label("What should the tool do?").fill("Read distinct job titles")
+            await page.get_by_label("Allowed website hostnames").fill("jobs.example.test")
+            feed = page.get_by_label("Read distinct titles from a reviewed feed")
+            await expect(feed).not_to_be_checked()
+            await page.get_by_label("Maximum pages").fill("3")
+            await page.get_by_label("Creation mode").select_option("provider")
+            await feed.check()
+            await expect(page.locator("#page-options")).to_be_hidden()
+            await feed.uncheck()
+            await expect(page.get_by_label("Maximum pages")).to_have_value("3")
+            await feed.check()
+            await page.get_by_role("button", name="Start build").click()
+            await until(lambda: submitted)
+            assert submitted[0]["generation"] == "client"
+            assert submitted[0]["task"] == {
+                "name": "list_titles",
+                "description": "Read distinct job titles",
+                "start_url": "https://jobs.example.test/",
+                "allowed_domains": ["jobs.example.test"],
+                "feed_only": True,
+                "shape": "array",
+                "inputs": {},
+                "fields": {"title": {"description": "Listing title"}},
+            }
+            await browser.close()
+
+    with interface(tmp_path) as (_, server):
+        asyncio.run(exercise(server))
+
+
 def test_library_filters_and_results_keep_web_content_inert(tmp_path):
     title = "<strong>Untrusted product</strong>"
     record = {"name": title, "price": 0, "available": False}

@@ -97,12 +97,7 @@ def enable(args: Namespace) -> dict:
     }
     if workflow.permissions.static_only:
         preview["static_only"] = True
-    if workflow.permissions.read_profile:
-        preview["read_profile"] = listing_reads.describe(
-            workflow.permissions.read_profile, workflow.steps[0].url
-        )
-    if workflow.permissions.feed_only:
-        preview["feed_only"] = True
+    preview.update(listing_reads.review(workflow))
     if workflow.http_listing:
         preview["http"] = workflow.http.model_dump()
         preview["outputs"] = workflow.model_dump()["outputs"]

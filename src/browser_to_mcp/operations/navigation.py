@@ -38,4 +38,7 @@ async def navigate(
         if boundary is None:
             raise PagingPermissionError(f"steps.{step.id}", "Collection needs a protected browser.")
         boundary.expect_document(url)
+    native = boundary.native_listing if boundary and workflow.permissions.feed_only else None
+    if native:
+        return await native.goto(page, url, step.timeout_seconds * 1000)
     return await page.goto(url, wait_until="domcontentloaded", timeout=step.timeout_seconds * 1000)

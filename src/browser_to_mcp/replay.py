@@ -85,6 +85,8 @@ from browser_to_mcp.verification.completeness import (
     replay_reports,
 )
 
+RUNTIME_VIOLATIONS = {"network_error", "page_check_timeout", "page_check_failed"}
+
 
 class ExecutionFailureCategory(StrEnum):
     """Stable failures surfaced by replay without changing workflow validation errors."""
@@ -219,6 +221,7 @@ class PlaywrightReplayEngine:
         self._stage = "preview" if draft_preview else "execution"
         self.overall_timeout_seconds = overall_timeout_seconds
         self._playwright_factory = playwright_factory or async_playwright
+        self.feed_transport = None
 
     async def run(
         self,
@@ -457,6 +460,8 @@ class PlaywrightReplayEngine:
                 resource_hosts=tuple(workflow.permissions.resource_hosts),
                 frame_reads=tuple(workflow.permissions.frame_reads),
             )
+            if boundary.feed_only:
+                self.feed_transport = "chromium" if boundary.native_listing else "isolated_http"
             context = await session.context(boundary)
             page = await context.new_page()
             try:
@@ -696,6 +701,8 @@ async def replay_workflow(
     browser_version = "unknown"
     usage = None
 
+    engine = None
+
     def save_failure(error: WorkflowExecutionError, *, cancelled=False):
         error.verification = failed_reports(
             loaded.workflow,
@@ -722,6 +729,7 @@ async def replay_workflow(
             error=error,
             verification=error.verification,
             usage=usage,
+            feed_transport=getattr(engine, "feed_transport", None),
         )
 
     try:
@@ -803,6 +811,7 @@ async def replay_workflow(
         attempts=attempts,
         verification=verification,
         usage=usage,
+        feed_transport=getattr(engine, "feed_transport", None),
     )
     return ReplayResult(
         verification=verification,
@@ -834,6 +843,7 @@ def _persist_trace(
     attempts: tuple[TraceAttempt, ...] = (),
     evaluation_fixture_sha256: str | None = None,
     verification: dict[str, Verification] | None = None,
+    feed_transport: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Return a saved trace path or a safe diagnostic for storage failure."""
 
@@ -857,6 +867,7 @@ def _persist_trace(
         status=TraceStatus.FAILED if error else TraceStatus.COMPLETED,
         metadata=TraceMetadata(
             usage=usage,
+            feed_transport=feed_transport,
             evaluation_fixture_sha256=evaluation_fixture_sha256,
             run_id=run_id,
             started_at=started_at_utc,
@@ -1105,7 +1116,7 @@ async def execute_steps(
             if violation:
                 category = (
                     ExecutionFailureCategory.RUNTIME
-                    if violation.code == "network_error"
+                    if violation.code in RUNTIME_VIOLATIONS
                     else ExecutionFailureCategory.PERMISSION
                 )
                 message = violation.message
@@ -1170,7 +1181,7 @@ def _check_boundary(boundary: BrowserBoundary | None, step_id: str) -> None:
     if violation:
         raise WorkflowExecutionError(
             ExecutionFailureCategory.RUNTIME
-            if violation.code == "network_error"
+            if violation.code in RUNTIME_VIOLATIONS
             else ExecutionFailureCategory.PERMISSION,
             f"steps.{step_id}",
             violation.message,

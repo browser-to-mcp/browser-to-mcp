@@ -845,7 +845,11 @@ def test_feed_only_closes_isolated_client(board, monkeypatch, case):
     reads = listing_reads.start_session(site.rule.key, site.rule.page, factory, 1)
     boundary = BrowserBoundary(["127.0.0.1"], reads=reads, feed_only=True)
     boundary.access.document(200)
-    boundary.page = Mock(url=site.rule.page, evaluate=AsyncMock(return_value={}))
+    from browser_to_mcp.access.detection import SIGNAL_KEYS
+
+    boundary.page = Mock(
+        url=site.rule.page, evaluate=AsyncMock(return_value=dict.fromkeys(SIGNAL_KEYS, False))
+    )
     boundary.page.is_closed.return_value = False
     boundary.page.locator.return_value.count = AsyncMock(return_value=0)
     if case == "revoked":

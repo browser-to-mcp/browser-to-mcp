@@ -134,6 +134,9 @@ class TraceMetadata(BaseModel):
     browser_name: str
     browser_version: str
     platform: str
+    feed_transport: Literal["chromium", "isolated_http"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     publication: dict[str, str | int] | None = None
     usage: ReplayUsage | None = Field(default=None, exclude_if=lambda value: value is None)
     evaluation_fixture_sha256: str | None = None

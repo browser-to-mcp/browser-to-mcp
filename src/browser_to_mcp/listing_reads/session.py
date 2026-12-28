@@ -1,9 +1,11 @@
 """Per-document state for Playwright subrequests on reviewed public listings."""
 
+import asyncio
 from hashlib import sha256
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from browser_to_mcp import listing_reads
 from browser_to_mcp.access.detection import Event
@@ -12,6 +14,28 @@ from browser_to_mcp.policy.requests import refusal
 from browser_to_mcp.resources import listing_resource
 
 from .contracts import Profile
+
+PAGE_CHECK_SECONDS = 3
+RESTRICTED = 'input[type=password], meta[http-equiv="refresh" i]'
+
+
+async def _page_check(boundary, page, expected_url: str) -> str | None:
+    """Verify one document before spending a request or opening a feed client."""
+    navigation = boundary.access
+    try:
+        async with asyncio.timeout(PAGE_CHECK_SECONDS):
+            if not await navigation.inspect(page, strict=True):
+                return "restricted_page" if boundary.access_stop else "page_check_failed"
+            count = await page.locator(RESTRICTED).count()
+    except (TimeoutError, PlaywrightTimeout):
+        return "page_check_timeout"
+    except PlaywrightError:
+        return "page_check_failed"
+    if navigation is not boundary.access or page is not boundary.page or page.url != expected_url:
+        return "blocked_navigation"
+    if type(count) is not int or count < 0:
+        return "page_check_failed"
+    return "restricted_page" if count or boundary.access_stop else None
 
 
 class ListingSession:
@@ -91,6 +115,7 @@ class ListingSession:
     async def read_titles(self, boundary):
         """Read one reviewed feed privately, without giving the page its response."""
         page = boundary.page
+        navigation = boundary.access
         try:
             if (
                 not boundary.feed_only
@@ -101,9 +126,10 @@ class ListingSession:
                 or len(self.profile.requests) != 1
                 or self.profile.requests[0].method != "GET"
                 or boundary.access.status != 200
-                or not await boundary.access.inspect(page)
-                or await page.locator('input[type=password], meta[http-equiv="refresh" i]').count()
             ):
+                raise ValueError("Feed unavailable")
+            if code := await _page_check(boundary, page, self.profile.page):
+                boundary.deny(code)
                 raise ValueError("Feed unavailable")
             self.pending = True
             if boundary.requests_left is not None:
@@ -112,8 +138,21 @@ class ListingSession:
                     raise ValueError("Request limit reached")
                 boundary.requests_left -= 1
             read = self.profile.requests[0]
-            await self._send(None, boundary, read.url, read=read)
-            if not self.titles or self.pending or page.url != self.profile.page:
+            if boundary.native_listing:
+                await boundary.native_listing.read()
+            else:
+                await self._send(None, boundary, read.url, read=read)
+            if code := await _page_check(boundary, page, self.profile.page):
+                boundary.deny(code)
+                raise ValueError("Final page check failed")
+            if (
+                not self.titles
+                or self.pending
+                or boundary.failure
+                or boundary.closing
+                or boundary.access is not navigation
+                or not listing_reads.matches(self.profile.key, self.profile.page)
+            ):
                 raise ValueError("Unverified listing")
             return [{"title": title} for title in self.titles]
         except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):

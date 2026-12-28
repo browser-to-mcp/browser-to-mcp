@@ -248,6 +248,8 @@ def failed_reports(workflow, inputs, error, seconds, *, preview=False, cancelled
         action_id = step.id
         if workflow.inventory:
             scope, action_id = "inventory", workflow.steps[-1].id
+        elif workflow.permissions.feed_only:
+            scope = "feed"
         action = next((a for a in error.actions if a.step_id == action_id), None)
         inspected = None
         if action and action.pages:

@@ -134,7 +134,7 @@ class TraceMetadata(BaseModel):
     browser_name: str
     browser_version: str
     platform: str
-    feed_transport: Literal["chromium", "isolated_http"] | None = Field(
+    feed_transport: Literal["chromium", "isolated_http", "fixture"] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
     publication: dict[str, str | int] | None = None

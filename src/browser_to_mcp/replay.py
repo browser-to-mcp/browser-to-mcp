@@ -38,6 +38,8 @@ from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.http_lookup.client import LookupError
 from browser_to_mcp.http_lookup.lookup import lookup
+from browser_to_mcp.listing_reads.native import MAX_BYTES as MAX_FEED_BYTES
+from browser_to_mcp.listing_reads.session import EmptyFeed
 from browser_to_mcp.loader import LoadedWorkflow, Publication
 from browser_to_mcp.models import (
     OutputValue,
@@ -213,11 +215,13 @@ class PlaywrightReplayEngine:
         evaluation_html: str | None = None,
         draft_preview: bool = False,
         publication: Publication | None = None,
+        evaluation_feed: bytes | None = None,
     ) -> None:
         self._publication = publication
         if overall_timeout_seconds <= 0:
             raise ValueError("overall_timeout_seconds must be positive.")
         self._evaluation_html = evaluation_html
+        self._evaluation_feed = evaluation_feed
         self._stage = "preview" if draft_preview else "execution"
         self.overall_timeout_seconds = overall_timeout_seconds
         self._playwright_factory = playwright_factory or async_playwright
@@ -232,6 +236,15 @@ class PlaywrightReplayEngine:
         """Bound the complete run while allowing cancellation to clean up normally."""
 
         validate_workflow_policy(workflow)
+        _check_feed_fixture(self._evaluation_html, self._evaluation_feed)
+        if self._evaluation_html is not None and (
+            workflow.permissions.feed_only != (self._evaluation_feed is not None)
+        ):
+            raise WorkflowExecutionError(
+                ExecutionFailureCategory.INPUT,
+                "inputs",
+                "Supply a feed fixture only for feed-only workflows, alongside the page fixture.",
+            )
         if workflow.http_listing and (inputs or self._evaluation_html is not None):
             raise WorkflowExecutionError(
                 ExecutionFailureCategory.INPUT,
@@ -421,7 +434,6 @@ class PlaywrightReplayEngine:
                 if (
                     workflow.permissions.frame_reads
                     or workflow.details
-                    or workflow.permissions.feed_only
                     or (len(workflow.steps) != 2 and not workflow.inventory)
                     or workflow.steps[0].action != StepAction.GOTO
                     or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
@@ -434,7 +446,9 @@ class PlaywrightReplayEngine:
                     self._evaluation_html,
                 )
             reads = None
-            if workflow.permissions.read_profile and evaluation_page is None:
+            if workflow.permissions.read_profile and (
+                evaluation_page is None or self._evaluation_feed is not None
+            ):
                 paging = workflow.steps[-1].paging
                 batches = (
                     inputs.get(paging.max_pages_input, paging.max_pages)
@@ -444,12 +458,13 @@ class PlaywrightReplayEngine:
                 reads = listing_reads.start_session(
                     workflow.permissions.read_profile,
                     workflow.steps[0].url,
-                    session.playwright.request,
+                    session.playwright.request if evaluation_page is None else None,
                     batches,
                 )
             boundary = BrowserBoundary(
                 workflow.permissions.allowed_domains,
                 evaluation_page=evaluation_page,
+                evaluation_feed=self._evaluation_feed,
                 document_only=workflow.static_listing,
                 requests_left=MAX_WEB_REQUESTS - 1 if workflow.http else None,
                 reads=reads,
@@ -460,7 +475,9 @@ class PlaywrightReplayEngine:
                 resource_hosts=tuple(workflow.permissions.resource_hosts),
                 frame_reads=tuple(workflow.permissions.frame_reads),
             )
-            if boundary.feed_only:
+            if self._evaluation_feed is not None:
+                self.feed_transport = "fixture"
+            elif boundary.feed_only:
                 self.feed_transport = "chromium" if boundary.native_listing else "isolated_http"
             context = await session.context(boundary)
             page = await context.new_page()
@@ -673,6 +690,37 @@ def _parse_input_value(name: str, value: str, definition: WorkflowInput) -> obje
     )
 
 
+def _check_feed_fixture(html: str | None, feed: bytes | None) -> None:
+    if feed is not None and (
+        not isinstance(html, str)
+        or not html
+        or not isinstance(feed, bytes)
+        or len(feed) > MAX_FEED_BYTES
+    ):
+        raise WorkflowExecutionError(
+            ExecutionFailureCategory.INPUT,
+            "inputs",
+            "A feed fixture needs a page and at most 2 MiB of JSON bytes.",
+        )
+
+
+def evaluation_fixture_digest(html: str | None, feed: bytes | None) -> str | None:
+    """Bind the exact fixture bytes to the trace, keeping legacy HTML digests intact."""
+    _check_feed_fixture(html, feed)
+    if html is None:
+        return None
+    markup = html.encode()
+    digest = hashlib.sha256()
+    if feed is not None:
+        # The prefix cannot occur in UTF-8 HTML. Length framing separates the two inputs.
+        digest.update(b"\xffbrowser-to-mcp/feed-fixture/v1\0")
+        digest.update(len(markup).to_bytes(8, "big"))
+    digest.update(markup)
+    if feed is not None:
+        digest.update(feed)
+    return "sha256:" + digest.hexdigest()
+
+
 async def replay_workflow(
     loaded: LoadedWorkflow,
     input_pairs: list[str],
@@ -680,16 +728,13 @@ async def replay_workflow(
     timeout_seconds: int = 300,
     *,
     evaluation_html: str | None = None,
+    evaluation_feed: bytes | None = None,
     draft_preview: bool = False,
 ) -> ReplayResult:
     """Replay a workflow and optionally persist a redacted provenance trace."""
 
     validate_workflow_policy(loaded.workflow)
-    fixture_hash = (
-        "sha256:" + hashlib.sha256(evaluation_html.encode()).hexdigest()
-        if evaluation_html is not None
-        else None
-    )
+    fixture_hash = evaluation_fixture_digest(evaluation_html, evaluation_feed)
     run_id = uuid4().hex
     started_at = monotonic()
     started_at_utc = datetime.now(UTC)
@@ -739,6 +784,7 @@ async def replay_workflow(
             **({"publication": loaded.publication} if loaded.workflow.resumable else {}),
             **({"draft_preview": True} if draft_preview else {}),
             **({"evaluation_html": evaluation_html} if evaluation_html is not None else {}),
+            **({"evaluation_feed": evaluation_feed} if evaluation_feed is not None else {}),
         )
         with measure_usage() as usage:
             engine_result = await engine.run(
@@ -1149,6 +1195,7 @@ async def execute_steps(
                         output_key=output_key,
                         duration_seconds=monotonic() - step_started_at,
                         pages=tuple(page_evidence),
+                        rows_read=0 if isinstance(error, EmptyFeed) else None,
                     ),
                 ),
             ) from error

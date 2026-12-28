@@ -50,6 +50,9 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
     task = store.read_task(job)
     if task.shape is None:
         return "output_shape", "generate"
+    if task.feed_only:
+        # The reviewed profile fully defines this plan. No DOM discovery or model call.
+        return await _check_plan(context, job, task, None)
     client = job.get("generation", "provider") == "client"
     if not client:
         provider = provider or provider_from_environment()
@@ -89,7 +92,7 @@ async def generate_phase(context, job, *, provider: DraftProvider | None = None)
         if direct:
             task_context["browser_seconds"] = monotonic() - browser_started
             return await _check_plan(
-                context, job, task_context, json.dumps(direct), browser=browser
+                context, job, task, json.dumps(direct), saved=task_context, browser=browser
             )
     if client:
         store.save_context(
@@ -204,13 +207,15 @@ async def check_client_proposal(context, job):
     store, job_id = context.store, context.job_id
     saved = json.loads(store.read_artifact(job_id, "context"))
     proposal = store.read_artifact(job_id, "proposal").decode()
-    return await _check_plan(context, job, saved, proposal)
-
-
-async def _check_plan(context, job, saved, proposal, *, browser=None):
-    store, job_id = context.store, context.job_id
     task, _ = check_task(saved["task"])
+    return await _check_plan(context, job, task, proposal, saved=saved)
+
+
+async def _check_plan(context, job, task, proposal, *, saved=None, browser=None):
+    store, job_id = context.store, context.job_id
     loaded, data = make_candidate(task, proposal, static_only=static_retrieval(job))
+    engine = task.feed_only or browser is not None
+    observation = saved["untrusted_page"] if saved else {}
     store.set_stage(job_id, "check_draft")
     started = monotonic()
     temporary = job.get("temporary", False)
@@ -221,10 +226,12 @@ async def _check_plan(context, job, saved, proposal, *, browser=None):
             task,
             loaded,
             data,
-            saved["untrusted_page"],
+            observation,
             browser=browser,
         )
     except JobError as error:
+        if task.feed_only:
+            raise
         fresh = await _reobserve(context, task, error, loaded.manifest_digest)
         saved.update(proposal_context(task, fresh, static=static_read(job)))
         saved["previous_failure"] = error.reason
@@ -234,14 +241,14 @@ async def _check_plan(context, job, saved, proposal, *, browser=None):
     store.record_report(
         job_id,
         BuildReport(
-            strategy=saved.get("strategy"),
-            provider="engine" if browser else "mcp_client",
-            prompt_tokens=0 if browser else None,
-            completion_tokens=0 if browser else None,
-            model_seconds=0 if browser else None,
-            api_cost_microusd=0 if browser else None,
-            cost_basis="local_no_api" if browser else "external_client",
-            browser_seconds=saved["browser_seconds"] + monotonic() - started,
+            strategy=saved.get("strategy") if saved else None,
+            provider="engine" if engine else "mcp_client",
+            prompt_tokens=0 if engine else None,
+            completion_tokens=0 if engine else None,
+            model_seconds=0 if engine else None,
+            api_cost_microusd=0 if engine else None,
+            cost_basis="local_no_api" if engine else "external_client",
+            browser_seconds=(saved["browser_seconds"] if saved else 0) + monotonic() - started,
             checks=checks,
             verification=verification,
         ),
@@ -251,7 +258,7 @@ async def _check_plan(context, job, saved, proposal, *, browser=None):
         browser = await context.browser()
         try:
             execution = await browser.retrieve(
-                loaded.workflow, request, saved["untrusted_page"].get("sampled_groups")
+                loaded.workflow, request, observation.get("sampled_groups")
             )
         except (TimeoutError, PlaywrightTimeoutError):
             raise JobError("page_timeout") from None

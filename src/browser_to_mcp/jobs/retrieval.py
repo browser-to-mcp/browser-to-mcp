@@ -29,6 +29,7 @@ def prepare_listing(task, generation: str, request: Retrieval):
         request.count
         and task.get("unique_by")
         and not request.static_only
+        and not task.get("feed_only")
         and "paging_mode" not in task
         and "max_pages" not in task
         and not task.get("frame_reads")
@@ -84,7 +85,12 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
     step = workflow.steps[-1]
     output = step.record.listing_output(workflow.outputs[step.id])
     evidence = []
-    if step.paging:
+    if workflow.permissions.feed_only:
+        # Revalidate this document and the one approved response. Never send a second GET.
+        rows = await boundary.reads.verified_titles(boundary)
+        inspected = len(rows)
+        reason = "feed_only"
+    elif step.paging:
         job = context.store.internal(context.job_id)
         remaining = job["budgets"]["browser_actions"] - job["usage"]["browser_actions"]
         limit = min(step.paging.max_pages, remaining + 1) if count else 1
@@ -131,7 +137,8 @@ async def execute_listing(page, workflow, *, count, boundary, check_boundary, gr
         unique = len(result)
         if count and len(result) >= count:
             result = result[:count]
-            reason = "requested_count"
+            if not workflow.permissions.feed_only:
+                reason = "requested_count"
 
     if workflow.details:
         try:

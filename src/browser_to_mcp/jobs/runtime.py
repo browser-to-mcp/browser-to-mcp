@@ -8,7 +8,6 @@ from contextlib import AsyncExitStack
 from time import monotonic
 from urllib.parse import urljoin
 
-from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
 from browser_to_mcp import listing_reads
@@ -19,7 +18,6 @@ from browser_to_mcp.browser_policy import BrowserBoundary
 from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.observation.dom import MAX_BYTES, observe
-from browser_to_mcp.observation.frames import FrameBlocked
 from browser_to_mcp.observation.network import dependencies
 from browser_to_mcp.observation.shadow_dom import snapshot_script
 from browser_to_mcp.operations.details import detail_document, enrich, permitted
@@ -89,10 +87,12 @@ class JobContext:
         observe_listing = False
         listing = False
         reads = None
+        feed_only = False
         resources = ()
         frame_reads = ()
         if job["kind"] == "generate_workflow":
             task = self.store.read_task(job)
+            feed_only = task.feed_only
             domains = task.allowed_domains
             observe_listing = task.shape == "array" and not task.inventory
             listing = observe_listing and task.max_pages == 1
@@ -126,11 +126,14 @@ class JobContext:
             batches = 1
             if job["phase"] == "check_proposal" and job.get("retrieval", {}).get("count"):
                 batches = task.max_pages
-            reads = listing_reads.start_session(
-                task.read_profile, task.start_url, session.playwright.request, batches
-            )
+            try:
+                reads = listing_reads.start_session(
+                    task.read_profile, task.start_url, session.playwright.request, batches
+                )
+            except ValueError:
+                raise JobError("invalid_feed_task" if feed_only else "invalid_task") from None
             listing = True
-        stage = "preview" if job["phase"] == "check_proposal" else "inspection"
+        stage = "preview" if feed_only or job["phase"] == "check_proposal" else "inspection"
         boundary = BrowserBoundary(
             domains,
             document_only=document is not None,
@@ -146,6 +149,7 @@ class JobContext:
             frame_reads=frame_reads,
             charge_frame=lambda: self.store.reserve(self.job_id, browser_actions=1),
             reads=reads,
+            feed_only=feed_only,
         )
         if (
             boundary.frames
@@ -255,7 +259,9 @@ class JobBrowser:
             result = await cancellable_page_operation(self._page, operation())
             await self._boundary.check_blocked_frames()
             await self._boundary.check_access()
-        except (PlaywrightError, JobError, FrameBlocked, OutputValidationError, TimeoutError):
+        except Exception:
+            # A refusal can surface as a navigation or parsing error. Prefer the recorded
+            # policy failure, otherwise propagate the original exception unchanged.
             await self._boundary.check_access()
             self._check_boundary()
             raise
@@ -287,7 +293,7 @@ class JobBrowser:
             self._boundary.expect_document(url)
 
         async def navigate():
-            if self._static and self._boundary.native_listing:
+            if self._boundary.native_listing:
                 return await self._boundary.native_listing.goto(self._page, url, 30000)
             response = await self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
             if self.initial_list and not await self._boundary.initial_list.styles_ready(self._page):
@@ -381,17 +387,21 @@ class JobBrowser:
         frames = self._boundary.frames
         if frames:
             frames.stage = "preview"
-        raw = await self._call(
-            lambda: extract_records(
-                self._page,
-                step,
-                definition,
-                sampled_groups=sampled_groups,
-                frames=frames,
-                initial=self._boundary.initial_list,
-            )
-        )
         reads = self._boundary.reads
+        if workflow.permissions.feed_only:
+            async with asyncio.timeout(step.timeout_seconds):
+                raw = await self._call(lambda: reads.read_titles(self._boundary))
+        else:
+            raw = await self._call(
+                lambda: extract_records(
+                    self._page,
+                    step,
+                    definition,
+                    sampled_groups=sampled_groups,
+                    frames=frames,
+                    initial=self._boundary.initial_list,
+                )
+            )
         if reads and not reads.covers(
             raw, step.record.fields, prefix=bool(step.paging and len(raw) == definition.max_items)
         ):

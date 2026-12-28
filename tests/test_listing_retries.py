@@ -140,6 +140,38 @@ def test_one_recheck_after_empty_403_even_if_the_next_error_is_transient(listing
     assert boundary.requests_left == 1
 
 
+@pytest.mark.parametrize(
+    ("statuses", "headers", "body", "reason"),
+    [
+        ([403], {}, b"PRIVATE", "403 response was not empty"),
+        ([403], {"set-cookie": "PRIVATE"}, b"", "response headers prevent retry"),
+        ([403, 403], {}, b"", "a 403 after a retry is final"),
+        ([502, 403], {}, b"", "a 403 after a retry is final"),
+        ([502, 503, 403], {}, b"", "a 403 after a retry is final"),
+    ],
+)
+@pytest.mark.parametrize("target", ["page", "feed"])
+def test_denied_read_reports_attempts_without_response_data(
+    listing, statuses, headers, body, reason, target
+):
+    boundary, _ = listing
+    responses = [reply(status) for status in statuses]
+    responses[-1].headers = headers
+    responses[-1].body.return_value = body
+    send = AsyncMock(side_effect=responses)
+    url = boundary.page.url if target == "feed" else None
+    response = asyncio.run(transport.fetch_public(boundary, send, timeout_ms=30000, page_url=url))
+    if target == "feed":
+        boundary.access.document(200)
+        boundary.access.dependency("https://data.example.org/PRIVATE", response.status)
+    else:
+        boundary.access.document(response.status)
+    message = boundary.diagnostic().explain("failed")
+    assert send.await_count == len(statuses)
+    assert f"{target} attempts={len(statuses)}, retries={len(statuses) - 1}" in message
+    assert reason in message and "PRIVATE" not in message
+
+
 def test_profile_removed_before_retry(listing, monkeypatch):
     boundary, sleep = listing
     rule = SimpleNamespace(key="example", page=boundary.page.url)

@@ -16,7 +16,7 @@ class Verification(BaseModel):
         default_factory=list, max_length=MAX_FRAMES, exclude_if=lambda items: not items
     )
     stage: Literal["preview", "execution"]
-    scope: Literal["first_page", "count", "pages", "inventory", "item"]
+    scope: Literal["first_page", "count", "pages", "inventory", "item", "feed"]
     requested_count: int | None = Field(default=None, ge=1)
     page_limit: int | None = Field(default=None, ge=1)
     inspected: int | None = Field(default=None, ge=0)
@@ -27,6 +27,7 @@ class Verification(BaseModel):
     stop_reason: Literal[
         "preview",
         "first_page",
+        "feed_only",
         "end",
         "requested_count",
         "page_limit",
@@ -45,6 +46,7 @@ class Verification(BaseModel):
         "preview_only",
         "empty_marker",
         "validated_rows",
+        "feed_order",
         "end_marker",
         "reviewed_count",
         "limit",
@@ -119,6 +121,8 @@ def listing_report(
     exhausted = reason == "end"
     if preview:
         evidence, satisfied, exhausted = "preview_only", None, None
+    elif reason == "feed_only":
+        scope, evidence, satisfied, exhausted = "feed", "feed_order", False, None
     elif reason == "blocked":
         evidence, satisfied, exhausted = "validated_rows", False, None
     elif reason == "record_limit":
@@ -189,6 +193,8 @@ def replay_reports(
         count = 1 if item else len(records)
         inspected = action.rows_read if action and action.rows_read is not None else count
         reason = "item" if item else "first_page"
+        if workflow.permissions.feed_only:
+            reason = "feed_only"
         unique = count if step.record.duplicates != "keep" else None
         if step.paging:
             reason = outputs[step.paging.status_output]["stop_reason"]

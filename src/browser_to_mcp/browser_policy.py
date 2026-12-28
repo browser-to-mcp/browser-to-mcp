@@ -220,6 +220,7 @@ class BrowserBoundary:
         frame_stage: str | None = None,
         access_stage: str | None = None,
         reads=None,
+        feed_only: bool = False,
         frame_reads=(),
         charge_frame=None,
         requests_left: int | None = None,
@@ -231,6 +232,7 @@ class BrowserBoundary:
         self._document_only = document_only
         self.initial_list = initial_list
         self.reads = reads if not document_only and evaluation_page is None else None
+        self.feed_only = feed_only
         self._listing = listing and not document_only and evaluation_page is None
         static_prefix = static_prefix and document_only and not frame_reads
         self.frames = (
@@ -303,7 +305,7 @@ class BrowserBoundary:
         options = {}
         if self._evaluation_page is not None:
             options = {"java_script_enabled": False, "offline": True}
-        elif self._document_only:
+        elif self._document_only or self.feed_only:
             options = {"java_script_enabled": False}
         context = await browser.new_context(
             accept_downloads=False,
@@ -555,6 +557,8 @@ class BrowserBoundary:
             if violation and not self.reads and safe_url(request.url):
                 navigation.refused_method(request.method, request.url)
             if self.reads and not request.is_navigation_request():
+                if self.feed_only:
+                    return await route.abort()
                 if not safe_url(request.url):
                     self.deny("unsafe_url")
                     return await route.abort()
@@ -649,6 +653,13 @@ class BrowserBoundary:
                 # Capture before releasing bytes to Chromium. Even an interrupted
                 # goto cannot turn a denied document into a frame failure.
                 self._main_response(navigation, response.status)
+                if self.feed_only and (
+                    response.status != 200
+                    or {"refresh", "cf-mitigated", "www-authenticate"} & response.headers.keys()
+                    or response.headers.get("content-type", "").split(";")[0].strip().lower()
+                    != "text/html"
+                ):
+                    self.deny("listing_response")
             elif response.status >= 400:
                 navigation.events.append(Event("asset", response.status))
                 if response.status in RESTRICTED or response.status == 407:
@@ -691,7 +702,7 @@ class BrowserBoundary:
                 policy = "frame-src 'none'; object-src 'none'"
                 if self._listing:
                     policy += "; worker-src 'none'"
-                if self._document_only:
+                if self._document_only or self.feed_only:
                     headers.pop("link", None)
                     styles = "'unsafe-inline'"
                     if self.initial_list and self.initial_list.observed:

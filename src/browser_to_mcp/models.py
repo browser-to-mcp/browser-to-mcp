@@ -108,6 +108,7 @@ class Permissions(StrictModel):
     # Leave the identity of previously reviewed workflows unchanged.
     static_only: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     read_profile: str | None = Field(default=None, max_length=160, exclude_if=lambda v: v is None)
+    feed_only: StrictBool = Field(default=False, exclude_if=lambda v: not v)
     frame_reads: list[FrameRead] = Field(
         default_factory=list, max_length=MAX_DOCUMENTS, exclude_if=lambda rules: not rules
     )

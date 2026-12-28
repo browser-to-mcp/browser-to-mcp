@@ -18,6 +18,21 @@ async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
     navigation = boundary.access
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout_ms / 1000
+    target = "feed" if page_url else "page"
+
+    def stopped(attempt, headers=None, body=None):
+        # Retain only a fixed explanation, never the response or its headers.
+        if attempt > 1:
+            reason = "a 403 after a retry is final"
+        elif boundary.feed_only:
+            reason = "feed-only reads stop on 403"
+        elif headers and (retry.STOP_HEADERS.intersection(headers) or "retry-after" in headers):
+            reason = "response headers prevent retry"
+        elif body:
+            reason = "403 response was not empty"
+        else:
+            reason = "request budget, deadline or page state prevented retry"
+        navigation.denial_detail = f"{target} attempts={attempt}, retries={attempt - 1}, {reason}"
 
     def active():
         return (
@@ -57,14 +72,18 @@ async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
         else:
             if response.status != 403 and response.status not in retry.TRANSIENT:
                 return response
+            if response.status == 403 and boundary.feed_only:
+                stopped(attempt)
+                return response
             try:
-                wait = await pause(
-                    attempt, response.status, response.headers, await response.body()
-                )
+                body = await response.body()
+                wait = await pause(attempt, response.status, response.headers, body)
             except BaseException:
                 await response.dispose()
                 raise
             if not wait:
+                if response.status == 403:
+                    stopped(attempt, response.headers, body)
                 return response
             await response.dispose()
         if boundary.reads:
@@ -81,4 +100,7 @@ async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
         navigation.events.append(Event(f"retry_{attempt + 1}", status))
         if status == 403:
             break
-    return await send(timeout)
+    final = await send(timeout)
+    if final.status == 403:
+        stopped(attempt + 1)
+    return final

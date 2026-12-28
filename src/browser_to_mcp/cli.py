@@ -282,6 +282,7 @@ def _dry_run(path: Path) -> int:
                     else {}
                 ),
                 "inputs": workflow_contract["inputs"],
+                **({"feed_only": True} if loaded.workflow.permissions.feed_only else {}),
                 **({"http": workflow_contract["http"]} if loaded.workflow.http else {}),
                 "steps": [
                     {

@@ -405,6 +405,7 @@ class PlaywrightReplayEngine:
                 if (
                     workflow.permissions.frame_reads
                     or workflow.details
+                    or workflow.permissions.feed_only
                     or (len(workflow.steps) != 2 and not workflow.inventory)
                     or workflow.steps[0].action != StepAction.GOTO
                     or workflow.steps[1].action != StepAction.EXTRACT_RECORDS
@@ -436,6 +437,7 @@ class PlaywrightReplayEngine:
                 document_only=workflow.static_listing,
                 requests_left=MAX_WEB_REQUESTS - 1 if workflow.http else None,
                 reads=reads,
+                feed_only=workflow.permissions.feed_only,
                 listing=workflow.single_page_listing,
                 frame_stage=self._stage if workflow.listing else None,
                 access_stage=self._stage,

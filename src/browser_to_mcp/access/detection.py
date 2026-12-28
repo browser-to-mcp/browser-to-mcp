@@ -49,6 +49,7 @@ class Navigation:
     blocked_data: bool = False
     authorization_preflight: bool = False
     verification_request: bool = False
+    denial_detail: str | None = None
 
     def document(self, status: int):
         self.status = status
@@ -73,16 +74,17 @@ class Navigation:
         if re.search(r"(?:^|/)(?:captcha|challenge|human-verification)(?:/|$)", path, re.I):
             self.verification_request = True
 
-    async def inspect(self, page):
+    async def inspect(self, page) -> bool:
+        """Return whether the access check completed without a challenge or login."""
         if not self.status or not 200 <= self.status < 300 or self.verification or self.login:
-            return
+            return False
         try:
             async with asyncio.timeout(0.5):
                 flags = await page.evaluate(SIGNALS)
         except (PlaywrightError, TimeoutError):
-            return
+            return False
         if not isinstance(flags, dict):
-            return
+            return False
         # Require independent signals. A blocked POST, a word or a script cannot
         # establish a challenge. Never echo strings returned by an untrusted page.
         heading = flags.get("verificationHeading") is True
@@ -94,3 +96,5 @@ class Navigation:
         self.login |= flags.get("loginPrompt") is True and flags.get("password") is True
         if self.verification or self.login:
             self.events.append(Event("verification" if self.verification else "login"))
+            return False
+        return True

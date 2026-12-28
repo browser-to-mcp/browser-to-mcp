@@ -41,7 +41,8 @@ An empty 403 with no sign of a challenge or other restriction gets one
 recheck on the first attempt. A denial message or login prompt stops the
 read. The engine never repeats a workflow step, form submission, POST,
 detail visit or model call to recover a failed GET. HTML-only reads still
-fetch the page once.
+fetch the page once. On a final 403 the diagnostic reports which request
+failed, how many attempts ran and why retries stopped.
 
 ## Inputs and outputs
 
@@ -375,6 +376,22 @@ check these values against the search response in display order.
 Use a scroll task with a stable unique key and
 call it with `{"count":20}` for the first 20 distinct results. Check
 `collection.stop_reason`. Reaching the requested count proves only a subset.
+
+### Read titles in feed order
+
+For a fixed single-page listing, set `permissions.feed_only: true` alongside
+`permissions.read_profile` to read one approved public JSON GET directly.
+The profile must have no scripts. Declare only a string field named `title`
+with the reviewed text selector. Leave inputs, paging and detail reads out.
+
+The engine checks the exact HTML page first with site scripts disabled.
+A sign-in prompt, verification challenge or 403 stops the run. The feed
+receives no cookies. Redirects and missing cross-origin permission stop the read.
+
+Check `verification.result.evidence` for `feed_order` if your output is named
+`result`. This confirms titles in the order the feed returned them. It cannot
+verify screen order, distinct job identities or full coverage. These results
+alone cannot pass the publication checks. Omit the option for normal page reads.
 
 ### Review a new listing locally
 

@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
+from browser_to_mcp import listing_reads
 from browser_to_mcp.access.detection import Event
 from browser_to_mcp.access.transport import fetch_public
 from browser_to_mcp.policy.requests import refusal
@@ -87,6 +88,38 @@ class ListingSession:
             boundary.note_block(resource, request.method)
         await route.abort()
 
+    async def read_titles(self, boundary):
+        """Read one reviewed feed privately, without giving the page its response."""
+        page = boundary.page
+        try:
+            if (
+                not boundary.feed_only
+                or boundary.reads is not self
+                or self.pending
+                or self.pages
+                or self.scripts
+                or len(self.profile.requests) != 1
+                or self.profile.requests[0].method != "GET"
+                or boundary.access.status != 200
+                or not await boundary.access.inspect(page)
+                or await page.locator('input[type=password], meta[http-equiv="refresh" i]').count()
+            ):
+                raise ValueError("Feed unavailable")
+            self.pending = True
+            if boundary.requests_left is not None:
+                if not boundary.requests_left:
+                    boundary.deny("request_limit")
+                    raise ValueError("Request limit reached")
+                boundary.requests_left -= 1
+            read = self.profile.requests[0]
+            await self._send(None, boundary, read.url, read=read)
+            if not self.titles or self.pending or page.url != self.profile.page:
+                raise ValueError("Unverified listing")
+            return [{"title": title} for title in self.titles]
+        except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            boundary.deny("listing_response")
+            raise
+
     async def _send(self, route, boundary, url, *, script=None, read=None):
         # Use an isolated, single-use Playwright request context. Never forward
         # cookies, headers or body bytes supplied by the page.
@@ -101,6 +134,16 @@ class ListingSession:
         try:
 
             async def send(timeout):
+                if route is None and (
+                    boundary.closing
+                    or boundary.failure
+                    or boundary.access_stop
+                    or boundary.access is not navigation
+                    or boundary.page.is_closed()
+                    or boundary.page.url != self.profile.page
+                    or not listing_reads.matches(self.profile.key, self.profile.page)
+                ):
+                    raise ValueError("Listing access changed")
                 return await client.fetch(
                     url,
                     method=read.method if read else "GET",
@@ -152,12 +195,15 @@ class ListingSession:
                 self.pages += 1
                 self.pending = False
             if boundary.failure or boundary.access_stop or boundary.closing:
+                if route is None:
+                    raise ValueError("Listing interrupted")
                 return await route.abort()
             navigation.events.append(
                 Event("reviewed_script" if script else "reviewed_read", status)
             )
-            await route.fulfill(status=200, headers=reply, body=body)
-            boundary.observed_resource_types.add(route.request.resource_type)
+            if route is not None:
+                await route.fulfill(status=200, headers=reply, body=body)
+                boundary.observed_resource_types.add(route.request.resource_type)
         except (PlaywrightError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
             navigation.dependency(url, status)
             raise

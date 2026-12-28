@@ -113,6 +113,10 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
             ) from error
 
     key = workflow.permissions.read_profile
+    try:
+        profile = listing_reads.lookup(workflow.steps[0].url) if key else None
+    except ValueError:
+        profile = None
     if key is not None and (
         workflow.permissions.resource_hosts
         or workflow.http
@@ -124,13 +128,37 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
             workflow.single_page_listing
             or (workflow.steps[1].paging and workflow.steps[1].paging.mode == "scroll")
         )
-        or not listing_reads.matches(key, workflow.steps[0].url)
+        or not profile
+        or profile.key != key
     ):
         raise WorkflowValidationError(
             FailureCategory.PERMISSION,
             "permissions.read_profile",
             "Unknown or changed listing profile. Rebuild and review this workflow.",
         )
+    if workflow.permissions.feed_only:
+        record = workflow.steps[-1].record
+        title = record.fields.get("title") if record else None
+        if (
+            not profile
+            or profile.scripts
+            or len(profile.requests) != 1
+            or profile.requests[0].method != "GET"
+            or not workflow.single_page_listing
+            or workflow.inputs
+            or not title
+            or len(record.fields) != 1
+            or title.source != "text"
+            or title.selector != profile.title_selector
+            or title.text_before
+            or not title.normalize_whitespace
+            or record.empty_selector
+        ):
+            raise WorkflowValidationError(
+                FailureCategory.PERMISSION,
+                "permissions.feed_only",
+                "Feed-only reads require one reviewed GET without scripts and only a title field.",
+            )
     if workflow.permissions.resource_hosts and not workflow.single_page_listing:
         raise WorkflowValidationError(
             FailureCategory.PERMISSION,
@@ -273,12 +301,12 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                             "Mapped class tokens require an integer field.",
                         )
                 elif (
-                    extraction.source != "text" and definition.record_fields[field].type != "string"
-                ):
+                    extraction.source != "text" or workflow.permissions.feed_only
+                ) and definition.record_fields[field].type != "string":
                     raise WorkflowValidationError(
                         FailureCategory.SCHEMA,
                         f"steps.{name}.record.fields.{field}",
-                        "Title attributes and links require string fields.",
+                        "Titles and links require string fields.",
                     )
             if producer.record.unique_by is not None and (
                 definition.record_fields[producer.record.unique_by].nullable

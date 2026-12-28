@@ -46,6 +46,11 @@ class Diagnostic:
                 facts.append(f"resource HTTP {resource.status}")
         if self.policy:
             facts.append(f"policy={self.policy}")
+        if nav.denial_detail and (
+            reason == Reason.DENIED
+            or (reason == Reason.DEPENDENCY and nav.required and nav.required.status == 403)
+        ):
+            facts.append(nav.denial_detail)
         diagnosis = f"{EXPLANATIONS[reason]} Results are unverified. [{reason}, {', '.join(facts)}]"
         if reason in {Reason.UNKNOWN, Reason.REDIRECT}:
             return f"{original} {diagnosis}"

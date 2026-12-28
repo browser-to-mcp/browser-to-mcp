@@ -10,7 +10,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from browser_to_mcp.authoring.plan import AuthoringError
 from browser_to_mcp.jobs.models import BuildReport, JobError
-from browser_to_mcp.jobs.retrieval import static_read
+from browser_to_mcp.jobs.retrieval import static_read, static_retrieval
 from browser_to_mcp.observation.shadow_dom import COMPONENT_MESSAGES
 from browser_to_mcp.operations.collection import CollectionFailure
 from browser_to_mcp.planner.generation import proposal_context, propose, safe_observation
@@ -210,7 +210,7 @@ async def check_client_proposal(context, job):
 async def _check_plan(context, job, saved, proposal, *, browser=None):
     store, job_id = context.store, context.job_id
     task, _ = check_task(saved["task"])
-    loaded, data = make_candidate(task, proposal, static_only=static_read(job))
+    loaded, data = make_candidate(task, proposal, static_only=static_retrieval(job))
     store.set_stage(job_id, "check_draft")
     started = monotonic()
     temporary = job.get("temporary", False)

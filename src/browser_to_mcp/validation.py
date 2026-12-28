@@ -51,6 +51,21 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
             "V0 accepts only read_only workflows.",
         )
 
+    if workflow.permissions.static_only and (
+        not workflow.single_page_listing
+        or workflow.inputs
+        or workflow.details
+        or workflow.permissions.read_profile
+        or workflow.permissions.frame_reads
+        or workflow.permissions.resource_hosts
+    ):
+        raise WorkflowValidationError(
+            FailureCategory.PERMISSION,
+            "permissions.static_only",
+            "HTML-only listings require one fixed page without extra resources, "
+            "frames, feeds or detail visits.",
+        )
+
     for step in workflow.steps:
         if step.record and step.record.details:
             if (

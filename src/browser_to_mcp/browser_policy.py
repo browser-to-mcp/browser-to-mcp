@@ -265,6 +265,11 @@ class BrowserBoundary:
         self._pending = False
 
     @property
+    def document_only(self) -> bool:
+        """An adaptive first-page read can still load stylesheets."""
+        return self._document_only and self.initial_list is None
+
+    @property
     def access_stop(self) -> bool:
         return self.access.verification or self.access.login
 

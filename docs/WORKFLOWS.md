@@ -178,6 +178,27 @@ Run `uv run python tests/http_lookup/benchmark.py` for a local comparison
 using fictional books. It measures replay time and browser launches for
 browser-only runs, complete JSON replies and replies missing the price.
 
+## Save an HTML-only list
+
+To read a list and keep a private draft, request `retrieve=true`,
+`static_only=true` and `temporary=false`. Without the last option, a
+one-time read leaves no draft. Review and test the draft before publishing.
+
+For a simple list, check for `static_only: true` under `permissions`. Each
+run loads the approved page again. Site scripts stay off. The browser
+does not fetch stylesheets, images, frames or job links. If the page
+needs JavaScript to show the jobs, the tool cannot verify them this way.
+Use one fixed page without inputs, extra resource hosts, feeds or paging.
+Lists that also visit detail pages keep their existing
+`record.details.static_listing` setting instead.
+
+Older plain lists may have lost the setting when saved. The app asks
+you to rebuild a draft if the original request said HTML only and the
+draft has no such restriction. A standalone file or published version
+without the setting cannot tell us what you originally asked for.
+If you need scripts off, retire that version, restart the server and
+rebuild and review the search before using it again.
+
 ## Read details from listing links
 
 For example, a job board shows the title and link on each card but puts the

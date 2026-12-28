@@ -177,6 +177,10 @@ MESSAGES = {
     "invalid_candidate": (
         "The candidate must be a supported public read-only workflow without secrets."
     ),
+    "missing_static_restriction": (
+        "This older draft did not keep the HTML-only setting. Rebuild it with scripts off "
+        "before saving or importing it."
+    ),
     "not_found": "This job does not exist or its retained record has expired.",
     "store_unavailable": "The local job store is unavailable or has an unsupported schema.",
     "conflict": (

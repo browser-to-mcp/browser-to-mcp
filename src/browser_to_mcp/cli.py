@@ -261,6 +261,7 @@ def _dry_run(path: Path) -> int:
                 "workflow": loaded.workflow.name,
                 "manifest_digest": loaded.manifest_digest,
                 "allowed_domains": workflow_contract["permissions"]["allowed_domains"],
+                **({"static_only": True} if loaded.workflow.permissions.static_only else {}),
                 **(
                     {"frame_reads": workflow_contract["permissions"]["frame_reads"]}
                     if loaded.workflow.permissions.frame_reads

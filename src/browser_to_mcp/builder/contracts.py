@@ -522,6 +522,7 @@ def make_candidate(task: TaskRequest, response: str, *, static_only=False):
             resource_hosts=task.resource_hosts,
             frame_reads=task.frame_reads,
             read_profile=task.read_profile,
+            static_only=static_only and details is None,
         )
         # The same normalization and credential checks as manually supplied job drafts.
         return check_candidate(

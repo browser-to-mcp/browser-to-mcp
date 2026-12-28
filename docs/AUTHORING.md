@@ -190,7 +190,12 @@ the initial batch only. Later script updates and additional pages are outside
 that result.
 
 Set `static_only=true` for HTML-only retrieval without external stylesheets.
-This cannot establish how the fully styled page looks. Legacy `temporary=true`
+This cannot establish how the fully styled page looks. If you also ask to keep
+the search with `temporary=false`, the saved version keeps site scripts off.
+Check the [saved HTML-only setting](WORKFLOWS.md#save-an-html-only-list)
+before approving a draft, especially one made with an older release.
+
+Legacy `temporary=true`
 without `retrieve` still gives a static single-page `preview.result`.
 Neither path grants extra hosts, arbitrary writes or access to personal profiles.
 Disposable jobs keep no draft. Private files are removed after completion,

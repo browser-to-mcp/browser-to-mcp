@@ -80,3 +80,39 @@ For [fixed catalogs](../examples/catalog/), a server can group compatible
 published workflows under `collect_catalog`. For example, after separately
 reviewing and publishing `travel_books`, add `--catalog books=travel_books`
 to the library server and call it with `{"catalog":"books","max_pages":1}`.
+
+## Check a saved job search after a restart
+
+From the repository root, use Node.js 22 or later and uv. The package test
+installs a private copy in a temporary folder. It uses a local job board and
+the settings from `connect codex --dry-run`. Your Codex profile stays unchanged.
+
+```bash
+npm ci --ignore-scripts
+npm test
+npm run test:pack
+```
+
+The test builds one search. It checks two jobs with the same title and
+different links, one repeated link, an empty board and a missing title.
+After approval, the test changes a job's title and link before each of ten
+runs. Each run starts a new MCP server and browser. It must return both
+current jobs in order using the approved version and the original permissions.
+
+Look for `test_installed_saved_search` in the npm test output. Each line shows
+the elapsed time, version, outcome, job count and provider counts. A missing
+title, HTTP 403 or cancellation must give an error with no results. The job
+count is `null` when the page could not be verified.
+
+The local trace records `metadata.usage` for each measured replay. Expect
+one local launch, zero requests for a hosted browser and zero model requests
+in this test. The counts cover attempts through the browser manager and model
+transport, including refused requests. An older trace without this field has
+unknown usage. Fees and calls made separately by your assistant are outside
+these counts.
+
+For the three test sites, the search and catalog jobs each save a report
+with 90 planned checks. See `replay_summary` in `release.json` and `catalog.json`
+for passed, failed and missing calls and total replay time. The individual
+results are in `runs`. Use the [pilot worksheet](PILOT.md) to record live
+website attempts and work with volunteers separately.

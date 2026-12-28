@@ -126,6 +126,28 @@ def test_shared_listing_denials_for_preflight(origin, method, expected):
     assert decision == expected
 
 
+@pytest.mark.parametrize(
+    "method,names,reason",
+    [
+        ("GET", "X-Test, AUTHORIZATION, x-other", "blocked_authorization_preflight"),
+        ("GET", "X-Authorization", "blocked_preflight"),
+        ("POST", "authorization", "blocked_preflight"),
+    ],
+)
+def test_preflight_uses_requested_header_names_only(method, names, reason):
+    headers = {
+        "origin": "https://jobs.example",
+        "Access-Control-Request-Method": method,
+        "Access-Control-Request-Headers": names,
+    }
+    assert (
+        denied_listing_request(
+            "https://api.example/jobs", "XHR", "OPTIONS", host="jobs.example", headers=headers
+        )
+        == reason
+    )
+
+
 def test_hosted_execution_refused_before_creating_browser_context():
     browser = AsyncMock()
     with pytest.raises(ValueError, match="Only local"):

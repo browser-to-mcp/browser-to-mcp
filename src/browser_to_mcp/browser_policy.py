@@ -106,7 +106,16 @@ def denied_listing_request(
     headers: Mapping[str, str],
     has_body: bool = False,
     static: bool = False,
-) -> Literal["optional", "blocked_dependency", "blocked_method", "blocked_preflight"] | None:
+) -> (
+    Literal[
+        "optional",
+        "blocked_dependency",
+        "blocked_method",
+        "blocked_preflight",
+        "blocked_authorization_preflight",
+    ]
+    | None
+):
     """Classify an already denied request. Never grant access or inspect a POST body.
 
     None means the caller's normal refusal applies. Only independently validated rows
@@ -157,6 +166,12 @@ def denied_listing_request(
             and fields.get("origin") == f"https://{host}"
             and fields.get("access-control-request-method") in {"GET", "POST"}
         ):
+            # A requested header name is neither a credential nor proof of a login wall.
+            names = fields.get("access-control-request-headers", "").lower().split(",")
+            if fields["access-control-request-method"] == "GET" and any(
+                name.strip() == "authorization" for name in names
+            ):
+                return "blocked_authorization_preflight"
             return "blocked_preflight"
     return None
 
@@ -459,6 +474,8 @@ class BrowserBoundary:
             return
         self.note_block(resource, request.method)
         if reason:
+            if reason == "blocked_authorization_preflight":
+                self.access.authorization_preflight = True
             self.incomplete_reason = self.incomplete_reason or reason
         elif request.method != "GET":
             self.deny("write_request")

@@ -7,6 +7,7 @@ from .detection import Navigation
 
 class Reason(StrEnum):
     DENIED = "access_denied"
+    PROVIDER = "provider_denied"
     LOGIN = "sign_in_required"
     LIMITED = "rate_limited"
     VERIFY = "verification_required"
@@ -16,6 +17,11 @@ class Reason(StrEnum):
 
 
 def classify(nav: Navigation, policy: str | None) -> Reason | None:
+    if denial := nav.confirmed_denial:
+        if denial.indication == "verification_required":
+            return Reason.VERIFY
+        if denial.indication == "provider_denied":
+            return Reason.PROVIDER
     if nav.status == 403:
         return Reason.DENIED
     if nav.status == 401:

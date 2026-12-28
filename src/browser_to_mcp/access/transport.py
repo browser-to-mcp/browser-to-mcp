@@ -2,6 +2,8 @@
 
 import asyncio
 import re
+from collections.abc import Mapping
+from typing import Literal
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as BrowserTimeout
@@ -9,9 +11,66 @@ from playwright.async_api import TimeoutError as BrowserTimeout
 from browser_to_mcp import listing_reads
 
 from . import retry
-from .detection import Event
+from .detection import Denial, Event, Navigation
 
 _CONNECTION = re.compile(r"\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up)\b")
+
+
+def denial_length(headers, field_count: int | None) -> str:
+    """Use the original fields so a duplicate cannot masquerade as an empty denial."""
+    if field_count is not None and field_count != len(headers):
+        return "duplicate_headers"
+    if "transfer-encoding" in headers or "content-length" not in headers:
+        return "unknown_length"
+    if headers["content-length"] != "0":
+        return "nonzero_or_invalid"
+    return "empty"
+
+
+def denial_indication(headers) -> str:
+    if headers.get("x-kernel-proxy-error") == "network_policy_denied":
+        return "provider_denied"
+    if headers.get("cf-mitigated") == "challenge":
+        return "verification_required"
+    if "www-authenticate" in headers:
+        return "authentication_requested"
+    return "unknown"
+
+
+def record_denial(
+    navigation: Navigation,
+    headers: Mapping[str, str],
+    *,
+    target: Literal["page", "feed"],
+    attempt: int,
+    feed_only: bool,
+    static: bool = False,
+    field_count: int | None = None,
+    body_nonempty: bool = False,
+) -> None:
+    """Record one terminal 403 without storing headers, response text or URLs."""
+    length = "nonempty" if body_nonempty else denial_length(headers, field_count)
+    if attempt > 1:
+        reason = "a 403 after a retry is final"
+    elif static:
+        reason = "static reads stop on 403"
+    elif feed_only:
+        reason = "feed-only reads stop on 403"
+    elif (retry.STOP_HEADERS | {"retry-after"}).intersection(headers):
+        reason = "response headers prevent retry"
+    elif body_nonempty:
+        reason = "403 response was not empty"
+    elif length != "empty":
+        reason = "empty response not confirmed"
+    else:
+        reason = "request budget, deadline or page state prevented retry"
+    indication = denial_indication(headers)
+    navigation.denial = Denial(
+        target,
+        indication,
+        f"{target} attempts={attempt}, retries={attempt - 1}, {reason}, "
+        f"body={length}, indication={indication}",
+    )
 
 
 async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
@@ -20,19 +79,16 @@ async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
     end = loop.time() + timeout_ms / 1000
     target = "feed" if page_url else "page"
 
-    def stopped(attempt, headers=None, body=None):
-        # Retain only a fixed explanation, never the response or its headers.
-        if attempt > 1:
-            reason = "a 403 after a retry is final"
-        elif boundary.feed_only:
-            reason = "feed-only reads stop on 403"
-        elif headers and (retry.STOP_HEADERS.intersection(headers) or "retry-after" in headers):
-            reason = "response headers prevent retry"
-        elif body:
-            reason = "403 response was not empty"
-        else:
-            reason = "request budget, deadline or page state prevented retry"
-        navigation.denial_detail = f"{target} attempts={attempt}, retries={attempt - 1}, {reason}"
+    def stopped(attempt, response, *, body=None):
+        record_denial(
+            navigation,
+            response.headers,
+            target=target,
+            attempt=attempt,
+            feed_only=boundary.feed_only,
+            field_count=len(response.headers_array),
+            body_nonempty=bool(body),
+        )
 
     def active():
         return (
@@ -72,8 +128,13 @@ async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
         else:
             if response.status != 403 and response.status not in retry.TRANSIENT:
                 return response
-            if response.status == 403 and boundary.feed_only:
-                stopped(attempt)
+            if response.status == 403 and (
+                boundary.feed_only
+                or attempt > 1
+                or denial_length(response.headers, len(response.headers_array)) != "empty"
+                or (retry.STOP_HEADERS | {"retry-after"}).intersection(response.headers)
+            ):
+                stopped(attempt, response)
                 return response
             try:
                 body = await response.body()
@@ -83,7 +144,7 @@ async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
                 raise
             if not wait:
                 if response.status == 403:
-                    stopped(attempt, response.headers, body)
+                    stopped(attempt, response, body=body)
                 return response
             await response.dispose()
         if boundary.reads:
@@ -102,5 +163,5 @@ async def fetch_public(boundary, send, *, timeout_ms, page_url=None):
             break
     final = await send(timeout)
     if final.status == 403:
-        stopped(attempt + 1)
+        stopped(attempt + 1, final)
     return final

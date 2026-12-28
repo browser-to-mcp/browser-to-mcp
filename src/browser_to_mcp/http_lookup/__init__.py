@@ -1,1 +1,1 @@
-"""Reviewed public JSON lookups for single-item workflows."""
+"""Reviewed public JSON lookups and independent listing reads."""

@@ -136,7 +136,8 @@ async function loadReview(tool, version) {
     for (const resource of review.read_profile.resources) add($('#review-data'), 'p', resource);
   }
   if (review.workflow?.http) {
-    add($('#review-data'), 'h3', 'Public GET before browser replay');
+    add($('#review-data'), 'h3', review.workflow.http.listing_only ?
+      'One public HTTPS listing request, no browser' : 'Public GET before browser replay');
     pre(review.workflow.http, $('#review-data'));
   }
   pre(review, $('#review-data'));
@@ -168,7 +169,8 @@ async function openTool(tool) {
   $('#run-title').textContent = tool.display_name;
   $('#run-description').textContent = r.workflow.description;
   $('#run-version').textContent = tool.name + ' · v' + r.version.version +
-    (r.workflow.http ? ' · HTTP first, Playwright fallback' : '');
+    (r.workflow.http?.listing_only ? ' · HTTPS listing only' :
+      r.workflow.http ? ' · HTTP first, Playwright fallback' : '');
   const categories = r.workflow.steps.at(-1)?.for_each?.scope.categories;
   inputFields($('#run-fields'), $('#run-inputs'), r.workflow.inputs, categories);
   $('#run-input-schema').textContent = JSON.stringify(r.workflow.inputs, null, 2);

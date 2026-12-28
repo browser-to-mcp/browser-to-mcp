@@ -162,6 +162,24 @@ def listing_report(
 def replay_reports(
     workflow: Workflow, inputs, outputs, actions, seconds, method, frames=(), *, blocked=False
 ):
+    if workflow.http_listing:
+        # Only this one response was checked. The endpoint may have more pages.
+        name, rows = next(iter(outputs.items()))
+        return {
+            name: Verification(
+                stage="execution",
+                scope="first_page",
+                inspected=len(rows),
+                valid_matches=len(rows),
+                returned=len(rows),
+                stop_reason="first_page",
+                evidence="validated_rows",
+                request_satisfied=True,
+                source_exhausted=None,
+                method="http",
+                duration_seconds=seconds,
+            )
+        }
     if workflow.inventory:
         status = outputs["collection"]
         return {

@@ -563,6 +563,7 @@ class SuccessAssertion(StrictModel):
 class HttpLookup(StrictModel):
     """One fixed GET endpoint with a flat output-name to JSON-key mapping."""
 
+    listing_only: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     url: str = Field(min_length=1, max_length=4096)
     fields: dict[str, Annotated[str, Field(min_length=1, max_length=128)]] = Field(min_length=1)
     timeout_seconds: float = Field(strict=True, gt=0, le=60)
@@ -570,7 +571,10 @@ class HttpLookup(StrictModel):
 
     @model_validator(mode="after")
     def check_budget(self) -> HttpLookup:
-        if self.timeout_seconds >= self.total_timeout_seconds:
+        if self.listing_only:
+            if self.timeout_seconds > self.total_timeout_seconds:
+                raise ValueError("The HTTP timeout exceeds the total timeout.")
+        elif self.timeout_seconds >= self.total_timeout_seconds:
             raise ValueError("Reserve time for the browser after the HTTP timeout.")
         return self
 
@@ -587,9 +591,13 @@ class Workflow(StrictModel):
     inputs: dict[str, WorkflowInput]
     # Preserve existing reviewed manifests byte for byte when no lookup is declared.
     http: HttpLookup | None = Field(default=None, exclude_if=lambda value: value is None)
-    steps: list[WorkflowStep] = Field(min_length=1)
+    steps: list[WorkflowStep]
     outputs: dict[str, OutputDefinition] = Field(min_length=1)
     success: list[SuccessAssertion] = Field(min_length=1)
+
+    @property
+    def http_listing(self) -> bool:
+        return self.http is not None and self.http.listing_only
 
     @property
     def listing(self) -> bool:
@@ -639,6 +647,8 @@ class Workflow(StrictModel):
     def validate_unique_identifiers(self) -> Workflow:
         """Keep step and assertion references stable for traces and diagnostics."""
 
+        if not self.steps and not self.http_listing:
+            raise ValueError("A browser workflow requires at least one step.")
         _require_unique([step.id for step in self.steps], "steps", "step")
         _require_unique([assertion.id for assertion in self.success], "success", "assertion")
         return self

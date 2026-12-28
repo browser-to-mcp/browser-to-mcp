@@ -144,6 +144,9 @@ class TraceAttempt(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     method: Literal["http", "playwright"]
+    attempt_limit: int = Field(
+        default=MAX_ATTEMPTS, ge=1, le=MAX_ATTEMPTS, exclude_if=lambda v: v == MAX_ATTEMPTS
+    )
     duration_seconds: float = Field(ge=0)
     remaining_seconds: float | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
     outcome: str
@@ -160,7 +163,7 @@ def attempt_summary(attempts: tuple[TraceAttempt, ...]) -> dict:
             "reason": classify(attempts[0].outcome),
             "strategies": [a.method for a in attempts],
             "remaining": {
-                "attempts": MAX_ATTEMPTS - len(attempts),
+                "attempts": max(0, attempts[0].attempt_limit - len(attempts)),
                 "wall_seconds": attempts[-1].remaining_seconds,
             },
             "outcome": attempts[-1].outcome,

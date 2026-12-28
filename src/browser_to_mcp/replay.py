@@ -229,6 +229,12 @@ class PlaywrightReplayEngine:
         """Bound the complete run while allowing cancellation to clean up normally."""
 
         validate_workflow_policy(workflow)
+        if workflow.http_listing and (inputs or self._evaluation_html is not None):
+            raise WorkflowExecutionError(
+                ExecutionFailureCategory.INPUT,
+                "inputs",
+                "HTTP listings cannot accept caller inputs or HTML fixtures.",
+            )
         inputs = _checked_limits(workflow, inputs)
         resume = None
         if workflow.resumable:
@@ -314,6 +320,7 @@ class PlaywrightReplayEngine:
             attempts.append(
                 TraceAttempt(
                     method=method,
+                    attempt_limit=1 if config.listing_only else MAX_ATTEMPTS,
                     duration_seconds=monotonic() - started,
                     outcome=outcome,
                     path=path,
@@ -335,10 +342,16 @@ class PlaywrightReplayEngine:
                 record("http", str(error.category))
                 raise
             record("http", "invalid_output", error.path)
+            if config.listing_only:
+                if isinstance(error, WorkflowExecutionError):
+                    raise
+                raise WorkflowExecutionError(
+                    ExecutionFailureCategory.ASSERTION, error.path, error.message
+                ) from None
             reason = f"HTTP failed at {error.path}. {error.message}"
         except LookupError as error:
             record("http", error.code)
-            if not error.recoverable or error.code not in HTTP_FALLBACK:
+            if config.listing_only or not error.recoverable or error.code not in HTTP_FALLBACK:
                 category = (
                     ExecutionFailureCategory.PERMISSION
                     if error.code in {"restricted", "redirect", "blocked_destination"}

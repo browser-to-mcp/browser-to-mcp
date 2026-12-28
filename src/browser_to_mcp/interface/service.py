@@ -462,8 +462,7 @@ class Interface:
 
         async def execute(key):
             pairs = render_input_pairs(loaded.workflow, values)
-            loop = loaded.workflow.steps[-1]
-            timeout = loop.timeout_seconds if loop.for_each else 60
+            timeout = loaded.workflow.steps[-1].timeout_seconds if loaded.workflow.inventory else 60
             try:
                 result = await replay_workflow(
                     loaded,

@@ -5,7 +5,10 @@ import socket
 from ipaddress import IPv6Address, ip_address
 from urllib.parse import unquote
 
+import httpx
+
 from browser_to_mcp.browser_policy import SECRET_VALUE, request_violation
+from browser_to_mcp.resources import public_name
 from browser_to_mcp.url_templates import TEMPLATE_PATTERN, validate_url_template
 
 
@@ -18,7 +21,7 @@ def _public(address: str) -> bool:
     return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_loopback)
 
 
-def validate_endpoint(url: str, domains: list[str]) -> None:
+def validate_endpoint(url: str, domains: list[str], *, listing_only: bool = False) -> None:
     parsed = validate_url_template(url)
     host = parsed.hostname
     if (
@@ -33,6 +36,21 @@ def validate_endpoint(url: str, domains: list[str]) -> None:
         raise ValueError(
             "Use a fixed, permitted HTTP(S) endpoint without credentials or fragments."
         )
+    if listing_only:
+        # Reject implicit subdomain grants and path normalization by the HTTP client.
+        try:
+            exact = str(httpx.URL(url)) == url
+        except httpx.InvalidURL:
+            exact = False
+        if not (
+            parsed.scheme == "https"
+            and parsed.port is None
+            and public_name(host)
+            and domains == [host]
+            and not TEMPLATE_PATTERN.search(url)
+            and exact
+        ):
+            raise ValueError("Review one fixed public HTTPS URL and its exact host.")
     try:
         ip_address(host)
     except ValueError:

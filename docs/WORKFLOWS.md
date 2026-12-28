@@ -22,7 +22,7 @@ stop reasons and allowed hosts before reviewing the new version for publication.
 | `paging` | Next link, scroll or Load more and finite budgets | Returns ordered rows plus a status object. Optional filters run before counting distinct records. |
 | `for_each` | Approved categories, listing and detail selectors | Visits bounded detail pages, checks UPCs, filters, ranks and totals inventory. |
 | `download` | Existing explicit download grant | Returns a filename. Unavailable in reviewed searches. |
-| `http` | Reviewed public lookup | Shares the deadline with at most one browser fallback. Access restrictions stop the run. |
+| `http` | Reviewed public lookup | A single item may use one browser fallback. An [independent listing](#read-a-public-json-listing) uses one GET only. |
 
 The builder can observe visible controls and suggest a way to advance.
 Only the reviewed workflow determines what replay can do. The CLI and MCP
@@ -178,6 +178,53 @@ reviewed site. The trace lists `attempts` with timings and outcomes, plus
 Run `uv run python tests/http_lookup/benchmark.py` for a local comparison
 using fictional books. It measures replay time and browser launches for
 browser-only runs, complete JSON replies and replies missing the price.
+
+## Read a public JSON listing
+
+Use a separate local workflow only when the provider permits direct anonymous
+access to this exact HTTPS endpoint. A browser listing, a `read_profile` and a
+page refusal grant no such permission. This mode never opens a page and cannot
+run as a fallback. Review the URL, fields and limits with
+`browser-to-mcp dry-run catalog.yaml` before replay.
+
+```yaml
+name: public_catalog
+description: Read one response from a public catalog.
+version: 1
+manifest: {version: 1}
+risk: read_only
+permissions: {allowed_domains: [api.example.org]}
+inputs: {}
+steps: []
+http:
+  listing_only: true
+  url: https://api.example.org/catalog
+  fields: {books: items}
+  timeout_seconds: 3
+  total_timeout_seconds: 5
+outputs:
+  books:
+    type: array
+    max_items: 50
+    items:
+      properties:
+        title: {type: string}
+        qty: {type: integer}
+success:
+  - {id: rows, assertion: output_matches_schema, field: books}
+```
+
+The example expects `{"items":[{"title":"Maps","qty":12}]}` with the
+`application/json` media type. Each row must exactly match the declared fields.
+Rows stay in response order, including duplicates. Empty lists, invalid rows,
+over-limit responses (256 KiB or the reviewed row limit), redirects and access
+denials fail the entire run. No retries, credentials, browser steps or paging
+are available. The result covers only that response. It cannot establish that
+the provider has no more records.
+
+The usual independent evaluation and approval still apply before publication.
+Use a controlled service for empty and changed-response checks. HTML fixtures
+cannot test a JSON endpoint.
 
 ## Save an HTML-only list
 

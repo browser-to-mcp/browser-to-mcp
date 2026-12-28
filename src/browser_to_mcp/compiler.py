@@ -169,7 +169,7 @@ def _output_model(loaded: LoadedWorkflow) -> type[BaseModel]:
     output_fields: dict[str, tuple[Any, Any]] = {}
     for name, definition in workflow.outputs.items():
         _validate_field_name(name, f"outputs.{name}", model=StrictSchemaModel)
-        details = workflow.details if name == workflow.steps[-1].id else None
+        details = workflow.details if workflow.steps and name == workflow.steps[-1].id else None
         annotation = _output_type(
             definition, f"outputs.{name}", _class_name(workflow.name) + name, details
         )

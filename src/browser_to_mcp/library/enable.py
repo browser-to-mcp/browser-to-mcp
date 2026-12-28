@@ -103,6 +103,9 @@ def enable(args: Namespace) -> dict:
         )
     if workflow.permissions.feed_only:
         preview["feed_only"] = True
+    if workflow.http_listing:
+        preview["http"] = workflow.http.model_dump()
+        preview["outputs"] = workflow.model_dump()["outputs"]
     if workflow.permissions.frame_reads:
         preview["frame_reads"] = [r.model_dump() for r in workflow.permissions.frame_reads]
     if workflow.permissions.resource_hosts:

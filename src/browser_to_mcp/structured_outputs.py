@@ -84,7 +84,7 @@ def validate_outputs(
         if not isinstance(definition, StructuredOutput):
             outputs[name] = scalar_value(raw, definition.type, path, typed_json=typed_json)
             continue
-        if workflow.http and isinstance(raw, list) and len(raw) > 1:
+        if workflow.http and not workflow.http_listing and isinstance(raw, list) and len(raw) > 1:
             raise OutputValidationError(path, "Expected a single item.")
         producer = next((s for s in workflow.steps if s.id == name), None)
         outputs[name] = validate_record_output(

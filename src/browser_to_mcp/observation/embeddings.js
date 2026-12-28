@@ -1,8 +1,10 @@
 // Parent evidence only. No child document, contentWindow or network probes.
-(area, limit, rows, selectors = [], prefix = false, elements = document.querySelectorAll('iframe,frame')) => {
+(area, limit, rows, selectors = [], prefix = false,
+ elements = document.querySelectorAll('iframe,frame'), staticPrefix = false) => {
   if (elements.length > limit) return [{relationship: 'limit'}];
   if (!elements.length) return [];
   let root = area && composed.query(document, area)[0];
+  const selected = root;
   // body is often chosen for convenience. Narrow it only with positive row evidence.
   if (!root || root === document.body || root === document.documentElement) {
     const scopes = document.querySelectorAll('main,[role="main"]');
@@ -18,7 +20,8 @@
   const landmarks = 'aside,footer,nav,header';
   const listing = '[role="list"],[role="feed"],[role="grid"],article,li,tr,[role="row"]';
   return Array.from(elements, el => {
-    if (el.localName !== 'iframe' || el.hasAttribute('srcdoc') || el.hasAttribute('csp') ||
+    const inline = el.hasAttribute('srcdoc');
+    if (el.localName !== 'iframe' || (inline && !staticPrefix) || el.hasAttribute('csp') ||
         (el.hasAttribute('sandbox') && !el.sandbox.contains('allow-same-origin')))
       return {relationship: 'unsupported'};
     const blank = !el.getAttribute('src')?.trim() || el.src === 'about:blank';
@@ -34,6 +37,23 @@
     const trigger = blank ? 'blank' : undefined;
     const visible = el.checkVisibility({opacityProperty: true, visibilityProperty: true});
     const box = el.getBoundingClientRect();
+    if (staticPrefix && !inline && (blank || visible))
+      return {relationship: 'unsupported'};
+    // Scripts and subrequests are disabled. Defer the decision at inspection
+    // and prove order again against the original selection at extraction.
+    if (inline) {
+      if (elements.length !== 1 || el.hasAttribute('src') || el.hasAttribute('sandbox') ||
+          !visible || !box.width || !box.height ||
+          composed.closest(el, listing + ',[hidden],[aria-busy],[aria-controls]'))
+        return {relationship: 'unsupported'};
+      const found = selected && rows ? composed.query(selected, rows) : [];
+      if ((!area && !rows) || (found.length && found.every(row => {
+        const r = row.getBoundingClientRect();
+        return composed.visible(row) && r.width && r.height && r.bottom <= box.top &&
+          !composed.contains(row, el) && composed.precedes(row, el);
+      }))) return {relationship: 'trailing'};
+      return {relationship: 'uncertain', trigger: 'order'};
+    }
     const matches = selectors.filter(selector => el.matches(selector));
     if (matches.length) {
       if (matches.length !== 1 || !visible || blank || !box.width || !box.height)

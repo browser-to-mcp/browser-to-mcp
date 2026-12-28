@@ -26,8 +26,22 @@ stop reasons and allowed hosts before reviewing the new version for publication.
 
 The builder can observe visible controls and suggest a way to advance.
 Only the reviewed workflow determines what replay can do. The CLI and MCP
-use the same engine. Both enforce the declared limits and reject retries,
-unknown steps, uploads and script instructions.
+use the same engine. Both enforce the declared limits and reject workflow step
+retries, unknown steps, uploads and script instructions.
+
+### Temporary listing failures
+
+The engine can repeat the first anonymous page GET or the first reviewed JSON
+GET in a dynamic listing. It keeps the same browser and request budget. A
+temporary connection or gateway failure allows up to three attempts, with
+waits of 2 and 5 seconds. A rate limit needs a valid `Retry-After`. The engine
+stops if the wait exceeds 10 seconds or cannot fit the remaining time.
+
+An empty 403 with no sign of a challenge or other restriction gets one
+recheck on the first attempt. A denial message or login prompt stops the
+read. The engine never repeats a workflow step, form submission, POST,
+detail visit or model call to recover a failed GET. HTML-only reads still
+fetch the page once.
 
 ## Inputs and outputs
 
@@ -351,7 +365,8 @@ about side effects. If you cannot confirm a public read, stop.
 - List requests in order. Use `public_get` without a body, `documented_search`
   with a fixed JSON search body, or `graphql_query` with one named query and
   fixed variables. The latter two use POST. Only a whole query value `{page}`
-  can vary, from 1 through `pages` (50 requests maximum).
+  can vary, from 1 through `pages` (50 requests maximum). Each reviewed GET
+  accepts up to 2 MiB of JSON. Scripts and POST responses keep their 1 MiB limit.
 - Set the response path, title key, visible title selector, batch size and optional
   total key. Test multiple batches, duplicates and blocked writes on local fixtures.
   Never include credentials, headers or captured traffic.
@@ -530,6 +545,12 @@ By default, the browser blocks embedded pages, including ones on the same
 site. The engine checks where each frame sits. A separate chat widget can
 stay blocked while the listing runs. A hidden frame inside the rows can
 still affect the answer. Blank frames get a short wait and another check.
+
+For a disposable HTML-only listing, the engine can keep rows that appear
+before a single visible inline frame (`srcdoc`). Every selected row must
+come before the frame in the page structure and sit entirely above it on
+screen. The result is marked partial. The engine never reads the frame or
+uses a blocked frame to conclude that a listing is empty.
 
 If a public frame contains results, review its exact location once. Put
 `frame_reads` on the task, or under `permissions` in the saved workflow.

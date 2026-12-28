@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 
 from browser_to_mcp.access.detection import Event
+from browser_to_mcp.access.transport import fetch_public
 from browser_to_mcp.policy.requests import refusal
 from browser_to_mcp.resources import listing_resource
 
@@ -98,15 +99,24 @@ class ListingSession:
         status = None
         client = await self.factory.new_context()
         try:
-            response = await client.fetch(
-                url,
-                method=read.method if read else "GET",
-                data=read.body if read else None,
-                headers=headers,
-                timeout=10000,
-                max_redirects=0,
-                max_retries=0,
-            )
+
+            async def send(timeout):
+                return await client.fetch(
+                    url,
+                    method=read.method if read else "GET",
+                    data=read.body if read else None,
+                    headers=headers,
+                    timeout=timeout,
+                    max_redirects=0,
+                    max_retries=0,
+                )
+
+            if read and read.method == "GET" and self.pages == 0:
+                response = await fetch_public(
+                    boundary, send, timeout_ms=10000, page_url=self.profile.page
+                )
+            else:
+                response = await send(10000)
             status = response.status
             mime = response.headers.get("content-type", "").partition(";")[0].lower().strip()
             if (
@@ -115,7 +125,8 @@ class ListingSession:
             ):
                 raise ValueError("Unexpected status or download")
             body = await response.body()
-            if len(body) > 1048576:
+            limit = (2 if read and read.method == "GET" else 1) * 1024 * 1024
+            if len(body) > limit:
                 raise ValueError("Response too large")
             reply = {"content-type": mime}
             if script:

@@ -13,7 +13,8 @@ from playwright.async_api import Browser
 
 from browser_to_mcp.http_lookup import policy
 from browser_to_mcp.jobs.candidate import check_candidate
-from browser_to_mcp.jobs.models import Budgets
+from browser_to_mcp.jobs.models import Budgets, Retrieval
+from browser_to_mcp.jobs.store import JobStore
 from browser_to_mcp.jobs.worker import execute_phase
 from browser_to_mcp.replay import replay_workflow
 
@@ -119,9 +120,6 @@ def test_mixed_inspection_preview_and_replay(sites, store, tmp_path):
 
 
 def test_nested_same_origin_disposable_execution_is_offline(sites, tmp_path):
-    from browser_to_mcp.jobs.models import Retrieval
-    from browser_to_mcp.jobs.store import JobStore
-
     parent, child, request = sites
     outer = request["frame_reads"][0]["url"]
     inner = outer.replace("/more", "/nested")
@@ -255,9 +253,6 @@ def test_frame_only_requires_real_rows_or_a_visible_empty_marker(sites, store, e
 def test_disposable_prefix_only_when_all_rows_provably_precede_block(
     sites, tmp_path, approved, trailing
 ):
-    from browser_to_mcp.jobs.models import Retrieval
-    from browser_to_mcp.jobs.store import JobStore
-
     parent, child, request = sites
     if not approved:
         del request["frame_reads"]
@@ -281,6 +276,62 @@ def test_disposable_prefix_only_when_all_rows_provably_precede_block(
     else:
         assert result["state"] == "failed", result
         assert "result" not in result["execution"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "after",
+        "before",
+        "overlap",
+        "empty",
+        "hidden",
+        "multiple",
+        "challenge",
+        "dynamic",
+        "inside",
+        "external",
+        "mixed",
+        "reordered",
+    ],
+)
+def test_inline_frame_only_allows_a_verified_static_prefix(sites, tmp_path, case):
+    parent, child, request = sites
+    del request["frame_reads"]
+    items = '<p class="empty">No jobs</p>' if case == "empty" else cards(1, 3)
+    listing = f'<main id="catalog">{items}</main>'
+    attrs = {
+        "overlap": 'style="position:absolute;top:0"',
+        "hidden": "hidden",
+        "challenge": 'title="Verify you are human"',
+        "mixed": 'src="/other"',
+        "reordered": 'style="position:absolute;top:1000px"',
+    }.get(case, "")
+    frame = f'<iframe {attrs} srcdoc="PRIVATE"></iframe>'
+    parent.markup = frame + listing if case in {"before", "reordered"} else listing + frame
+    if case == "inside":
+        parent.markup = listing.replace("</article>", frame + "</article>", 1)
+    if case == "external":
+        parent.markup = listing + '<aside><iframe src="/other"></iframe></aside>'
+    if case == "multiple":
+        parent.markup += frame
+    store = JobStore(tmp_path / "temporary", temporary=True)
+    job = begin(store, request, retrieval=Retrieval(static_only=case != "dynamic"))
+    if job["state"] == "waiting_for_input":
+        assert "PRIVATE" not in json.dumps(store.read_context(job["id"]))
+        job = finish(store, job)
+    assert not child.hits and "/other" not in parent.hits
+    assert not job.get("artifact") and "PRIVATE" not in json.dumps(job)
+    if case == "after":
+        assert job["state"] == "completed", job.get("error")
+        result = job["execution"]
+        assert [row["title"] for row in result["result"]] == ["Job 1", "Job 2"]
+        assert result["status"] == "partial" and result["stop_reason"] == "blocked"
+        assert not result["verification"]["request_satisfied"]
+        assert any(n.get("coverage") == "prefix" for n in job["frames"])
+    else:
+        assert job["state"] == "failed" and job["error"]["code"] == "page_frame"
+        assert "result" not in job["execution"]
 
 
 def test_published_tool_rechecks_every_call_and_keeps_the_previous_scope(sites, store, tmp_path):

@@ -15,6 +15,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from browser_to_mcp.access.detection import RESTRICTED, Event, Navigation, safe_host
 from browser_to_mcp.access.diagnostics import Diagnostic
+from browser_to_mcp.access.transport import fetch_public
 from browser_to_mcp.observation.frames import MAX_FRAMES, ListingFrames
 from browser_to_mcp.planner.initial import WATCH_STYLES, InitialList
 from browser_to_mcp.resources import (
@@ -34,7 +35,7 @@ READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 MESSAGES = {
     "http_error": (
         "The page returned an unsuccessful response. Results are unverified. "
-        "Check the public URL and access. No automatic retry was made."
+        "Check the public URL and access."
     ),
     "listing_operation": "An unreviewed listing operation was blocked. Results are unverified.",
     "listing_response": "The script or data changed. Listing completeness is unverified.",
@@ -106,7 +107,16 @@ def denied_listing_request(
     headers: Mapping[str, str],
     has_body: bool = False,
     static: bool = False,
-) -> Literal["optional", "blocked_dependency", "blocked_method", "blocked_preflight"] | None:
+) -> (
+    Literal[
+        "optional",
+        "blocked_dependency",
+        "blocked_method",
+        "blocked_preflight",
+        "blocked_authorization_preflight",
+    ]
+    | None
+):
     """Classify an already denied request. Never grant access or inspect a POST body.
 
     None means the caller's normal refusal applies. Only independently validated rows
@@ -157,6 +167,12 @@ def denied_listing_request(
             and fields.get("origin") == f"https://{host}"
             and fields.get("access-control-request-method") in {"GET", "POST"}
         ):
+            # A requested header name is neither a credential nor proof of a login wall.
+            names = fields.get("access-control-request-headers", "").lower().split(",")
+            if fields["access-control-request-method"] == "GET" and any(
+                name.strip() == "authorization" for name in names
+            ):
+                return "blocked_authorization_preflight"
             return "blocked_preflight"
     return None
 
@@ -198,6 +214,7 @@ class BrowserBoundary:
         *,
         evaluation_page: tuple[str, str] | None = None,
         document_only: bool = False,
+        static_prefix: bool = False,
         initial_list: InitialList | None = None,
         listing: bool = False,
         frame_stage: str | None = None,
@@ -215,6 +232,7 @@ class BrowserBoundary:
         self.initial_list = initial_list
         self.reads = reads if not document_only and evaluation_page is None else None
         self._listing = listing and not document_only and evaluation_page is None
+        static_prefix = static_prefix and document_only and not frame_reads
         self.frames = (
             ListingFrames(
                 frame_stage,
@@ -224,9 +242,11 @@ class BrowserBoundary:
                 self.check_access,
                 lambda: self.failure or self.access_stop or self.closing,
             )
-            if frame_stage and not document_only and evaluation_page is None
+            if frame_stage and (not document_only or static_prefix) and evaluation_page is None
             else None
         )
+        if self.frames:
+            self.frames.static_prefix = static_prefix
         self.access_stage = access_stage or frame_stage
         self.access = Navigation()
         self._document_request_id = None
@@ -420,6 +440,15 @@ class BrowserBoundary:
 
     def _navigation(self, frame) -> None:
         if self.frames and self.page and frame != self.page.main_frame:
+            # Inline HTML can commit without a network request. Only the parent
+            # snapshot can prove a usable prefix, never the navigation event.
+            if (
+                self.frames.static_prefix
+                and frame.url == "about:srcdoc"
+                and frame in self.frames.active
+            ):
+                self.frames.partial = True
+                return
             # Chromium can commit an inert blank before applying frame-src.
             # The embedding is checked again alongside the actual listing.
             if frame.url not in ("", "about:blank", "chrome-error://chromewebdata/"):
@@ -459,6 +488,8 @@ class BrowserBoundary:
             return
         self.note_block(resource, request.method)
         if reason:
+            if reason == "blocked_authorization_preflight":
+                self.access.authorization_preflight = True
             self.incomplete_reason = self.incomplete_reason or reason
         elif request.method != "GET":
             self.deny("write_request")
@@ -502,6 +533,15 @@ class BrowserBoundary:
                 request.method,
                 self.domains,
                 navigation=request.is_navigation_request(),
+            )
+            first_listing = (
+                self.frames is not None
+                and not self._document_only
+                and not self._has_document
+                and self._document_request_id is None
+                and request.is_navigation_request()
+                and request.method == "GET"
+                and request.post_data_buffer is None
             )
             if self.access_stage and request.is_navigation_request():
                 self._document_request_id = id(request)
@@ -583,9 +623,20 @@ class BrowserBoundary:
             if self._pinned_url and request.resource_type in {"image", "media"}:
                 await route.abort()
                 return
+
             # continue_ follows redirect chains without rerouting their later hops.
             # Fetch one response only; never release a redirect to the browser.
-            response = await route.fetch(max_redirects=0, max_retries=0, timeout=30000)
+            async def send(timeout):
+                return await route.fetch(max_redirects=0, max_retries=0, timeout=timeout)
+
+            if first_listing and not {
+                "authorization",
+                "cookie",
+                "proxy-authorization",
+            }.intersection(await request.all_headers()):
+                response = await fetch_public(self, send, timeout_ms=30000)
+            else:
+                response = await send(30000)
             if navigation is not self.access:
                 await route.abort()
                 return

@@ -29,6 +29,11 @@ class Diagnostic:
     def explain(self, original: str) -> str:
         nav = self.navigation
         reason = classify(nav, self.policy)
+        if nav.authorization_preflight and reason in (None, Reason.UNKNOWN):
+            original += (
+                " A separate data request asked to send an Authorization header."
+                " We blocked its permission check locally. The server's requirements are unknown."
+            )
         if reason is None:
             return original
         facts = [self.stage, nav.host or "unknown host"]

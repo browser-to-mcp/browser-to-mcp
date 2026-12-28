@@ -47,6 +47,7 @@ class Navigation:
     required: Event | None = None
     listing: ListingSignals | None = None
     blocked_data: bool = False
+    authorization_preflight: bool = False
     verification_request: bool = False
 
     def document(self, status: int):

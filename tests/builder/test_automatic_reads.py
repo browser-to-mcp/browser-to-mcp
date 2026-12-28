@@ -43,7 +43,11 @@ def board(monkeypatch):
         def do_GET(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             site.calls.append((self.command, self.path, body, self.headers.get("Cookie")))
-            if getattr(site, "redirect", None) == self.path:
+            if self.path == getattr(site, "fail_path", None) and site.failures:
+                self.send_response(site.failures.pop(0))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif getattr(site, "redirect", None) == self.path:
                 self.send_response(302)
                 self.send_header("Location", "/apply")
                 self.end_headers()
@@ -152,6 +156,81 @@ def phase(store, job_id):
     assert store.claim(job_id)
     asyncio.run(execute_phase(store, job_id))
     return store.read(job_id)
+
+
+@pytest.mark.parametrize(
+    "case", ["public", "recover", "missing_cors", "denied", "bad_json", "too_large"]
+)
+def test_reviewed_feed_on_a_separate_origin(store, board, monkeypatch, case):
+    site = board("get")
+    received = []
+    padding = {"public": 1_400_000, "too_large": 2_100_000}.get(case, 0)
+    payload = json.dumps({**site.response, "unused": "x" * padding}).encode()
+
+    class Feed(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            received.append((self.path, self.headers))
+            if case == "recover" and len(received) == 3:
+                # The MCP invocation fails once, after inspection and preview.
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(403 if case == "denied" else 200)
+            if case != "missing_cors":
+                self.send_header("Access-Control-Allow-Origin", site.base)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}" if case == "bad_json" else payload)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Feed) as feed:
+        url = f"http://127.0.0.1:{feed.server_port}/openings"
+        thread = threading.Thread(target=feed.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            site.script = site.script.replace("/api?limit=25", url)
+            site.rule = replace(
+                site.rule,
+                requests=(Read(url, "fetch"),),
+                scripts=(
+                    (site.base + "/render.js", hashlib.sha256(site.script.encode()).hexdigest()),
+                ),
+            )
+            monkeypatch.setattr(listing_reads, "PROFILES", (site.rule,))
+            job = inspect(store, site, single=True)
+            if case in {"public", "recover"}:
+                ctx = store.read_context(job["id"])
+                plan = dict(
+                    status="draft",
+                    area="#roles",
+                    record=dict(
+                        rows="article",
+                        fields={"title": {"selector": ":scope"}},
+                        unique_by="title",
+                        duplicates="deduplicate",
+                    ),
+                )
+                store.submit_proposal(job["id"], ctx["question_id"], ctx["revision"], plan)
+                ready = phase(store, job["id"])
+                assert ready["state"] == "ready_for_review", ready.get("error")
+                loaded, _ = check_candidate(store.read_artifact(job["id"], "draft").decode())
+                server = create_server([loaded], trace_dir=None)
+                response = asyncio.run(server.call_tool("list_roles", {}))
+                assert not response.isError
+                rows = response.structuredContent["outputs"]["result"]
+                assert [row["title"] for row in rows] == list(dict.fromkeys(NAMES))
+            else:
+                assert job["state"] == "failed" and not job.get("artifact")
+            assert len(received) == {"public": 3, "recover": 4}.get(case, 1)
+            for path, headers in received:
+                assert path == "/openings" and headers["Origin"] == site.base
+                assert "Cookie" not in headers and "Authorization" not in headers
+        finally:
+            feed.shutdown()
+            thread.join(timeout=3)
 
 
 def inspect(store, site, *, single=False, ask_shape=False, field="title"):
@@ -590,3 +669,43 @@ def test_verification_page_cannot_use_even_an_exact_listing_request(store, board
     assert "verification_required" in failed["error"]["message"]
     assert all(method == "GET" for method, *_ in site.calls)
     assert not failed["artifact"] and "recovery" not in failed
+
+
+@pytest.mark.parametrize(
+    ("target", "codes", "attempts", "success"),
+    [
+        ("/board", [403], 2, True),
+        ("/board", [403, 403], 2, False),
+        ("/api?limit=25", [503], 2, True),
+        ("/api?limit=25", [403], 2, True),
+        ("/api", [503], 1, False),
+        ("/render.js", [503], 1, False),
+    ],
+)
+def test_retry_only_the_failed_public_get(store, board, target, codes, attempts, success):
+    site = board("post" if target == "/api" else "get")
+    site.fail_path, site.failures = target, list(codes)
+    job = inspect(store, site, single=True)
+    assert (job["state"] != "failed") == success, job.get("error")
+    calls = [path for _, path, _, _ in site.calls]
+    assert calls.count(target) == attempts
+    if target != "/board":
+        assert calls.count("/board") == 1
+    if success:
+        assert calls.count("/render.js") == 1
+        assert store.read_context(job["id"])["question_id"]
+        assert any(event["event"] == "retry_2" for event in job["dependencies"])
+
+
+def test_abort_feed_retry_if_a_challenge_appears_during_the_wait(store, board):
+    site = board("get")
+    site.fail_path, site.failures = "/api?limit=25", [503]
+    site.html += """<script>
+        setTimeout(() => {
+            document.title = "Security check";
+            document.body.innerHTML = "<h1>Verify you are human</h1>";
+        }, 400);
+    </script>"""
+    job = inspect(store, site, single=True)
+    assert "verification_required" in job["error"]["message"]
+    assert [path for _, path, *_ in site.calls].count(site.fail_path) == 1

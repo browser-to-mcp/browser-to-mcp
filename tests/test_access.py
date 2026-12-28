@@ -57,6 +57,18 @@ def test_optional_assets_cannot_change_the_main_status_or_prove_a_challenge():
     assert "PRIVATE" not in repr(nav)
 
 
+def test_preflight_is_not_a_server_denial_or_login_wall():
+    boundary = BrowserBoundary(["jobs.example"], frame_stage="inspection")
+    boundary.access.document(200)
+    boundary.access.authorization_preflight = True
+    boundary.deny("write_request")
+    message = boundary.diagnostic().explain(boundary.failure.message)
+    assert "Authorization header" in message and "blocked its permission check" in message
+    assert "sign-in" not in message
+    boundary.access.document(403)
+    assert "Authorization header" not in boundary.diagnostic().explain("Denied")
+
+
 @pytest.mark.parametrize(
     "url,expected",
     [

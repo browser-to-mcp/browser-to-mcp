@@ -13,6 +13,7 @@ import pytest
 from builder_site import expected, proposal, serve, task
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from pilot_report import BUILDS, LAYOUTS, REPLAYS, record_replay
 
 from browser_to_mcp.evaluation.service import _exact
 from browser_to_mcp.interface.service import Interface
@@ -151,7 +152,8 @@ async def build(service, session, base, layout, attempt, report, *, catalog_site
         )
         job = await until(lambda: service.jobs.read(key), {"ready_for_review", "failed"})
         assert job["state"] == "ready_for_review", job
-        assert job["usage"]["model_requests"] == 0
+        observation["worker_model_requests"] = job["usage"]["model_requests"]
+        assert observation["worker_model_requests"] == 0
         assert job["report"]["api_cost_microusd"] is None
         observation["generation"] = job["report"]
         prior = service.library.list()
@@ -262,7 +264,7 @@ def catalog_plan(base):
     return suite
 
 
-@pytest.mark.parametrize("layout", ["books", "laptops", "clothing"])
+@pytest.mark.parametrize("layout", LAYOUTS)
 def test_complete_three_site_journey(layout, release_report):
     report, report_path = release_report
     report["mcp_sdk_version"] = version("mcp")
@@ -275,7 +277,7 @@ def test_complete_three_site_journey(layout, release_report):
 
         async def exercise():
             async with client("jobs", "--directory", service.jobs.directory, "server") as session:
-                for attempt in range(1, 4):
+                for attempt in BUILDS:
                     review = await build(service, session, base, layout, attempt, report)
             assert (
                 len({b["candidate_sha256"] for b in report["builds"] if b["layout"] == layout}) == 3
@@ -294,7 +296,7 @@ def test_complete_three_site_journey(layout, release_report):
                     ("limited", {"query": "notebook", "max_pages": 1}),
                     ("empty", {"query": "empty"}),
                 ):
-                    for attempt in range(1, 11):
+                    for attempt in REPLAYS:
                         observation = dict(
                             layout=layout,
                             case=case,
@@ -320,13 +322,7 @@ def test_complete_three_site_journey(layout, release_report):
                             assert trace.actions[-1].pages[-1].outcome == (
                                 "page_limit" if case == "limited" else "end"
                             )
-                            observation.update(
-                                matched=True,
-                                trace_path=data["trace_path"],
-                                run_id=trace.metadata.run_id,
-                                browser_version=trace.metadata.browser_version,
-                                browser_seconds=data["duration_seconds"],
-                            )
+                            record_replay(observation, trace, data)
                         finally:
                             observation["seconds"] = round(monotonic() - started, 3)
                 # Invalid protocol inputs must start no browser and produce no requests/traces.

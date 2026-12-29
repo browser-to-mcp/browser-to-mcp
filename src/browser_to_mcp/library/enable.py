@@ -44,6 +44,8 @@ def _matching_version(library: Library, name: str, candidate_hash: str, plan_has
         version = review["version"]
         current = review["tool"]
         matches = version["sha"] == candidate_hash
+        if review.get("repair") and version["state"] == "draft":
+            raise LibraryError("Use library repair test to check a proposed repair.")
         if matches and current["live"] is None and version["state"] == "draft":
             return review
         if matches and current["live"] == version["version"] and version["state"] == "published":

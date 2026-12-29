@@ -142,9 +142,12 @@ async function loadReview(tool, version) {
       'One public HTTPS listing request, no browser' : 'Public GET before browser replay');
     pre(review.workflow.http, $('#review-data'));
   }
+  if (review.repair && review.version.state === 'draft') {
+    add($('#review-data'), 'p', 'This repair keeps the published tool active. Use library repair test to check the original answers and the changed layout.');
+  }
   pre(review, $('#review-data'));
-  $('#evaluate-version').disabled = review.version.state !== 'draft';
-  $('#suggest-tests').disabled = review.version.state !== 'draft' || !!$('#suite').value.trim();
+  $('#evaluate-version').disabled = !!review.repair || review.version.state !== 'draft';
+  $('#suggest-tests').disabled = !!review.repair || review.version.state !== 'draft' || !!$('#suite').value.trim();
   $('#publish-form button').disabled = !['tested', 'published'].includes(review.version.state);
   if (review.approval && review.tool.live !== version) button('Restore this approved version',
     async () => {

@@ -465,7 +465,15 @@ def _save_report(report, directory):
         stream.write("\n".join(lines) + "\n")
 
 
-async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, generation=None):
+async def evaluate(
+    candidate,
+    suite_path,
+    directory,
+    expected_suite_sha256,
+    *,
+    generation=None,
+    stop_on_failure=False,
+):
     """Use normal typed inputs and replay; no model, retries, publication or answer edits."""
     loaded, compiled, suite, candidate_data, suite_data = prepare_evaluation(
         candidate, suite_path, expected_suite_sha256
@@ -591,6 +599,8 @@ async def evaluate(candidate, suite_path, directory, expected_suite_sha256, *, g
                         trace_sha256=digest(data),
                     )
                 )
+                if stop_on_failure and status != "passed":
+                    break
                 if permissions.feed_only and status == "blocked":
                     break
     finally:

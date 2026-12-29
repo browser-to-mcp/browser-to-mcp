@@ -222,7 +222,9 @@ def test_upgrade_in_place(tmp_path):
             assert len(list(managed.glob(f".use-0.0.1-alpha.{version}-*"))) >= 2
 
         async def check_jobs(version, *, verify_listing=False):
-            async with session(jobs, tmp_path, offline) as client:
+            async with session(
+                jobs, tmp_path, offline, expected_version=f"0.0.1-alpha.{version}"
+            ) as client:
                 assert "start_task_build_job" in {t.name for t in (await client.list_tools()).tools}
                 check_active(version)
                 if verify_listing:
@@ -236,7 +238,9 @@ def test_upgrade_in_place(tmp_path):
                 "BROWSER_TO_MCP_PROVIDER": "llama_cpp",
             }
 
-            async with session(library, tmp_path, settings) as client:
+            async with session(
+                library, tmp_path, settings, expected_version=f"0.0.1-alpha.{version}"
+            ) as client:
                 assert [t.name for t in (await client.list_tools()).tools] == [
                     "catalog_check",
                     "run_saved_task",

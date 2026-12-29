@@ -478,6 +478,32 @@ def test_isolated_runtime_version_is_visible_without_exposing_or_replacing_it(
     assert all(c.args[0][2] in {"list", "get"} for c in codex.call_args_list)
 
 
+@pytest.mark.parametrize("conflict", ["launcher", "runtime_home"])
+def test_check_does_not_infer_engine_from_another_installation(
+    conflict, tmp_path, legacy_entries, codex, capsys
+):
+    desired = mcp_servers(tmp_path / ".browser-to-mcp-jobs", tmp_path / "library")
+    entry = legacy_entries["browser-to-mcp-jobs"]
+    transport = entry["transport"] = {"type": "stdio", **desired["build_jobs"]}
+    if conflict == "launcher":
+        transport["args"][0] = str(tmp_path / "custom-install/dist/index.js")
+    else:
+        transport["env"]["BROWSER_TO_MCP_HOME"] = str(tmp_path / "custom-install")
+    fake_profile(codex, {entry["name"]: entry})
+    assert run(["connect", "codex", "--only", "jobs", "--check"]) == 2
+    output = capsys.readouterr().out
+    assert "custom-install" not in output
+    status = json.loads(output)["servers"][entry["name"]]
+    assert status["action"] == "conflict"
+    assert status["launcher_mismatch"] is (conflict == "launcher")
+    assert status["runtime_home_mismatch"] is (conflict == "runtime_home")
+    assert status["configured_version"] is status["configured_executable"] is None
+    assert status["missing_executable"] is None
+    assert status["project_mismatch"] is False
+    assert status["expected_version"] == "0.0.1-alpha.8"
+    assert [c.args[0][2] for c in codex.call_args_list] == ["list"]
+
+
 def test_current_launcher_reports_target_and_detects_missing_script(
     tmp_path, legacy_entries, codex, monkeypatch, capsys
 ):

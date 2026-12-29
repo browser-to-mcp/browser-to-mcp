@@ -5,6 +5,32 @@ Keep the automated checks, live website attempts and user observations in
 separate records. Copy the tables into private notes. Leave missing results
 as `pending`. Share only totals and examples without personal details.
 
+## Recheck the software locally
+
+From a [development checkout](../AGENTS.md#setup-and-local-development),
+choose fresh filenames under the ignored `reports/` directory. Keep the
+reports private. The browser tests write local paths, run IDs and traces.
+
+```bash
+BROWSER_TO_MCP_RELEASE_REPORT=reports/search.json uv run --locked pytest -q tests/release/test_release_journey.py
+BROWSER_TO_MCP_CATALOG_REPORT=reports/catalog.json uv run --locked pytest -q tests/release/test_catalog_journey.py
+npm run build
+BROWSER_TO_MCP_SAVED_SEARCH_REPORT=reports/saved-search.json npm run test:pack
+```
+
+Each of the first two suites uses fixed assistant replies and three local
+layouts. Each builds nine times and runs 90 checks. For each layout it tries
+a full result, one page and an empty result ten times each. Look at `by_layout`
+to find a slow or failed case. `matrix` flags skipped, repeated and unexpected
+attempts. Each replay needs a distinct trace, one local browser launch and
+zero hosted browser or model requests. Timings cover the MCP call and checks.
+
+The package test installs a local build, changes a job, restarts MCP and
+checks the new results. Its summary times the engine only. Check `completed`
+before using the totals. A lookup by task should make no site request until
+the tool runs. A missing title, refusal or cancellation must never return
+rows from an earlier read.
+
 ## Check a real assistant on three sites
 
 Use a fresh project for each [permitted, read-only task](../SECURITY.md#browser-access).
@@ -20,7 +46,7 @@ the request below without importing a starter or supplying page selectors.
 | --- | --- |
 | [Travel books](https://books.toscrape.com/catalogue/category/books/travel_2/index.html) | Read the fixed category again after restarting. |
 | [Laptops](https://testingurl.dev/scraping/ecommerce/category/laptops) | Read the fixed listing again. This [replacement site](https://github.com/browser-to-mcp/browser-to-mcp/pull/85) leaves the original Web Scraper result unresolved. |
-| [Clothing](https://test.listly.io/en/pagination/basic) | Ask for a page limit. Try `max_pages=1`, then `max_pages=10` on the same saved version. |
+| [Clothing](https://test.listly.io/en/pagination/basic) | Try `max_pages=1`, then `max_pages=10` on the same saved version. Listly replaced ScrapingCourse. |
 
 Write down the expected rows from the actual pages that day. Follow the
 [review guide](TOOL_LIBRARY.md) before calling the approved tool through MCP. Compare every
@@ -31,6 +57,24 @@ Keep failed attempts, including sites replaced during the trial.
 | Date and site | App, assistant and model versions | Inputs and approved version | Correct rows / expected | Time to first correct result | Help, edits or reason stopped | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | | |
+
+### Check a temporary first page separately
+
+For a [temporary read](AUTHORING.md#temporary-reads) in client mode, use
+`retrieve=true` and omit the count. Request `title`, `price_text` and
+`product_url` with `unique_by=product_url`. Use `static_only=true` for books
+and laptops. For clothing, allow paging up to ten pages in the draft.
+Save the final `read_build_job` JSON object privately. Run the offline check
+with the site name `books`, `laptops` or `clothing`.
+
+```bash
+uv run --locked python scripts/pilot_listing.py books reports/books.json
+```
+
+This compares the executed first page with the [independent answer keys](../tests/fixtures/catalogs/).
+It checks every name, price, URL and position. A preview alone fails.
+If the site changes, check the page independently and keep the failed
+comparison. A match provides no evidence of publication, reuse or later pages.
 
 ## Time a willing newcomer
 
@@ -46,6 +90,26 @@ Keep failed attempts, including sites replaced during the trial.
 | Date | Task, pages and rows | Manual time and errors | Install time | Newcomer time and help | Repeat run time | Time saved and follow-up |
 | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | | |
+
+### Keep observations private
+
+```bash
+uv run --locked python scripts/pilot_observations.py --template reports/observations.json
+uv run --locked python scripts/pilot_observations.py reports/observations.json
+```
+
+Copy the blank entry once per person with distinct slots `A`, `B` and `C`.
+Set `consent` to true only after they agree. Leave unknowns as `null`.
+Never enter a name, contact details or page content.
+
+- Record times in seconds and repeat cost in millionths of a US dollar.
+  Use zero only for a confirmed zero charge. Set `delay` to `none`, `setup`,
+  `instructions`, `browser`, `verification` or `other`.
+- Count time saved only if `manual_first`, `verified_same_task` and
+  `repeat_correct` are all true. Record failed runs and costs too.
+- In `real_use_days`, list day numbers from 1 through `days_observed`.
+  Count each day once. Use `[]` for confirmed no use. The summary keeps
+  repeat use pending until all three people finish 14 days.
 
 ## Decide what to do next
 

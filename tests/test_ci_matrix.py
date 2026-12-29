@@ -127,6 +127,23 @@ def test_pytest_gate_requires_planned_results(scope, plan, tests, npm, debian, p
     assert (result.returncode == 0) is passes
 
 
+def test_npm_and_python_use_the_same_chromium_check_before_testing():
+    workflow = Path(__file__).parents[1] / ".github/workflows/test.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    for name, command in (("npm", "npm run test:pack"), ("tests", "uv run pytest")):
+        steps = jobs[name]["steps"]
+        probe = next(step for step in steps if step.get("run") == "bash scripts/ci_chromium.sh")
+        tests = next(step for step in steps if step.get("run", "").startswith(command))
+        assert steps.index(probe) < steps.index(tests)
+        assert all("install-deps" not in step.get("run", "") for step in steps)
+        if name == "tests":
+            assert probe["if"] == "matrix.name != 'docs'"
+        else:
+            assert "if" not in probe and "if" not in tests
+            assert "PLAYWRIGHT_BROWSERS_PATH" not in probe.get("env", {})
+            assert tests["env"]["PLAYWRIGHT_BROWSERS_PATH"] == "${{ runner.temp }}/packed-chromium"
+
+
 @pytest.mark.parametrize(
     ("diagnostic", "failed_step", "expected", "passes"),
     [

@@ -82,8 +82,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run format:check
       - run: npm test
-      - run: uv run --locked playwright install-deps chromium
+      - name: Verify sandboxed Chromium starts
+        run: bash scripts/ci_chromium.sh
       - run: npm run test:pack
+        env:
+          # The installed CLI must provision its own browser, even after the startup check.
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/packed-chromium
 
   debian:
     name: Tests / clean Debian 13 x64 npm install

@@ -87,6 +87,32 @@ def expected(base, indexes=(0, 1, 2)):
     ]
 
 
+def nested_books(count=276):
+    """The second of seven collections is the only requested list."""
+
+    def section(index):
+        rows = "".join(
+            f'<li><a class="title" title="Book {i}" href="/products/{index}/{i}">Book {i}</a>'
+            f'<b class="price">£{i}</b></li>'
+            for i in range(count if index == 1 else 5)
+        )
+        target = ' id="catalog"' if index == 1 else ""
+        intro = '<p>See our <a href="/guide">guide</a>.</p>' if index == 0 else ""
+        return (
+            f'<div class="row"><h2>Collection {index}</h2>{intro}<ol{target}>{rows}</ol>'
+            f'<a href="/more/{index}">More</a></div>'
+        )
+
+    return "".join(section(i) for i in range(7))
+
+
+def expected_books(base):
+    return [
+        dict(title=f"Book {i}", price_text=f"£{i}", product_url=f"{base}/products/1/{i}")
+        for i in range(276)
+    ]
+
+
 @contextmanager
 def serve(*, tls=None):
     class Handler(BaseHTTPRequestHandler):

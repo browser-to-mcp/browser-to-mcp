@@ -6,15 +6,18 @@ import os
 import shutil
 import sys
 import tomllib
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
-from builder_site import proposal, task
+from builder_site import expected_books, nested_books, proposal, task
+from builder_site import serve as serve_products
 from evaluation_site import serve, suite
 from installed_cli import command, copy_package, install, session
 from test_managed_mcp import call, poll
 
 from browser_to_mcp.evaluation.service import digest
+from browser_to_mcp.library.store import Library
 
 
 def connect(cli, project, env):
@@ -83,6 +86,57 @@ async def managed_catalog(config, project, env, base):
             )
             assert (await poll(client, job_id))["state"] == "completed"
             return project / ".browser-to-mcp-jobs" / ready["artifact"]["filename"]
+
+
+async def check_nested_catalog(client):
+    """After restart, verify the whole nested list and reject a missing final row."""
+    with serve_products() as (site, base):
+        # This script would remove the target if HTML-only reads executed site code.
+        script = '<script>document.querySelector("#catalog").remove()</script>'
+        for condition in ("complete", "short_selector", "changed_page"):
+            site.markup = nested_books() + script
+            site.hits.clear()
+            initial = await call(
+                client,
+                "start_task_build_job",
+                request_key=str(uuid4()),
+                task=task(base, max_pages=1, max_items=500) | {"inputs": {}},
+                retrieve=True,
+                temporary=True,
+                static_only=True,
+                budgets={"browser_actions": 7},
+            )
+            job_id = initial["id"]
+            waiting = await poll(client, job_id)
+            assert waiting["state"] == "waiting_for_input", waiting
+            question = await call(client, "read_task_context", job_id=job_id)
+            context = question.pop("context")
+            groups = context["untrusted_page"]["sampled_groups"]
+            assert [g["count"] for g in groups] == [5, 276, 5, 5, 5, 5, 5]
+            plan = proposal(paged=False) | {"bindings": {}}
+            plan["record"]["rows"] = (
+                "li:nth-child(-n+275)" if condition == "short_selector" else "li"
+            )
+            if condition == "changed_page":
+                site.markup = nested_books(275) + script
+            await call(client, "submit_task_proposal", **question, proposal=plan)
+            done = await poll(client, job_id)
+            assert done["temporary"] and not done["artifact"]
+            assert done["usage"]["model_requests"] == 0
+            assert site.hits == ["/books/?q=notebook"] * 2
+            if condition != "complete":
+                assert (
+                    done["state"] == "failed" and done["error"]["code"] == "listing_incomplete"
+                ), done
+                assert not done.get("preview") and "result" not in done["execution"]
+                continue
+            assert done["state"] == "completed", done
+            run = done["execution"]
+            proof = run["verification"]
+            assert run["status"] == "completed" and proof["stage"] == "execution"
+            assert proof["request_satisfied"] is True and proof["requested_count"] is None
+            assert run["verified_count"] == proof["unique_records"] == 276
+            assert run["result"] == expected_books(base)
 
 
 def catalog_plan(base):
@@ -156,6 +210,9 @@ def test_upgrade_in_place(tmp_path):
             cwd=project,
             env=env,
         )
+        (approved,) = Library(project / ".browser-to-mcp-library").published()
+        assert approved.publication.version == 1
+        assert approved.publication.candidate_sha256 == digest(source.read_bytes())
         jobs = config["browser-to-mcp-jobs"]
         library = config["browser-to-mcp"]
         offline = {**env, "UV_OFFLINE": "1", "npm_config_offline": "true"}
@@ -164,10 +221,12 @@ def test_upgrade_in_place(tmp_path):
             # One lease for the Node launcher and one for the live Python server.
             assert len(list(managed.glob(f".use-0.0.1-alpha.{version}-*"))) >= 2
 
-        async def check_jobs(version):
+        async def check_jobs(version, *, verify_listing=False):
             async with session(jobs, tmp_path, offline) as client:
                 assert "start_task_build_job" in {t.name for t in (await client.list_tools()).tools}
                 check_active(version)
+                if verify_listing:
+                    await check_nested_catalog(client)
 
         async def check_library(settings, version):
             # A provider call would hit the same local receiver and fail the replay.
@@ -186,6 +245,8 @@ def test_upgrade_in_place(tmp_path):
                 for case in cases["cases"][:2]:
                     result = await client.call_tool("catalog_check", case["inputs"])
                     assert not result.isError
+                    assert result.meta["publication"] == asdict(approved.publication)
+                    assert result.structuredContent["manifest_digest"] == approved.manifest_digest
                     assert result.structuredContent["outputs"] == case["expected"]["outputs"]
                     assert result.structuredContent["duration_seconds"] > 0
 
@@ -205,7 +266,7 @@ def test_upgrade_in_place(tmp_path):
                 await asyncio.gather(check_jobs(12), check_library(offline, 12))
                 assert versions() == ["0.0.1-alpha.12", "0.0.1-alpha.11", "0.0.1-alpha.10"]
                 assert (await original_jobs.list_tools()).tools
-            await check_jobs(12)
+            await check_jobs(12, verify_listing=True)
             assert versions() == ["0.0.1-alpha.12", "0.0.1-alpha.11"]
             assert not list(managed.glob("0.0.1-alpha.10-*"))
             assert all(p.read_bytes() == before for p, before in original_traces.items())

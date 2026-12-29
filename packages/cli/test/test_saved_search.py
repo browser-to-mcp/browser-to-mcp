@@ -1,4 +1,4 @@
-"""Install the npm build in isolation, approve once and replay by name and task."""
+"""Approve a search once, upgrade the npm build and replay by name and task."""
 
 import asyncio
 import json
@@ -23,8 +23,7 @@ from browser_to_mcp.tracing import WorkflowTrace
 LIBRARY_TOOLS = ["job_search", "run_saved_task"]
 
 
-def installed(tmp_path, project):
-    prefix = tmp_path / "npm prefix"
+def installed(tmp_path, project, prefix):
     cli = prefix / "bin/browser-to-mcp"
     env = {
         k: v
@@ -36,7 +35,8 @@ def installed(tmp_path, project):
         BROWSER_TO_MCP_HOME=str(tmp_path / "runtime"),
         BROWSER_TO_MCP_UV=shutil.which("uv"),
     )
-    install(copy_package(tmp_path), prefix, None, env)
+    # Relabel a private copy to simulate the previous version without a registry download.
+    install(copy_package(tmp_path / "previous"), prefix, "0.0.0", env)
     preview = command(cli, "connect", "codex", "--dry-run", cwd=project, env=env)
     return cli, env, json.loads(preview)["mcpServers"]
 
@@ -263,9 +263,19 @@ async def exercise(entry, project, env, site, base, loaded):
 def test_installed_saved_search(tmp_path):
     project = tmp_path / "fresh project"
     project.mkdir()
-    cli, env, config = installed(tmp_path, project)
+    prefix = tmp_path / "npm prefix"
+    cli, env, config = installed(tmp_path, project, prefix)
     with serve() as (site, base):
         source = asyncio.run(draft(config["browser-to-mcp-jobs"], project, env, site, base))
         loaded = approve(cli, project, env, source, site, base)
         offline = {**env, "UV_OFFLINE": "1", "npm_config_offline": "true"}
+        package = copy_package(tmp_path / "current")
+        install(package, prefix, None, offline)
+        # Reopen the original launcher so a fallback to the previous runtime cannot pass.
         asyncio.run(exercise(config["browser-to-mcp"], project, offline, site, base, loaded))
+        manifest = json.loads((package / "dist/engine/manifest.json").read_text())
+        (history,) = Path(env["BROWSER_TO_MCP_HOME"]).glob("managed-*/history.json")
+        current, previous = json.loads(history.read_text())
+        assert previous["name"].startswith("0.0.0-")
+        assert current["name"].startswith(manifest["version"] + "-")
+        assert f"-{manifest['revision']}-" in current["name"]

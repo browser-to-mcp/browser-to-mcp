@@ -258,7 +258,7 @@ def test_real_stdio_server_adopts_changes_only_on_restart(tmp_path, tested):
             async with ClientSession(read, write) as client:
                 await client.initialize()
                 tools = await client.list_tools()
-                assert len(tools.tools) == 1
+                assert [t.name for t in tools.tools] == ["catalog_check", "run_saved_task"]
                 library.retire(tool, revision=library.review(tool, 1)["tool"]["revision"])
                 result = await client.call_tool(
                     tools.tools[0].name, {"query": "red", "color": "all"}
@@ -269,7 +269,7 @@ def test_real_stdio_server_adopts_changes_only_on_restart(tmp_path, tested):
         async with stdio_client(parameters) as (read, write):
             async with ClientSession(read, write) as client:
                 await client.initialize()
-                assert (await client.list_tools()).tools == []
+                assert [t.name for t in (await client.list_tools()).tools] == ["run_saved_task"]
 
     asyncio.run(invoke())
 

@@ -140,7 +140,7 @@ async def publish(service, site, base, review):
 
 async def verify(session, site, base, review):
     tools = (await session.list_tools()).tools
-    assert [tool.name for tool in tools] == [NAME]
+    assert [tool.name for tool in tools] == [NAME, "run_saved_task"]
     assert tools[0].inputSchema["properties"]["categories"]["items"]["enum"] == NAMES
     assert set(tools[0].inputSchema["required"]) == set(A)
     first = None

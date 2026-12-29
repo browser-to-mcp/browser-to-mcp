@@ -73,7 +73,11 @@ def run_library(args):
         library = Library(args.directory)
         if op == "server":
             create_server(
-                library.published(), args.trace_dir, args.timeout_seconds, catalogs=args.catalog
+                library.published(),
+                args.trace_dir,
+                args.timeout_seconds,
+                catalogs=args.catalog,
+                library=library,
             ).run(transport="stdio")
             return 0
         if op == "import":

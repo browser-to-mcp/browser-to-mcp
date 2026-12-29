@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.tools.base import Tool
@@ -30,6 +30,9 @@ from browser_to_mcp.replay import (
 from browser_to_mcp.tracing import attempt_summary, redact_text
 from browser_to_mcp.validation import WorkflowValidationError, validate_workflow_policy
 from browser_to_mcp.verification.completeness import metadata as verification_metadata
+
+if TYPE_CHECKING:
+    from browser_to_mcp.library.store import Library
 
 
 @dataclass(slots=True)
@@ -101,6 +104,7 @@ def create_server(
     timeout_seconds: int = 300,
     *,
     catalogs: Iterable[str] = (),
+    library: Library | None = None,
 ) -> FastMCP:
     """Create an MCP server containing only the supplied validated workflows."""
 
@@ -131,15 +135,21 @@ def create_server(
                 compiled_workflows, bindings, trace_dir=trace_dir, timeout_seconds=timeout_seconds
             )
         )
-    return FastMCP(
-        name="browser-to-mcp",
-        instructions=(
-            "Expose reviewed, read-only browser workflows as typed local tools. "
-            "Each tool replays its declared workflow and returns structured outputs "
-            "with trace provenance."
-        ),
-        tools=tools,
+    instructions = (
+        "Expose reviewed, read-only browser workflows as typed local tools. "
+        "Each tool replays its declared workflow and returns structured outputs "
+        "with trace provenance."
     )
+    if library is not None:
+        from browser_to_mcp.library.tasks import saved_task_tool
+
+        lookup = saved_task_tool(compiled_workflows, tools, library)
+        tools.append(lookup)
+        instructions += (
+            f" Use {lookup.name} to find an approved local listing by its page and fields. "
+            "Ask before choosing between matches. A missing match does not authorize a build."
+        )
+    return FastMCP(name="browser-to-mcp", instructions=instructions, tools=tools)
 
 
 def serve_workflows(

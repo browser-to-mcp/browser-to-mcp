@@ -188,6 +188,106 @@ The input types and constraints must still pass the saved tool's checks.
 current page. A failure never returns an earlier result or switches to Cloud.
 For an explicit one-off read or new draft, use the separate jobs server.
 
+## Repair a saved listing
+
+A page may move its price from one element to another. Keep the failed
+call's trace. Use the same library directory you used when publishing.
+If you set a custom directory, put `--directory PATH` after `library` in
+each command below.
+
+### Understand the failure
+
+```bash
+uv run browser-to-mcp library repair inspect TRACE.json
+```
+
+This reads the trace offline. A failed saved MCP call also includes guidance
+in `_meta.diagnosis`. If the call failed before recording a trace, you can
+inspect its structured error JSON instead.
+
+- A verified empty list is a valid result. An unreadable list is a failure.
+- Correct invalid inputs. Check availability after an outage. Stop on
+  refusal, sign-in or a withdrawn approval.
+- A missing required field can indicate a layout change. Confirm what changed
+  independently. A timeout alone cannot establish that the layout changed.
+  If you confirmed the results area moved after navigation succeeded, use
+  `inspect TRACE.json --confirm-layout` to check that specific failure.
+
+Repairs support fixed, public, single-page record lists with no input fields.
+They can change selectors for the results area, rows or fields. Destinations,
+permissions, field meanings, deduplication, assertions and other behavior must
+stay the same. A new paging mechanism needs separate review.
+
+### Prepare a change offline
+
+```bash
+uv run browser-to-mcp library repair inspect TRACE.json --export fix
+```
+
+Choose a new private folder. For a confirmed results-area timeout, also pass
+`--confirm-layout` here. Edit only the affected selector in `fix/candidate.json`.
+For example, if the price moved from `.price` to `.cost`, the selector
+`.price, .cost` can support both layouts when exactly one matches.
+
+In `fix/case.json`, fill in `fixture_html` with a small public or invented
+example of the changed markup. It must reproduce the same failure on the
+original tool. Keep the independently checked answer from the original
+demonstration. Never paste a logged-in page, cookies or private data.
+
+```bash
+uv run browser-to-mcp library repair propose TRACE.json fix/candidate.json fix/case.json \
+  --revision REVISION --confirm-layout --attempt-limit 2 --max-seconds 90
+```
+
+Use the revision from inspection. This saves a separate draft without making
+a website request. Each accepted draft uses one attempt, including a draft
+you cancel. Choose one to three attempts per original version and one to 300
+seconds per attempt. You may lower those limits. The draft uses no hosted
+browser or model.
+
+### Test, review and switch
+
+```bash
+uv run browser-to-mcp library repair review TOOL_ID NEW_VERSION
+uv run browser-to-mcp library repair test TOOL_ID NEW_VERSION \
+  --revision DRAFT_REVISION --plan-sha256 PLAN_SHA --approve-plan
+uv run browser-to-mcp library repair review TOOL_ID NEW_VERSION
+```
+
+Check the failure, selector differences, permissions, cases and budget first.
+Use `tool.id`, `version.version`, `tool.revision` and `plan_sha256` from the
+draft. Use the full hashes including their `sha256:` prefix.
+
+Testing first checks the original and proposed versions on the changed HTML
+with scripts and network access disabled. The remaining checks use the
+original plan and may visit the approved website. The failed call is never
+automatically retried. If any check fails, the live version stays active.
+To stop a draft or a running check, use its current revision in another terminal.
+
+```bash
+uv run browser-to-mcp library repair cancel TOOL_ID NEW_VERSION --revision CURRENT_REVISION
+```
+
+If the status is `tested`, review every result. To switch, use the **new**
+`tool.revision` and `version.sha` from the tested repair.
+
+```bash
+uv run browser-to-mcp library publish TOOL_ID NEW_VERSION \
+  --revision TESTED_REVISION --candidate-sha256 NEW_SHA --approve
+```
+
+Restart the MCP client and make a fresh call. To restore an earlier approval,
+review that version to get its hash and the current tool revision.
+
+```bash
+uv run browser-to-mcp library review TOOL_ID OLD_VERSION
+uv run browser-to-mcp library rollback TOOL_ID OLD_VERSION \
+  --revision CURRENT_REVISION --candidate-sha256 OLD_SHA
+```
+
+Restart again after rollback. These are manual checks. No scheduler or
+notifications are enabled.
+
 ## Check a saved job search after a restart
 
 From the repository root, use Node.js 22 or later and uv. The package test

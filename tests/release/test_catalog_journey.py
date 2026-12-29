@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from builder_site import serve
+from pilot_report import BUILDS, LAYOUTS, REPLAYS, record_replay
 from test_release_journey import build, catalog_outputs, client
 
 from browser_to_mcp.evaluation.service import _exact
@@ -13,7 +14,7 @@ from browser_to_mcp.interface.service import Interface
 from browser_to_mcp.tracing import WorkflowTrace
 
 
-@pytest.mark.parametrize("layout", ["books", "laptops", "clothing"])
+@pytest.mark.parametrize("layout", LAYOUTS)
 def test_complete_shared_catalog_journey(layout, shared_catalog_report):
     report, path = shared_catalog_report
     report["mcp_sdk_version"] = version("mcp")
@@ -25,7 +26,7 @@ def test_complete_shared_catalog_journey(layout, shared_catalog_report):
 
         async def exercise():
             async with client("jobs", "--directory", service.jobs.directory, "server") as jobs:
-                for attempt in range(1, 4):
+                for attempt in BUILDS:
                     review = await build(
                         service, jobs, base, layout, attempt, report, catalog_site=site
                     )
@@ -48,7 +49,7 @@ def test_complete_shared_catalog_journey(layout, shared_catalog_report):
                 for case in ("full", "limited", "empty"):
                     site.mode = "empty" if case == "empty" else "normal"
                     inputs = dict(catalog=layout, **({"max_pages": 1} if case == "limited" else {}))
-                    for attempt in range(1, 11):
+                    for attempt in REPLAYS:
                         observation = dict(
                             layout=layout,
                             case=case,
@@ -88,13 +89,7 @@ def test_complete_shared_catalog_journey(layout, shared_catalog_report):
                             assert trace.metadata.publication == meta["publication"]
                             assert meta["publication"]["version"] == 3
                             assert meta["publication"]["tool_id"] == review["tool"]["id"]
-                            observation.update(
-                                matched=True,
-                                trace_path=meta["trace_path"],
-                                run_id=trace.metadata.run_id,
-                                browser_version=trace.metadata.browser_version,
-                                browser_seconds=meta["duration_seconds"],
-                            )
+                            record_replay(observation, trace, meta)
                         finally:
                             observation["seconds"] = round(
                                 asyncio.get_running_loop().time() - started, 3

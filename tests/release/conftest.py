@@ -1,18 +1,15 @@
 import json
-import math
 import os
-import statistics
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pilot_report import summarize
 
 from browser_to_mcp.evaluation.service import _source_version
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "builder"))
-
-EXPECTED_REPLAYS = 3 * 3 * 10  # layouts × cases × attempts per case
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +45,10 @@ def measured_report(tmp_path_factory, variable, interface):
         "source": _source_version().model_dump(mode="json"),
         "proposal_source": "fixed protocol replies; no actual model inference",
         "client": "Python MCP SDK over STDIO; not a native assistant client",
+        "timing": (
+            "In runs, seconds covers the full MCP call and test checks. "
+            "browser_seconds measures engine replay time, including validation and trace work."
+        ),
         "installation_seconds": None,
         "manual_baseline_seconds": None,
         "newcomer_seconds": None,
@@ -65,37 +66,8 @@ def measured_report(tmp_path_factory, variable, interface):
     try:
         yield report, path
     finally:
-        builds, runs = report["builds"], report["runs"]
-        seconds = sorted(r["seconds"] for r in runs)
-        passed = sum(r["matched"] for r in runs)
         report["finished_at"] = datetime.now(UTC).isoformat()
-        report["replay_summary"] = {
-            "requested": EXPECTED_REPLAYS,
-            "attempted": len(runs),
-            "passed": passed,
-            "failed": len(runs) - passed,
-            "missing": max(0, EXPECTED_REPLAYS - len(runs)),
-            "total_seconds": round(math.fsum(seconds), 3),
-        }
-        report["gates"] = {
-            "controlled_creation": len(builds) == 9 and sum(b["matched"] for b in builds) >= 8,
-            "controlled_first_result": len(builds) == 9
-            and sum(b["matched"] and b["seconds"] <= 600 for b in builds) >= 8,
-            "controlled_correctness": len(runs) == EXPECTED_REPLAYS and passed == len(runs),
-            "controlled_latency": len(runs) == EXPECTED_REPLAYS
-            and seconds[math.ceil(0.95 * len(seconds)) - 1] <= 10,
-            "complete_journeys": len(report["journeys"]) == 3
-            and all(j["matched"] for j in report["journeys"]),
-            "model_cost": "unmeasured; no inference performed",
-            "live_creation": "pending real-model trials (#62)",
-            "human_baseline_and_newcomer": "pending (#66)",
-            "repeat_use": "pending real users (#66)",
-            "release": "pending; controlled checks alone do not complete #66",
-        }
-        report["latency_seconds"] = {
-            "median": statistics.median(seconds) if seconds else None,
-            "p95_nearest_rank": seconds[math.ceil(0.95 * len(seconds)) - 1] if seconds else None,
-        }
+        report.update(summarize(report))
         path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
         failed = [name for name, passed in report["gates"].items() if passed is False]
         if failed:

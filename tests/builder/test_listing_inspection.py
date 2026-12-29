@@ -138,6 +138,41 @@ def test_samples_cannot_hide_missed_rows_or_invalid_last_card(
     assert not result.get("artifact") and not result.get("preview")
 
 
+def collections(size=180):
+    # These panels share a layout. Only their inner lists contain products.
+    return "".join(
+        '<div class="panel">'
+        + listing(size if i == 5 else 6)
+        .replace("main", "ol")
+        .replace("article", "li")
+        .replace('id="catalog"', 'id="catalog"' if i == 5 else "")
+        + "</div>"
+        for i in range(7)
+    )
+
+
+def test_late_list_remains_visible_when_page_sections_are_sampled(store, catalog_site, tmp_path):
+    site, base = catalog_site
+    site.markup = collections()
+    job = start(store, base)
+    view = snapshot(store, job)
+    assert [group["count"] for group in view["sampled_groups"]] == [6, 6, 6, 6, 6, 180, 6]
+    rows = replay(store, finish(store, job, rows="li"), tmp_path)
+    assert [row["title"] for row in rows] == [f"Shirt {i}" for i in range(180)]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_nested_list_rejects_incomplete_or_changed_rows(store, catalog_site, changed):
+    site, base = catalog_site
+    site.markup = collections()
+    job = start(store, base)
+    if changed:
+        site.markup = collections(179)
+    result = finish(store, job, rows="li" if changed else "li:nth-child(-n+3)")
+    assert result["state"] == "failed" and result["error"]["code"] == "listing_incomplete"
+    assert not result.get("artifact") and not result.get("preview")
+
+
 def test_repeated_options_inside_div_cards_do_not_hide_the_product_group(
     store, catalog_site, tmp_path
 ):

@@ -258,6 +258,55 @@ def test_static_constraint_and_single_page_count(store, catalog_site, static):
     asyncio.run(check())
 
 
+def test_disposable_read_verifies_only_the_requested_nested_list(store, catalog_site):
+    site, base = catalog_site
+
+    def section(index):
+        rows = "".join(
+            f'<li><a class="title" title="Book {i}" href="/products/{index}/{i}">Book {i}</a>'
+            f'<b class="price">£{i}</b></li>'
+            for i in range(276 if index == 1 else 5)
+        )
+        target = ' id="catalog"' if index == 1 else ""
+        return (
+            f'<div class="row"><h2>Collection {index}</h2><ol{target}>{rows}</ol>'
+            f'<a href="/more/{index}">More</a></div>'
+        )
+
+    site.markup = "".join(section(i) for i in range(7))
+
+    async def check():
+        async with managed(store) as client:
+            payload = request(base, mode=None, count=None, actions=7, static_only=True)
+            payload["task"] = {**task(base, max_pages=1, max_items=500), "inputs": {}}
+            job_id = (await call(client, "start_task_build_job", **payload))["id"]
+            waiting = await poll(client, job_id)
+            assert waiting["state"] == "waiting_for_input", waiting
+            ctx = await call(client, "read_task_context", job_id=job_id)
+            plan = proposal(paged=False)
+            plan["record"]["rows"] = "li"
+            await call(
+                client,
+                "submit_task_proposal",
+                job_id=job_id,
+                proposal={**plan, "bindings": {}},
+                question_id=ctx["question_id"],
+                revision=ctx["revision"],
+            )
+            done = await poll(client, job_id)
+            assert done["state"] == "completed", done["error"]
+            assert done["temporary"] and not done["artifact"]
+            run = done["execution"]
+            assert run["verification"]["stage"] == "execution"
+            assert run["verified_count"] == run["verification"]["unique_records"] == 276
+            assert run["result"] == [
+                dict(title=f"Book {i}", price_text=f"£{i}", product_url=f"{base}/products/1/{i}")
+                for i in range(276)
+            ]
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("count", [None, 3])
 def test_numbered_listing_reads_only_requested_scope(store, count):
     async def check(base):

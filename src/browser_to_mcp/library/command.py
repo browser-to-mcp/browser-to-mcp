@@ -7,6 +7,7 @@ from pathlib import Path
 
 from browser_to_mcp.compiler import SchemaCompilationError
 from browser_to_mcp.jobs.models import JobError
+from browser_to_mcp.repair.command import add_repair_parser, run_repair
 from browser_to_mcp.server import ServerConfigurationError, create_server
 
 from .enable import add_enable_parser, enable
@@ -20,6 +21,7 @@ def add_library_parser(subparsers):
     parser.add_argument("--directory", type=Path, default=Path(".browser-to-mcp-library"))
     commands = parser.add_subparsers(dest="library_command", required=True)
     add_enable_parser(commands)
+    add_repair_parser(commands)
     imp = commands.add_parser(
         "import", help="Validate YAML and import an immutable draft, never publish."
     )
@@ -80,7 +82,9 @@ def run_library(args):
                 library=library,
             ).run(transport="stdio")
             return 0
-        if op == "import":
+        if op == "repair":
+            result = run_repair(library, args)
+        elif op == "import":
             result = library.import_draft(
                 args.candidate,
                 origin=args.origin,
@@ -111,7 +115,9 @@ def run_library(args):
         print(json.dumps(result, sort_keys=True))
         return (
             1
-            if isinstance(result, dict) and result.get("version", {}).get("state") == "failed"
+            if isinstance(result, dict)
+            and isinstance(result.get("version"), dict)
+            and result["version"].get("state") == "failed"
             else 0
         )
     except (LibraryError, ServerConfigurationError) as error:

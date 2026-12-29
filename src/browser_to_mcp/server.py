@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
@@ -125,7 +126,7 @@ def create_server(
         raise ServerConfigurationError(error.path, error.message) from error
 
     tools = [
-        _workflow_tool(item, trace_dir=trace_dir, timeout_seconds=timeout_seconds)
+        _workflow_tool(item, trace_dir=trace_dir, timeout_seconds=timeout_seconds, library=library)
         for item in compiled_workflows
     ]
     if bindings := tuple(catalogs):
@@ -170,6 +171,7 @@ def _workflow_tool(
     *,
     trace_dir: Path | None,
     timeout_seconds: int,
+    library: Library | None = None,
 ) -> Tool:
     loaded = compiled.loaded
     workflow = loaded.workflow
@@ -207,7 +209,13 @@ def _workflow_tool(
                 is_error=True,
             )
         except WorkflowExecutionError as error:
-            return with_metadata(_error_result(error, workflow, kwargs), error)
+            response = with_metadata(_error_result(error, workflow, kwargs), error)
+            if library is not None and loaded.publication:
+                from browser_to_mcp.repair.service import failure_guidance
+
+                diagnosis = await asyncio.to_thread(failure_guidance, library, error)
+                response.meta = {**(response.meta or {}), "diagnosis": diagnosis}
+            return response
 
         payload = {
             "workflow": result.workflow,

@@ -178,7 +178,10 @@ def test_upgrade_in_place(tmp_path):
             }
 
             async with session(library, tmp_path, settings) as client:
-                assert [t.name for t in (await client.list_tools()).tools] == ["catalog_check"]
+                assert [t.name for t in (await client.list_tools()).tools] == [
+                    "catalog_check",
+                    "run_saved_task",
+                ]
                 check_active(version)
                 for case in cases["cases"][:2]:
                     result = await client.call_tool("catalog_check", case["inputs"])
@@ -303,7 +306,10 @@ env.PLAYWRIGHT_BROWSERS_PATH = "{project}/cache"
     async def verify():
         for name in ("browser-to-mcp", "browser-to-mcp-jobs"):
             async with session(entries[name], tmp_path, env) as client:
-                tools = (await client.list_tools()).tools
-                assert bool(tools) == name.endswith("-jobs")
+                tools = {t.name for t in (await client.list_tools()).tools}
+                if name.endswith("-jobs"):
+                    assert "start_task_build_job" in tools
+                else:
+                    assert tools == {"run_saved_task"}
 
     asyncio.run(verify())

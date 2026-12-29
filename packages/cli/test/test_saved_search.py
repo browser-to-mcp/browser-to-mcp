@@ -1,4 +1,4 @@
-"""Install the npm build in isolation, approve once and check ten fresh MCP calls."""
+"""Install the npm build in isolation, approve once and replay by name and task."""
 
 import asyncio
 import json
@@ -6,6 +6,7 @@ import os
 import shutil
 from contextlib import suppress
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ from browser_to_mcp.evaluation.service import digest
 from browser_to_mcp.library.store import Library
 from browser_to_mcp.runtime.usage import ReplayUsage
 from browser_to_mcp.tracing import WorkflowTrace
+
+LIBRARY_TOOLS = ["job_search", "run_saved_task"]
 
 
 def installed(tmp_path, project):
@@ -157,6 +160,50 @@ async def cancel_search(client, site, traces):
                 await pending
 
 
+async def replay_by_task(client, site, base, loaded, traces):
+    task = {
+        "start_url": base + "/jobs",
+        "fields": {"title": {}, "job_url": {"link_path_prefix": "/jobs/"}},
+        "unique_by": "job_url",
+        "static_only": True,
+    }
+    site.markup = BOARD
+    site.hits.clear()
+    before = set(traces.glob("*.json"))
+    lookup = await client.call_tool("run_saved_task", {"task": task, "lookup_only": True})
+    assert not lookup.isError, lookup
+    assert lookup.structuredContent["status"] == "matched"
+    assert site.hits == [] and set(traces.glob("*.json")) == before
+
+    # A changed title with the same links and count must come from a fresh read.
+    site.markup = BOARD.replace("Designer", "Researcher", 1)
+    result = await client.call_tool("run_saved_task", {"task": task})
+    assert not result.isError, result
+    assert result.meta["publication"] == asdict(loaded.publication)
+    data = result.structuredContent
+    assert data["status"] == "executed" and data["reused"] is True
+    assert data["manifest_digest"] == loaded.manifest_digest
+    assert data["outputs"] == {"result": expected(base, "Researcher")}
+    assert data["elapsed_seconds"] > 0
+    assert datetime.fromisoformat(data["fetched_at"]).tzinfo == UTC
+    path = Path(data["trace_path"])
+    assert set(traces.glob("*.json")) - before == {path}
+    trace = check_trace(path, loaded, site, "first_page")
+    assert trace.outputs == data["outputs"]
+    assert result.meta["verification"]["result"] == trace.verification["result"].model_dump()
+
+    # A later denial must never return the previously successful rows.
+    site.hits.clear()
+    site.markup = None
+    site.mode = "blocked"
+    failure = await client.call_tool("run_saved_task", {"task": task})
+    assert failure.isError and failure.meta["publication"] == asdict(loaded.publication)
+    error = failure.structuredContent
+    assert error["category"] == "permission" and "HTTP response 403" in error["message"]
+    assert "outputs" not in error
+    check_trace(Path(error["trace_path"]), loaded, site, "blocked")
+
+
 async def exercise(entry, project, env, site, base, loaded):
     traces = project / ".browser-to-mcp-library/traces"
     publication = asdict(loaded.publication)
@@ -172,7 +219,7 @@ async def exercise(entry, project, env, site, base, loaded):
         ]
         site.hits.clear()
         async with session(entry, project, env) as client:
-            assert [t.name for t in (await client.list_tools()).tools] == ["job_search"]
+            assert [t.name for t in (await client.list_tools()).tools] == LIBRARY_TOOLS
             result = await client.call_tool("job_search", {})
             assert not result.isError, result
             assert result.meta["publication"] == publication
@@ -187,8 +234,11 @@ async def exercise(entry, project, env, site, base, loaded):
     assert set(traces.glob("*.json")) == paths
     print(f"All {len(paths)} searches matched the current page in order.")
 
-    site.markup = None
+    jobs = project / ".browser-to-mcp-jobs/jobs.sqlite3"
+    before = digest(jobs.read_bytes())
     async with session(entry, project, env) as client:
+        await replay_by_task(client, site, base, loaded, traces)
+        assert digest(jobs.read_bytes()) == before
         for mode, outcome in (("broken_board", "failed"), ("blocked", "blocked")):
             site.hits.clear()
             site.mode = mode
@@ -207,7 +257,7 @@ async def exercise(entry, project, env, site, base, loaded):
         path = await cancel_search(client, site, traces)
         trace = check_trace(path, loaded, site, "cancelled")
         assert "cancelled" in trace.error.message
-        assert [t.name for t in (await client.list_tools()).tools] == ["job_search"]
+        assert [t.name for t in (await client.list_tools()).tools] == LIBRARY_TOOLS
 
 
 def test_installed_saved_search(tmp_path):

@@ -4,7 +4,7 @@ import asyncio
 from uuid import uuid4
 
 import pytest
-from builder_site import expected, proposal, serve, task
+from builder_site import expected, expected_books, nested_books, proposal, serve, task
 from test_managed_mcp import call, managed, poll
 
 
@@ -261,20 +261,7 @@ def test_static_constraint_and_single_page_count(store, catalog_site, static):
 def test_disposable_read_verifies_only_the_requested_nested_list(store, catalog_site):
     site, base = catalog_site
 
-    def section(index):
-        rows = "".join(
-            f'<li><a class="title" title="Book {i}" href="/products/{index}/{i}">Book {i}</a>'
-            f'<b class="price">£{i}</b></li>'
-            for i in range(276 if index == 1 else 5)
-        )
-        target = ' id="catalog"' if index == 1 else ""
-        intro = '<p>See our <a href="/guide">guide</a>.</p>' if index == 0 else ""
-        return (
-            f'<div class="row"><h2>Collection {index}</h2>{intro}<ol{target}>{rows}</ol>'
-            f'<a href="/more/{index}">More</a></div>'
-        )
-
-    site.markup = "".join(section(i) for i in range(7))
+    site.markup = nested_books()
 
     async def check():
         async with managed(store) as client:
@@ -300,10 +287,7 @@ def test_disposable_read_verifies_only_the_requested_nested_list(store, catalog_
             run = done["execution"]
             assert run["verification"]["stage"] == "execution"
             assert run["verified_count"] == run["verification"]["unique_records"] == 276
-            assert run["result"] == [
-                dict(title=f"Book {i}", price_text=f"£{i}", product_url=f"{base}/products/1/{i}")
-                for i in range(276)
-            ]
+            assert run["result"] == expected_books(base)
 
     asyncio.run(check())
 

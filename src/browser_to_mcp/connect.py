@@ -108,18 +108,24 @@ def _codex(*args: str) -> str:
     return result.stdout
 
 
-def _matches_saved_entry(name: str, transport: dict) -> bool:
+def _matches_saved_entry(name: str, transport: dict | None) -> bool:
     """Codex get omits settings such as required that add would erase."""
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     try:
         with (home / "config.toml").open("rb") as profile:
-            saved = tomllib.load(profile)["mcp_servers"][name]
-    except (OSError, ValueError, KeyError, TypeError):
+            servers = tomllib.load(profile).get("mcp_servers", {})
+    except FileNotFoundError:
+        return transport is None
+    except (OSError, ValueError):
         return False
+    if not isinstance(servers, dict):
+        return False
+    if transport is None:
+        return name not in servers
     expected = {"command": transport["command"], "args": transport["args"]}
     if transport.get("env"):
         expected["env"] = transport["env"]
-    return saved == expected
+    return servers.get(name) == expected
 
 
 def _can_upgrade(name: str, existing: dict, desired: dict) -> bool:
@@ -221,17 +227,19 @@ def _add(name: str, item: dict) -> None:
     _codex("add", name, *options, "--", item["command"], *item["args"])
 
 
-def _apply(pending: dict, existing: dict, *, verify_saved: bool = False) -> None:
+def _apply(pending: dict, existing: dict) -> None:
     """Restore earlier changes if a later registration fails."""
     changed = []
     try:
         for name, item in pending.items():
             attempted = False
-            if verify_saved and not _matches_saved_entry(name, existing[name]["transport"]):
-                raise CodexError("Codex registration changed during upgrade.")
+            # A second server may have been edited since we inspected both registrations.
+            before = existing[name]["transport"] if name in existing else None
+            if not _matches_saved_entry(name, before):
+                raise CodexError("Codex registration changed during setup.")
             attempted = True
             _add(name, item)
-            if verify_saved and not _matches_saved_entry(name, item):
+            if not _matches_saved_entry(name, item):
                 raise CodexError("Codex did not save the expected registration.")
             changed.append(name)
     except CodexError:
@@ -240,7 +248,7 @@ def _apply(pending: dict, existing: dict, *, verify_saved: bool = False) -> None
             changed.append(name)
         incomplete = False
         for name in reversed(changed):
-            if verify_saved and not _matches_saved_entry(name, pending[name]):
+            if not _matches_saved_entry(name, pending[name]):
                 incomplete = True
                 continue
             try:

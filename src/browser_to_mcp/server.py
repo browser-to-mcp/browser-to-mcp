@@ -20,6 +20,7 @@ from browser_to_mcp.compiler import (
     compile_workflows,
 )
 from browser_to_mcp.loader import LoadedWorkflow, load_workflow
+from browser_to_mcp.mcp_runtime import versioned_server
 from browser_to_mcp.models import Workflow
 from browser_to_mcp.replay import (
     WorkflowExecutionError,
@@ -149,7 +150,7 @@ def create_server(
             f" Use {lookup.name} to find an approved local listing by its page and fields. "
             "Ask before choosing between matches. A missing match does not authorize a build."
         )
-    return FastMCP(name="browser-to-mcp", instructions=instructions, tools=tools)
+    return versioned_server(name="browser-to-mcp", instructions=instructions, tools=tools)
 
 
 def serve_workflows(

@@ -96,7 +96,7 @@ def migrate() -> str:
         return "current"
     if config.read_bytes() != before:
         raise CodexError("Codex settings changed during upgrade.")
-    _apply(pending, existing, verify_saved=True)
+    _apply(pending, existing)
     return "migrated"
 
 

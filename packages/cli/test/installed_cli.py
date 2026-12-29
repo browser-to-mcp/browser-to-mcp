@@ -51,10 +51,12 @@ def install(package, prefix, version, env, *, scripts=False, local=False):
 
 
 @asynccontextmanager
-async def session(entry, cwd, env):
+async def session(entry, cwd, env, *, expected_version=None):
     params = StdioServerParameters(
         command=entry["command"], args=entry["args"], cwd=cwd, env={**env, **entry["env"]}
     )
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
-        await client.initialize()
+        info = await client.initialize()
+        if expected_version is not None:
+            assert info.serverInfo.version == expected_version
         yield client

@@ -60,6 +60,24 @@ shows the `before` and `desired` commands for eligible changes. Restart
 Codex after migration. Use `browser-to-mcp connect codex --check` to see
 what the next session will launch.
 
+The CLI, the configured launcher and the running MCP server can differ.
+Check the following in order.
+
+1. Run `browser-to-mcp --version` in a terminal.
+2. Run `browser-to-mcp connect codex --check` from the original folder.
+   `launcher_mismatch` flags a different launcher. `runtime_home_mismatch`
+   flags a different runtime directory setting. For a custom npm connection,
+   the check leaves an unknown version as `null` and never runs that command.
+   Review the registration locally before changing anything.
+3. Fully restart the client. In a client that shows the MCP initialization
+   response, compare `serverInfo.version` for **both** servers with the expected
+   npm version. Managed engines with this reporting feature identify the
+   version actually running, including an older engine selected after setup
+   failed. Earlier builds can report the MCP SDK's version instead. Check
+   the launcher's startup warning and active runtime before trusting that value.
+
+Keep local paths and raw configuration private when reporting version problems.
+
 - `current` means the server already uses the requested launcher.
 - `migrate` switches a recognized older entry. Migration leaves `absent`
   servers alone. Regular setup can `add` them.

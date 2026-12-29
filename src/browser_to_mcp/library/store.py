@@ -99,6 +99,15 @@ class Library:
                     tool TEXT NOT NULL, version INTEGER NOT NULL, evidence_sha TEXT NOT NULL,
                     approved TEXT NOT NULL, PRIMARY KEY(tool,version),
                     FOREIGN KEY(tool,version) REFERENCES versions);
+                CREATE TABLE IF NOT EXISTS repairs (
+                    tool TEXT NOT NULL, version INTEGER NOT NULL, parent INTEGER NOT NULL,
+                    parent_sha TEXT NOT NULL, revision INTEGER NOT NULL,
+                    failure_sha TEXT NOT NULL, failure_path TEXT NOT NULL, reason TEXT NOT NULL,
+                    attempt INTEGER NOT NULL, attempt_limit INTEGER NOT NULL,
+                    max_seconds INTEGER NOT NULL, plan TEXT NOT NULL, pin TEXT NOT NULL,
+                    PRIMARY KEY(tool,version), UNIQUE(tool,parent,attempt),
+                    FOREIGN KEY(tool,version) REFERENCES versions,
+                    FOREIGN KEY(tool,parent) REFERENCES versions);
                 CREATE TABLE IF NOT EXISTS audit (
                     sequence INTEGER PRIMARY KEY, tool TEXT NOT NULL, version INTEGER,
                     action TEXT NOT NULL, at TEXT NOT NULL, revision INTEGER NOT NULL);
@@ -245,6 +254,10 @@ class Library:
         with self.connection() as db:
             meta = dict(self._tool(db, tool))
             record = dict(self._version(db, tool, version))
+            repair = db.execute(
+                "SELECT parent, failure_path, pin FROM repairs WHERE tool=? AND version=?",
+                (tool, version),
+            ).fetchone()
             evidence = db.execute(
                 "SELECT * FROM evidence WHERE tool=? AND version=?", (tool, version)
             ).fetchone()
@@ -254,6 +267,7 @@ class Library:
         loaded, _ = check_candidate(record.pop("source"))
         return {
             **listing_reads.review(loaded.workflow),
+            **({"repair": dict(repair)} if repair else {}),
             "tool": meta,
             "version": record,
             "workflow": loaded.workflow.model_dump(mode="json"),
@@ -267,20 +281,28 @@ class Library:
             row = self._version(db, tool, version)
             if row["state"] != "draft":
                 raise LibraryError("Only a fresh draft can receive evidence. Import a new version.")
-            try:
-                verify(row["source"], files, pin)
-                state = "tested"
-            except (ValueError, OSError, KeyError):
-                state = "failed"
-            db.execute(
-                "INSERT INTO evidence VALUES(?,?,?,?,?)",
-                (tool, version, files, pin, digest(files.encode())),
-            )
-            db.execute(
-                "UPDATE states SET state=? WHERE tool=? AND version=?", (state, tool, version)
-            )
-            self._audit(db, tool, version, state)
+            if db.execute(
+                "SELECT 1 FROM repairs WHERE tool=? AND version=?", (tool, version)
+            ).fetchone():
+                raise LibraryError("Use repair test to check the break and the original answers.")
+            self._record_tests(db, row, files, pin)
         return self.review(tool, version)
+
+    def _record_tests(self, db, row, files, pin, *, require_all=False):
+        tool, version = row["tool"], row["version"]
+        try:
+            report = verify(row["source"], files, pin)
+            failed = require_all and any(o.status != "passed" for o in report.observations)
+            state = "failed" if failed else "tested"
+        except (ValueError, OSError, KeyError):
+            state = "failed"
+        db.execute(
+            "INSERT INTO evidence VALUES(?,?,?,?,?)",
+            (tool, version, files, pin, digest(files.encode())),
+        )
+        db.execute("UPDATE states SET state=? WHERE tool=? AND version=?", (state, tool, version))
+        self._audit(db, tool, version, state)
+        return state
 
     def activate(self, tool, version, *, revision, candidate_sha256, approve=False, rollback=False):
         with self.connection(write=True) as db:
@@ -300,6 +322,20 @@ class Library:
             ).fetchone()
             if not evidence or row["state"] not in {"tested", "retired", "published"}:
                 raise LibraryError("Publication requires passing evidence for this exact version.")
+            repair = db.execute(
+                "SELECT * FROM repairs WHERE tool=? AND version=?", (tool, version)
+            ).fetchone()
+            if repair and not approval:
+                if (
+                    meta["live"] != repair["parent"]
+                    or meta["revision"] != repair["revision"]
+                    or evidence["pin"] != repair["pin"]
+                ):
+                    raise LibraryError("Repair review is stale. Check the current publication.")
+                parent, parent_tests = self._published_record(db, meta)
+                if parent["sha"] != repair["parent_sha"]:
+                    raise LibraryError("The version under repair changed.")
+                verify(parent["source"], parent_tests["files"], parent_tests["pin"])
             if rollback and not approval:
                 raise LibraryError("Rollback requires a previously approved version.")
             if not rollback and not approve:

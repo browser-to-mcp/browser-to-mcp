@@ -402,6 +402,8 @@ class Interface:
                     "Review and explicitly approve the independently written expected answers."
                 )
             review = self.library.review(args["tool_id"], args["version"])
+            if review.get("repair"):
+                raise InterfaceError("Use library repair test to run the reviewed repair plan.")
             try:
                 suite = reviewed_suite(args["suite"], review["version"]["sha"])
             except ReviewRequired as error:

@@ -268,8 +268,9 @@ def test_disposable_read_verifies_only_the_requested_nested_list(store, catalog_
             for i in range(276 if index == 1 else 5)
         )
         target = ' id="catalog"' if index == 1 else ""
+        intro = '<p>See our <a href="/guide">guide</a>.</p>' if index == 0 else ""
         return (
-            f'<div class="row"><h2>Collection {index}</h2><ol{target}>{rows}</ol>'
+            f'<div class="row"><h2>Collection {index}</h2>{intro}<ol{target}>{rows}</ol>'
             f'<a href="/more/{index}">More</a></div>'
         )
 

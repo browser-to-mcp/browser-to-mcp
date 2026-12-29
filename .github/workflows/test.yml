@@ -43,24 +43,11 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked --all-groups
-      - name: Install Chromium headless shell
-        if: matrix.name != 'docs'
-        run: uv run playwright install --only-shell chromium
       - name: Verify sandboxed Chromium starts
         if: matrix.name != 'docs'
         env:
           DEBUG: pw:browser
-        shell: bash
-        run: |
-          # Hosted images often already have the libraries needed by headless Chromium.
-          log="$RUNNER_TEMP/chromium-check.log"
-          if uv run python scripts/check_chromium_sandbox.py 2>&1 | tee "$log"; then
-            exit 0
-          fi
-          # Only repair missing libraries. Sandbox and other failures stay fatal.
-          grep -q '^chromium_dependencies ' "$log" || exit 1
-          uv run playwright install-deps chromium
-          uv run python scripts/check_chromium_sandbox.py
+        run: bash scripts/ci_chromium.sh
       - name: Run ${{ matrix.name }} tests
         env:
           PYTEST_ADDOPTS: ${{ matrix.args }}
@@ -95,8 +82,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run format:check
       - run: npm test
-      - run: uv run --locked playwright install-deps chromium
+      - name: Verify sandboxed Chromium starts
+        run: bash scripts/ci_chromium.sh
       - run: npm run test:pack
+        env:
+          # The installed CLI must provision its own browser, even after the startup check.
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/packed-chromium
 
   debian:
     name: Tests / clean Debian 13 x64 npm install

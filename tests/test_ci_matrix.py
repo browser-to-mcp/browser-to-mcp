@@ -1,5 +1,6 @@
 """Guard the narrow docs-only path and the full test matrix."""
 
+import os
 import runpy
 import subprocess
 from pathlib import Path
@@ -126,45 +127,73 @@ def test_pytest_gate_requires_planned_results(scope, plan, tests, npm, debian, p
     assert (result.returncode == 0) is passes
 
 
+def test_npm_and_python_use_the_same_chromium_check_before_testing():
+    workflow = Path(__file__).parents[1] / ".github/workflows/test.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    for name, command in (("npm", "npm run test:pack"), ("tests", "uv run pytest")):
+        steps = jobs[name]["steps"]
+        probe = next(step for step in steps if step.get("run") == "bash scripts/ci_chromium.sh")
+        tests = next(step for step in steps if step.get("run", "").startswith(command))
+        assert steps.index(probe) < steps.index(tests)
+        assert all("install-deps" not in step.get("run", "") for step in steps)
+        if name == "tests":
+            assert probe["if"] == "matrix.name != 'docs'"
+        else:
+            assert "if" not in probe and "if" not in tests
+            assert "PLAYWRIGHT_BROWSERS_PATH" not in probe.get("env", {})
+            assert tests["env"]["PLAYWRIGHT_BROWSERS_PATH"] == "${{ runner.temp }}/packed-chromium"
+
+
 @pytest.mark.parametrize(
-    ("diagnostic", "retry_status", "checks", "passes"),
+    ("diagnostic", "failed_step", "expected", "passes"),
     [
-        ("", 0, 1, True),
-        ("chromium_dependencies", 0, 2, True),
-        ("chromium_dependencies", 1, 2, False),
-        ("chromium_sandbox", 0, 1, False),
-        ("chromium_startup", 0, 1, False),
+        ("", "", "install probe", True),
+        ("chromium_dependencies", "", "install probe repair probe", True),
+        ("chromium_dependencies", "repair", "install probe repair", False),
+        ("chromium_dependencies", "recheck", "install probe repair probe", False),
+        ("chromium_dependencies", "install", "install", False),
+        ("chromium_sandbox", "", "install probe", False),
+        ("chromium_startup", "", "install probe", False),
+        ("chromium_missing", "", "install probe", False),
     ],
 )
 def test_only_missing_libraries_trigger_a_recheck(
-    tmp_path, diagnostic, retry_status, checks, passes
+    tmp_path, diagnostic, failed_step, expected, passes
 ):
-    workflow = Path(__file__).parents[1] / ".github/workflows/test.yml"
-    steps = yaml.safe_load(workflow.read_text())["jobs"]["tests"]["steps"]
-    check = next(step for step in steps if step.get("name") == "Verify sandboxed Chromium starts")
-    assert check["shell"] == "bash"  # Actions enables pipefail for explicit bash.
-    stub = """
-    uv() {
-        echo "$*" >> "$RUNNER_TEMP/calls"
-        if [[ "$2" = playwright ]]; then
-            touch "$RUNNER_TEMP/installed"
-        elif [[ -f "$RUNNER_TEMP/installed" ]]; then
-            return "$RETRY_STATUS"
-        elif [[ -n "$DIAGNOSTIC" ]]; then
-            echo "$DIAGNOSTIC — failed" >&2
-            return 1
-        fi
-    }
-    """
+    # Execute the actual CI script with a fake uv. A failed command must fail the job.
+    script = Path(__file__).parents[1] / "scripts/ci_chromium.sh"
+    uv = tmp_path / "uv"
+    uv.write_text(
+        """#!/usr/bin/env bash
+set -eu
+case "$*" in
+    "run --locked playwright install --only-shell chromium") step=install ;;
+    "run --locked playwright install-deps chromium") step=repair ;;
+    "run --locked python scripts/check_chromium_sandbox.py") step=probe ;;
+    *) exit 2 ;;
+esac
+echo "$step" >> "$RUNNER_TEMP/calls"
+if [[ "$step" == "$FAIL" ]]; then
+    exit 1
+elif [[ "$step" == repair ]]; then
+    touch "$RUNNER_TEMP/installed"
+elif [[ "$step" == probe && -f "$RUNNER_TEMP/installed" ]]; then
+    [[ "$FAIL" != recheck ]]
+elif [[ "$step" == probe && -n "$DIAGNOSTIC" ]]; then
+    echo "$DIAGNOSTIC — failed" >&2
+    exit 1
+fi
+"""
+    )
+    uv.chmod(0o700)
     result = subprocess.run(
-        ["bash", "-eo", "pipefail", "-c", stub + check["run"]],
+        ["bash", str(script)],
         env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.defpath}",
             "RUNNER_TEMP": str(tmp_path),
             "DIAGNOSTIC": diagnostic,
-            "RETRY_STATUS": str(retry_status),
+            "FAIL": failed_step,
         },
     )
     assert (result.returncode == 0) is passes
-    probe = "run python scripts/check_chromium_sandbox.py"
-    expected = [probe] if checks == 1 else [probe, "run playwright install-deps chromium", probe]
-    assert (tmp_path / "calls").read_text().splitlines() == expected
+    assert (tmp_path / "calls").read_text().splitlines() == expected.split()

@@ -114,8 +114,9 @@ uv run browser-to-mcp library publish TOOL_ID 1 \
 
 In the [client configuration](README.md#client-configuration), replace
 `args` with `["run", "browser-to-mcp", "library", "server"]`. Restart the
-client after publishing, rolling back or retiring a version. A running server
-keeps the versions it loaded at startup.
+client after publishing, rolling back or retiring a version. Named tools
+keep the versions loaded at startup. Task lookup also checks whether a
+version is still approved before it runs.
 
 Use `library history TOOL_ID` to inspect changes. See `library rollback --help`
 to restore an approved version or `library retire --help` to withdraw a tool.
@@ -124,6 +125,68 @@ For [fixed catalogs](../examples/catalog/), a server can group compatible
 published workflows under `collect_catalog`. For example, after separately
 reviewing and publishing `travel_books`, add `--catalog books=travel_books`
 to the library server and call it with `{"catalog":"books","max_pages":1}`.
+
+## Find a saved listing by task
+
+Ask your assistant to use a saved search for a specific page and say which
+fields to return. You can leave out the tool name. The local library server
+offers `run_saved_task` even when the library is empty. If an existing workflow
+has that name, the server keeps it and calls the lookup tool `run-saved-task`.
+
+For example, these arguments check for an approved HTML-only search on an
+invented board. Lookup stays offline. It opens no browser and starts no build.
+
+```json
+{
+  "lookup_only": true,
+  "task": {
+    "start_url": "https://jobs.example.org/openings",
+    "fields": {
+      "title": {},
+      "job_url": {"link_path_prefix": "/jobs/"}
+    },
+    "unique_by": "job_url",
+    "static_only": true,
+    "count": 20
+  }
+}
+```
+
+Omit `lookup_only` to run a single match. To use a specific match from an
+earlier lookup, copy its entire `selection` object alongside `task`. It pins
+the tool ID, version and both digests. A changed or retired selection stops
+the request. The server never silently chooses a replacement.
+
+| Reply | What to do |
+| --- | --- |
+| `matched` | The offline check found one match. Run it when you want fresh data. |
+| `choose` | Compare the descriptions and limits. Ask the user which selection to run. No page has been opened. |
+| `no_match` | Read the reasons. Review a suggested bundled starter with `--dry-run` or explicitly request a new draft. |
+| `executed` | Check `outputs`, `partial` and `verification`. The reply also includes the version, fetch time in UTC and elapsed seconds. |
+| `invalid_task`, `unavailable` or `failed` | Check the request, approval or reported failure. A refusal ends the read. |
+
+Only single-page, read-only browser listings qualify. The page and fixed URL
+text must match exactly. For a parameterized URL, use the original template
+such as `https://jobs.example.org/openings?q={{query}}` and supply
+`"inputs": {"query": "designer"}` inside `task`. Use public values only.
+The input types and constraints must still pass the saved tool's checks.
+
+- Supply the exact field set. An empty field specification means a required
+  string. Use `type`, `nullable` and `link_path_prefix` to match other fields.
+- Rows stay in page order. With `unique_by`, repeated keys are deduplicated.
+  Otherwise duplicates are rejected. Set `duplicates` explicitly to match
+  another reviewed rule such as `keep`.
+- By default the page host is the only allowed domain. Extra domains must
+  match an explicit `allowed_domains` list. HTML-only access must match
+  `static_only`. Separate feed permissions, frame reads, resource hosts,
+  detail visits and pagination stay outside this first version.
+- Omit `count` for the first page. A count may only lower the approved limit.
+  The trace keeps the full checked page. The reply returns the requested
+  prefix and flags a short or incomplete read as partial.
+
+`reused` means the approved workflow ran again. Each execution reads the
+current page. A failure never returns an earlier result or switches to Cloud.
+For an explicit one-off read or new draft, use the separate jobs server.
 
 ## Check a saved job search after a restart
 
@@ -142,6 +205,9 @@ different links, one repeated link, an empty board and a missing title.
 After approval, the test changes a job's title and link before each of ten
 runs. Each run starts a new MCP server and browser. It must return both
 current jobs in order using the approved version and the original permissions.
+A separate check finds the same workflow by task, changes a title without
+changing the number of rows and verifies the new result. It also checks that
+a later refusal returns no earlier rows.
 
 Look for `test_installed_saved_search` in the npm test output. Each line shows
 the elapsed time, version, outcome, job count and provider counts. A missing

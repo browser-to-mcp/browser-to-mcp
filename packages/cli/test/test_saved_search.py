@@ -14,6 +14,7 @@ from builder_site import serve
 from installed_cli import command, copy_package, install, session
 from job_board import BOARD, build, expected, keep, plan, prepare_checks
 from mcp import McpError, types
+from saved_search_report import RESTARTS, saved_search_report
 
 from browser_to_mcp.evaluation.service import digest
 from browser_to_mcp.library.store import Library
@@ -110,18 +111,6 @@ def check_trace(path, loaded, site, outcome):
     else:
         assert trace.status == "failed" and trace.error and trace.outputs == {}
         assert trace.verification["result"].request_satisfied is None
-    print(
-        json.dumps(
-            dict(
-                run=meta.run_id,
-                version=meta.publication["version"],
-                outcome=outcome,
-                jobs=trace.verification["result"].returned if trace.error is None else None,
-                seconds=round(meta.duration_seconds, 3),
-                **meta.usage.model_dump(),
-            )
-        )
-    )
     return trace
 
 
@@ -160,7 +149,7 @@ async def cancel_search(client, site, traces):
                 await pending
 
 
-async def replay_by_task(client, site, base, loaded, traces):
+async def replay_by_task(client, site, base, loaded, traces, report):
     task = {
         "start_url": base + "/jobs",
         "fields": {"title": {}, "job_url": {"link_path_prefix": "/jobs/"}},
@@ -174,6 +163,7 @@ async def replay_by_task(client, site, base, loaded, traces):
     assert not lookup.isError, lookup
     assert lookup.structuredContent["status"] == "matched"
     assert site.hits == [] and set(traces.glob("*.json")) == before
+    report.lookup_checked = True
 
     # A changed title with the same links and count must come from a fresh read.
     site.markup = BOARD.replace("Designer", "Researcher", 1)
@@ -191,6 +181,7 @@ async def replay_by_task(client, site, base, loaded, traces):
     trace = check_trace(path, loaded, site, "first_page")
     assert trace.outputs == data["outputs"]
     assert result.meta["verification"]["result"] == trace.verification["result"].model_dump()
+    report.record("by_task", trace)
 
     # A later denial must never return the previously successful rows.
     site.hits.clear()
@@ -201,14 +192,14 @@ async def replay_by_task(client, site, base, loaded, traces):
     error = failure.structuredContent
     assert error["category"] == "permission" and "HTTP response 403" in error["message"]
     assert "outputs" not in error
-    check_trace(Path(error["trace_path"]), loaded, site, "blocked")
+    report.record("task_denied", check_trace(Path(error["trace_path"]), loaded, site, "blocked"))
 
 
-async def exercise(entry, project, env, site, base, loaded):
+async def exercise(entry, project, env, site, base, loaded, report):
     traces = project / ".browser-to-mcp-library/traces"
     publication = asdict(loaded.publication)
     paths = set()
-    for number in range(1, 11):
+    for number in range(1, RESTARTS + 1):
         title = f"Engineer {number}"
         site.markup = BOARD.replace("Designer", title, 1).replace(
             "/jobs/1", f"/jobs/{100 + number}"
@@ -231,13 +222,14 @@ async def exercise(entry, project, env, site, base, loaded):
             paths.add(path)
             trace = check_trace(path, loaded, site, "first_page")
             assert trace.outputs == data["outputs"]
+            report.record("by_name", trace)
     assert set(traces.glob("*.json")) == paths
     print(f"All {len(paths)} searches matched the current page in order.")
 
     jobs = project / ".browser-to-mcp-jobs/jobs.sqlite3"
     before = digest(jobs.read_bytes())
     async with session(entry, project, env) as client:
-        await replay_by_task(client, site, base, loaded, traces)
+        await replay_by_task(client, site, base, loaded, traces, report)
         assert digest(jobs.read_bytes()) == before
         for mode, outcome in (("broken_board", "failed"), ("blocked", "blocked")):
             site.hits.clear()
@@ -254,13 +246,20 @@ async def exercise(entry, project, env, site, base, loaded):
                 assert "HTTP response 403" in error["message"]
             trace = check_trace(Path(error["trace_path"]), loaded, site, outcome)
             assert trace.error.category == error["category"]
+            report.record("missing_title" if mode == "broken_board" else "named_denied", trace)
         path = await cancel_search(client, site, traces)
         trace = check_trace(path, loaded, site, "cancelled")
         assert "cancelled" in trace.error.message
+        report.record("cancelled", trace)
         assert [t.name for t in (await client.list_tools()).tools] == LIBRARY_TOOLS
 
 
 def test_installed_saved_search(tmp_path):
+    with saved_search_report() as report:
+        verify_installed_search(tmp_path, report)
+
+
+def verify_installed_search(tmp_path, report):
     project = tmp_path / "fresh project"
     project.mkdir()
     prefix = tmp_path / "npm prefix"
@@ -272,7 +271,9 @@ def test_installed_saved_search(tmp_path):
         package = copy_package(tmp_path / "current")
         install(package, prefix, None, offline)
         # Reopen the original launcher so a fallback to the previous runtime cannot pass.
-        asyncio.run(exercise(config["browser-to-mcp"], project, offline, site, base, loaded))
+        asyncio.run(
+            exercise(config["browser-to-mcp"], project, offline, site, base, loaded, report)
+        )
         manifest = json.loads((package / "dist/engine/manifest.json").read_text())
         (history,) = Path(env["BROWSER_TO_MCP_HOME"]).glob("managed-*/history.json")
         current, previous = json.loads(history.read_text())

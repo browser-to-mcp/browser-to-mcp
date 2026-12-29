@@ -623,6 +623,13 @@ and missing data within a time limit. It reserves space for
 and their evidence cannot fit, the builder reports `page_too_large`.
 After navigation it discards stale references and retries inspection once.
 
+If the page has several lists, set `area` to the container of the list you
+want and make `record.rows` match every row in it. For a large list, the
+builder may show only a few examples. It checks the full group during
+preview. A selector that matches just those examples, or a change in the
+row count between inspection and preview, can cause `listing_incomplete`.
+Check the container and row selector, then inspect the page again if it changed.
+
 ### Listings inside open components
 
 Some sites put each job card inside a web component. The builder marks

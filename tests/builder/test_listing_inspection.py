@@ -138,6 +138,43 @@ def test_samples_cannot_hide_missed_rows_or_invalid_last_card(
     assert not result.get("artifact") and not result.get("preview")
 
 
+def nested_collections(size=180):
+    # These panels share a layout. Only their inner lists contain products.
+    panels = []
+    for index in range(7):
+        count = size if index == 5 else 6
+        target = ' id="catalog"' if index == 5 else ""
+        rows = "".join(
+            f'<li><a class="title" href="/products/{i}" title="Shirt {i}">Shirt {i}</a>'
+            f'<b class="price">£{i + 1}</b></li>'
+            for i in range(count)
+        )
+        panels.append(f'<div class="panel"><ol{target}>{rows}</ol></div>')
+    return "".join(panels)
+
+
+def test_late_list_remains_visible_when_page_sections_are_sampled(store, catalog_site, tmp_path):
+    site, base = catalog_site
+    site.markup = nested_collections()
+    job = start(store, base)
+    view = snapshot(store, job)
+    assert [group["count"] for group in view["sampled_groups"]] == [6, 6, 6, 6, 6, 180, 6]
+    rows = replay(store, finish(store, job, rows="li"), tmp_path)
+    assert [row["title"] for row in rows] == [f"Shirt {i}" for i in range(180)]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_nested_list_rejects_incomplete_or_changed_rows(store, catalog_site, changed):
+    site, base = catalog_site
+    site.markup = nested_collections()
+    job = start(store, base)
+    if changed:
+        site.markup = nested_collections(179)
+    result = finish(store, job, rows="li" if changed else "li:nth-child(-n+3)")
+    assert result["state"] == "failed" and result["error"]["code"] == "listing_incomplete"
+    assert not result.get("artifact") and not result.get("preview")
+
+
 def test_repeated_options_inside_div_cards_do_not_hide_the_product_group(
     store, catalog_site, tmp_path
 ):
@@ -153,6 +190,34 @@ def test_repeated_options_inside_div_cards_do_not_hide_the_product_group(
     assert page["sampled_groups"][0] == {"parent": 1, "tag": "div", "count": 100, "shown": 3}
     rows = replay(store, finish(store, job, rows=".card"), tmp_path)
     assert [row["title"] for row in rows] == [f"Shirt {i}" for i in range(100)]
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        '<h3><a href="/products/{i}">Item {i}</a></h3>{options}',
+        '<a href="/products/{i}">Picture</a><h3>Item {i}</h3>{options}',
+        '{options}<a href="/products/{i}">Item {i}</a>',
+    ],
+    ids=["linked-heading", "linked-picture", "link-after-options"],
+)
+def test_rejects_options_from_just_one_card(store, catalog_site, card):
+    site, base = catalog_site
+    options = "".join(
+        f'<li><a class="title" href="/products/{i}" title="Option {i}">Option {i}</a>'
+        f'<b class="price">£{i}</b></li>'
+        for i in range(6)
+    )
+    options = f"<ul>{options}</ul>"
+    cards = "".join(
+        f'<div class="card">{card.format(i=i, options=options)}</div>' for i in range(40)
+    )
+    site.markup = f'<main id="catalog">{cards}</main>'
+    job = start(store, base)
+    assert snapshot(store, job)["sampled_groups"][0]["count"] == 40
+    result = finish(store, job, rows=".card:first-child li")
+    assert result["state"] == "failed" and result["error"]["code"] == "listing_incomplete"
+    assert not result.get("artifact")
 
 
 def test_damaged_div_without_a_link_still_counts_as_a_card(store, catalog_site):

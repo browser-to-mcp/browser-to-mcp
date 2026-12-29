@@ -126,6 +126,22 @@
       text: text.replace(/\s+/g, ' ').trim().slice(0, 512).toWellFormed(), attrs};
   }
 
+  // A section can contain hundreds of linked rows and a trailing "more" link.
+  // A card needs a link of its own. After a plain section heading, ignore
+  // explanatory text and stop at the list so its footer cannot supply the link.
+  function hasCardLink(item) {
+    let headed = false;
+    for (const child of item.children) {
+      if (child.group || child.containsGroup) {
+        if (headed) break;
+        continue;
+      }
+      if (child.link && (!headed || child.tag === 'a')) return true;
+      if (child.element.matches('h1,h2,h3,h4,h5,h6,[role="heading"]')) headed = true;
+    }
+    return false;
+  }
+
   // A group is made of sibling cards, never a slice of the final output.
   // Keep category links intact on inventory home pages.
   function groupCards() {
@@ -148,8 +164,11 @@
         // alone cannot identify a card unless it is itself a row or link.
         if (!['article', 'li', 'tr', 'a'].includes(tag)) {
           // A grid may itself contain repeated size or color options on each card.
-          if (members.some(m => m.containsGroup) &&
-              !members.every(m => m.containsGroup && m.link)) continue;
+          // Only sample the outer grid when the cards have their own links.
+          if (members.some(m => m.containsGroup)) {
+            if (!members.every(m => m.containsGroup && m.link)) continue;
+            if (!members.some(hasCardLink)) continue;
+          }
           const [first] = members;
           const classes = Array.from(first.element.classList).slice(0, 12);
           if (classes.length) {

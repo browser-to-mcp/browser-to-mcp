@@ -95,19 +95,35 @@ async def _reproduce(job, case, root):
     raise LibraryError("The new example did not reproduce the original failure.")
 
 
-async def _execute(library, job, root):
+def _check_deadline(deadline):
+    # Synchronous file and database work can delay the event loop's timeout callback.
+    if asyncio.get_running_loop().time() >= deadline:
+        raise TimeoutError
+
+
+async def _execute(library, job, root, deadline):
+    def check_active():
+        with library.connection() as db:
+            _current(library, db, job)
+        _check_deadline(deadline)
+
     candidate = root / "candidate.yaml"
     plan = root / "plan.json"
     candidate.write_text(job.source, encoding="utf-8")
     plan.write_text(job.plan, encoding="utf-8")
     _, _, suite, _, _ = prepare_evaluation(candidate, plan, job.pin)
+    check_active()
     await _reproduce(job, suite.cases[0], root)
-    with library.connection() as db:
-        _current(library, db, job)
     directory = root / "evidence"
-    await evaluate(candidate, plan, directory, job.pin, stop_on_failure=True)
-    files = snapshot(directory)
+    await evaluate(
+        candidate, plan, directory, job.pin, stop_on_failure=True, before_replay=check_active
+    )
+    return snapshot(directory)
+
+
+def _record(library, job, files, deadline):
     with library.connection(write=True) as db:
+        _check_deadline(deadline)
         draft = _current(library, db, job)
         state = library._record_tests(db, draft, files, job.pin, require_all=True)
         revision = library._tool(db, job.tool)["revision"]
@@ -115,23 +131,27 @@ async def _execute(library, job, root):
             "UPDATE repairs SET revision=? WHERE tool=? AND version=?",
             (revision, job.tool, job.version),
         )
+        # Roll back the evidence, state and audit entry together on a late result.
+        _check_deadline(deadline)
     if state != "tested":
         raise LibraryError("Repair tests failed. Review the results. The live tool did not change.")
 
 
-async def run_checks(library, job):
+async def run_checks(library, job, deadline):
     # A separate CLI invocation can cancel a slow browser read. Wait for browser
     # cleanup before removing its files, including on a timeout or Ctrl-C.
     with TemporaryDirectory(prefix="browser-to-mcp-repair-") as tmp:
-        task = asyncio.create_task(_execute(library, job, Path(tmp)))
+        task = asyncio.create_task(_execute(library, job, Path(tmp), deadline))
         try:
             while not task.done():
                 done, _ = await asyncio.wait({task}, timeout=0.2)
                 if not done:
                     with library.connection() as db:
                         _current(library, db, job)
-            await task
-        finally:
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            files = await task
+        except BaseException:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+    # Only the owner may commit, after the cancellable task and its cleanup finish.
+    _record(library, job, files, deadline)

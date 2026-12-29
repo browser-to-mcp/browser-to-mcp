@@ -97,6 +97,17 @@ def expire(monkeypatch, draft):
     monkeypatch.setattr(loop, "time", lambda: now() + draft["budget"]["max_seconds"] + 1)
 
 
+def test_on_time_evidence_still_needs_explicit_publication(pending_repair, monkeypatch):
+    library, draft = pending_repair
+    monkeypatch.setattr(checks, "evaluate", AsyncMock())
+    monkeypatch.setattr(checks, "snapshot", store.snapshot)
+    completed = check(library, draft)
+    assert completed["state"] == "tested"
+    assert library.published()[0].publication.version == 1
+    activate(library, completed, approve=True)
+    assert library.published()[0].publication.version == 2
+
+
 def test_deadline_during_evidence_verification_rolls_back_pass(pending_repair, monkeypatch):
     library, draft = pending_repair
     tool = draft["tool"]["id"]

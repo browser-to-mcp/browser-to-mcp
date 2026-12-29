@@ -270,8 +270,9 @@ async def test_repair(library, tool, version, *, revision, plan_sha256, approved
         raise LibraryError("Review and approve the combined plan before any browser checks.")
     job = claim(library, tool, version, revision, plan_sha256)
     try:
-        async with asyncio.timeout(job.max_seconds):
-            await run_checks(library, job)
+        deadline = asyncio.get_running_loop().time() + job.max_seconds
+        async with asyncio.timeout_at(deadline):
+            await run_checks(library, job, deadline)
     except asyncio.CancelledError:
         _stop(library, tool, version, "cancelled")
         raise

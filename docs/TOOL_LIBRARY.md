@@ -261,7 +261,11 @@ draft. Use the full hashes including their `sha256:` prefix.
 Testing first checks the original and proposed versions on the changed HTML
 with scripts and network access disabled. The remaining checks use the
 original plan and may visit the approved website. The failed call is never
-automatically retried. If any check fails, the live version stays active.
+automatically retried. A failed, skipped or blocked check stops the repair.
+The time limit includes verification of the saved evidence. If time runs out
+or you cancel, the attempt stays spent and the draft cannot be published.
+The original version stays active.
+
 To stop a draft or a running check, use its current revision in another terminal.
 
 ```bash

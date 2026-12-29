@@ -473,6 +473,7 @@ async def evaluate(
     *,
     generation=None,
     stop_on_failure=False,
+    before_replay=None,
 ):
     """Use normal typed inputs and replay; no model, retries, publication or answer edits."""
     loaded, compiled, suite, candidate_data, suite_data = prepare_evaluation(
@@ -510,6 +511,9 @@ async def evaluate(
     try:
         async with asyncio.timeout(suite.wall_seconds):
             for case in suite.cases:
+                # Include cases resolved before browsing, even optional checks in a repair.
+                if stop_on_failure and observations and observations[-1].status != "passed":
+                    break
                 if pinned and not still_approved():
                     changed = True
                     break
@@ -542,6 +546,8 @@ async def evaluate(
                     continue
                 pairs = render_input_pairs(loaded.workflow, values)
                 previous_traces = set(traces.glob("*.json"))
+                if before_replay is not None:
+                    before_replay()
                 try:
                     result = await replay_workflow(
                         loaded,
@@ -599,8 +605,6 @@ async def evaluate(
                         trace_sha256=digest(data),
                     )
                 )
-                if stop_on_failure and status != "passed":
-                    break
                 if permissions.feed_only and status == "blocked":
                     break
     finally:

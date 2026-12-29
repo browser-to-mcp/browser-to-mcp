@@ -75,7 +75,10 @@ def test_saved_job_search_keeps_html_only_across_restart(tmp_path, record_testsu
                 "--trace-dir",
                 tmp_path / "traces",
             ) as tools:
-                assert [tool.name for tool in (await tools.list_tools()).tools] == ["job_search"]
+                assert [tool.name for tool in (await tools.list_tools()).tools] == [
+                    "job_search",
+                    "run_saved_task",
+                ]
                 result = await tools.call_tool("job_search", {})
                 assert not result.isError, result
                 assert result.meta["publication"] == publication

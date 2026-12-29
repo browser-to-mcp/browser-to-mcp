@@ -14,6 +14,10 @@
 
 ## Unreleased
 
+- [Find an approved local listing by task](docs/TOOL_LIBRARY.md#find-a-saved-listing-by-task)
+  and get fresh results without a new build. Check for matches offline and
+  choose between multiple approved searches before opening a page.
+
 - Keep scripts off when a saved HTML-only search runs again. Older drafts
   that lost this restriction must be rebuilt.
 - Use Chromium for eligible [public feeds](docs/WORKFLOWS.md#read-titles-in-feed-order)

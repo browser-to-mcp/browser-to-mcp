@@ -307,6 +307,23 @@ test('install and exercise the release outside the checkout', async (t) => {
   for (const option of ['retrieve', 'count', 'static_only', 'temporary']) {
     assert.ok(start.inputSchema.properties[option], option);
   }
-  assert.deepEqual(await listTools(config['browser-to-mcp'], dir), []);
+  const library = config['browser-to-mcp'];
+  assert.deepEqual(await listTools(library, dir), ['run_saved_task']);
+  const lookup = await mcpRequest(library, dir, 'tools/call', {
+    name: 'run_saved_task',
+    arguments: {
+      lookup_only: true,
+      task: {
+        start_url: 'https://books.toscrape.com/catalogue/category/books/travel_2/index.html',
+        fields: { title: {}, price_text: {}, product_url: { link_path_prefix: '/catalogue/' } },
+        allowed_domains: ['books.toscrape.com', 'ajax.googleapis.com'],
+        unique_by: 'product_url',
+      },
+    },
+  });
+  assert.equal(lookup.structuredContent.status, 'no_match');
+  assert.deepEqual(lookup.structuredContent.review_commands, [
+    'browser-to-mcp templates enable books --dry-run',
+  ]);
   assert.equal(existsSync(join(dir, '.browser-to-mcp-library')), false);
 });

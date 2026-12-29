@@ -211,9 +211,10 @@ async def build(service, session, base, layout, attempt, report, *, catalog_site
             *(["--catalog", f"{layout}={request['name']}"] if catalog else []),
         ) as tools:
             listed = (await tools.list_tools()).tools
-            assert {t.name for t in listed} == (
-                {request["name"], "collect_catalog"} if catalog else {request["name"]}
-            )
+            expected_tools = {request["name"], "run_saved_task"}
+            if catalog:
+                expected_tools.add("collect_catalog")
+            assert {t.name for t in listed} == expected_tools
             schema_tool = next(t for t in listed if t.name == request["name"])
             limit = schema_tool.inputSchema["properties"]["max_pages"]
             assert (limit["minimum"], limit["maximum"], limit["default"]) == (1, 20, 20)
@@ -433,7 +434,7 @@ def test_complete_three_site_journey(layout, release_report):
             async with client(
                 "library", "--directory", service.library.directory, "server"
             ) as session:
-                assert (await session.list_tools()).tools == []
+                assert [t.name for t in (await session.list_tools()).tools] == ["run_saved_task"]
             assert [row["action"] for row in service.library.history(tool)][-2:] == [
                 "rollback",
                 "retire",

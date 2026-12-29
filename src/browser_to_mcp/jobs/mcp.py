@@ -47,7 +47,9 @@ def create_job_server(directory, *, managed=False):
         startup = (
             "This server manages its own worker. Use these MCP tools directly. "
             "Never launch a worker, browser or diagnostic from the agent shell. "
-            "For listing results use start_task_build_job with retrieve=true. "
+            "For one-off listing results use start_task_build_job with retrieve=true. "
+            "For a saved search, use the library server's task lookup when available. "
+            "Never start a build in response to a refused read. "
             "Pass count only for a requested number and set task.unique_by for distinct rows. "
             "Default to disposable. Only pass temporary=false for an explicitly requested "
             "local draft. Use static_only=true for HTML alone. Only set task.feed_only=true "

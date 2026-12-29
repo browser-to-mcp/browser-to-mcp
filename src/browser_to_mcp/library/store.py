@@ -16,7 +16,8 @@ from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.evaluation.models import Report
 from browser_to_mcp.evaluation.service import digest, read_bytes, verify_evaluation
 from browser_to_mcp.jobs.candidate import check_candidate
-from browser_to_mcp.loader import LoadedWorkflow, Publication
+from browser_to_mcp.loader import LoadedWorkflow, Publication, manifest_digest
+from browser_to_mcp.validation import WorkflowValidationError, validate_workflow_policy
 
 
 class LibraryError(ValueError):
@@ -61,6 +62,8 @@ def verify(source, evidence, pin):
 
 class Library:
     def __init__(self, directory: Path):
+        # Only digests from the last complete, verified snapshot on this instance.
+        self._verified: dict[Publication, tuple[str, str, str]] = {}
         self.directory = directory.expanduser().resolve()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path = self.directory / "library.sqlite3"
@@ -73,7 +76,7 @@ class Library:
         )
         if fd is not None:
             os.close(fd)
-        with self.connection() as db:
+        with self.connection(write=True) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS tools (
                     id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
@@ -103,7 +106,10 @@ class Library:
 
     @contextmanager
     def connection(self, *, write=False):
-        db = sqlite3.connect(self.path, timeout=10)
+        if self.path.is_symlink():
+            raise LibraryError("The library database must not be a symbolic link.")
+        mode = "rw" if write else "ro"
+        db = sqlite3.connect(f"{self.path.as_uri()}?mode={mode}", uri=True, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         try:
@@ -344,36 +350,66 @@ class Library:
                 for row in db.execute("SELECT * FROM audit WHERE tool=? ORDER BY sequence", (tool,))
             ]
 
+    def _published_record(self, db, meta):
+        key = (meta["id"], meta["live"])
+        row = self._version(db, *key)
+        approval = db.execute("SELECT * FROM approvals WHERE tool=? AND version=?", key).fetchone()
+        evidence = db.execute("SELECT * FROM evidence WHERE tool=? AND version=?", key).fetchone()
+        if row["state"] != "published" or not approval or not evidence:
+            raise LibraryError(
+                "Published version has incomplete approval records; no tools registered."
+            )
+        if (
+            not isinstance(evidence["files"], str)
+            or evidence["sha"] != approval["evidence_sha"]
+            or digest(evidence["files"].encode()) != evidence["sha"]
+        ):
+            raise LibraryError("Published evidence changed; no tools registered.")
+        if not isinstance(row["source"], str) or digest(row["source"].encode()) != row["sha"]:
+            raise LibraryError("Published version identity changed; no tools registered.")
+        return row, evidence
+
     def published(self):
         """Load one consistent, validated snapshot; servers retain it until restart."""
         result = []
+        verified = {}
         with self.connection() as db:
             for meta in db.execute("SELECT * FROM tools WHERE live IS NOT NULL ORDER BY name"):
-                row = self._version(db, meta["id"], meta["live"])
-                approval = db.execute(
-                    "SELECT * FROM approvals WHERE tool=? AND version=?", (meta["id"], meta["live"])
-                ).fetchone()
-                evidence = db.execute(
-                    "SELECT * FROM evidence WHERE tool=? AND version=?", (meta["id"], meta["live"])
-                ).fetchone()
-                if row["state"] != "published" or not approval or not evidence:
-                    raise LibraryError(
-                        "Published version has incomplete approval records; no tools registered."
-                    )
-                if digest(evidence["files"].encode()) != approval["evidence_sha"]:
-                    raise LibraryError("Published evidence changed; no tools registered.")
+                row, evidence = self._published_record(db, meta)
                 verify(row["source"], evidence["files"], evidence["pin"])
                 loaded, _ = check_candidate(row["source"])
                 if (
                     loaded.manifest_digest != row["manifest"]
-                    or digest(row["source"].encode()) != row["sha"]
+                    or loaded.workflow.name != meta["name"]
                 ):
                     raise LibraryError("Published version identity changed; no tools registered.")
-                result.append(
-                    LoadedWorkflow(
-                        loaded.workflow,
-                        loaded.manifest_digest,
-                        Publication(meta["id"], meta["live"], row["sha"]),
-                    )
-                )
+                publication = Publication(meta["id"], meta["live"], row["sha"])
+                verified[publication] = (row["manifest"], evidence["sha"], evidence["pin"])
+                result.append(LoadedWorkflow(loaded.workflow, loaded.manifest_digest, publication))
+        self._verified = verified
         return tuple(result)
+
+    def is_current(self, loaded: LoadedWorkflow) -> bool:
+        """Recheck one member of this library's verified snapshot without rebuilding evidence."""
+        publication = loaded.publication
+        if publication is None or (expected := self._verified.get(publication)) is None:
+            return False
+        manifest, evidence_sha, plan_sha = expected
+        try:
+            if loaded.manifest_digest != manifest or manifest_digest(loaded.workflow) != manifest:
+                return False
+            # A profile approval can change independently of the library database.
+            validate_workflow_policy(loaded.workflow)
+            with self.connection() as db:
+                meta = self._tool(db, publication.tool_id)
+                if meta["live"] != publication.version or meta["name"] != loaded.workflow.name:
+                    return False
+                row, evidence = self._published_record(db, meta)
+                return (
+                    row["sha"] == publication.candidate_sha256
+                    and row["manifest"] == manifest
+                    and evidence["sha"] == evidence_sha
+                    and evidence["pin"] == plan_sha
+                )
+        except (OSError, sqlite3.Error, ValueError, WorkflowValidationError):
+            return False

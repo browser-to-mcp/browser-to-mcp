@@ -158,7 +158,8 @@ def test_interactive_approval_makes_the_reviewed_workflow_callable_over_mcp(
     async def invoke():
         async with stdio_client(server) as streams, ClientSession(*streams) as session:
             await session.initialize()
-            [tool] = (await session.list_tools()).tools
+            tool, lookup = (await session.list_tools()).tools
+            assert lookup.name == "run_saved_task"
             assert tool.name == enabled["tool"]
             return await session.call_tool(tool.name, case["inputs"])
 

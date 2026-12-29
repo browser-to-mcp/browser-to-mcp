@@ -19,7 +19,7 @@ def codex(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
-    command = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="[]"))
+    command = Mock(home=tmp_path, return_value=subprocess.CompletedProcess([], 0, stdout="[]"))
     monkeypatch.setattr("browser_to_mcp.connect.subprocess.run", command)
     return command
 
@@ -59,6 +59,7 @@ def test_only_library_uses_argv_and_forwards_just_the_browser_path(
 ):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "custom browsers")
     monkeypatch.setenv("OPENAI_API_KEY", "never-copy-this")
+    fake_profile(codex, {})
     directory = "tools $(echo hello)"
     assert run(["connect", "codex", "--only", "library", "--library-directory", directory]) == 0
     inspect, add = codex.call_args_list
@@ -87,12 +88,11 @@ def test_existing_entries_are_idempotent_and_partial_setup_can_resume(codex, tmp
             ("browser-to-mcp-jobs", "build_jobs"),
         )
     ]
-    codex.return_value.stdout = json.dumps(entries[:1])
+    fake_profile(codex, {entries[0]["name"]: entries[0]})
     assert run(["connect", "codex"]) == 0
     assert codex.call_count == 2
     assert codex.call_args.args[0][3] == "browser-to-mcp-jobs"
     codex.reset_mock()
-    codex.return_value.stdout = json.dumps(entries)
     assert run(["connect", "codex"]) == 0
     assert "Already connected" in capsys.readouterr().out
     codex.assert_called_once()
@@ -160,10 +160,7 @@ def test_managed_upgrade_keeps_project_and_rejects_custom_tool_rules(
     )
     detail = dict(entry, disabled_tools=["start_task_build_job"] if customized else None)
     save_profile(tmp_path, {entry["name"]: entry})
-    codex.side_effect = [
-        subprocess.CompletedProcess([], 0, stdout=json.dumps(value))
-        for value in [[entry], detail, ""]
-    ]
+    fake_profile(codex, {entry["name"]: detail})
     code = run(["connect", "codex", "--only", "jobs"])
     if customized:
         assert code == 2 and codex.call_count == 2
@@ -229,8 +226,18 @@ def fake_profile(codex, entries, fail_jobs=False):
             result = [*entries.values(), {"name": "unrelated", "secret": "unrelated-secret"}]
         elif op == "get":
             result = entries[argv[3]]
-        elif op == "add" and fail_jobs and argv[3] == "browser-to-mcp-jobs":
-            raise subprocess.CalledProcessError(1, argv)
+        elif op == "add":
+            if fail_jobs and argv[3] == "browser-to-mcp-jobs":
+                raise subprocess.CalledProcessError(1, argv)
+            split = argv.index("--")
+            transport = dict(type="stdio", command=argv[split + 1], args=argv[split + 2 :])
+            if env := dict(pair.split("=", 1) for pair in argv[5:split:2]):
+                transport["env"] = env
+            entries[argv[3]] = dict(name=argv[3], enabled=True, transport=transport)
+            save_profile(codex.home, entries)
+        elif op == "remove":
+            del entries[argv[3]]
+            save_profile(codex.home, entries)
         return subprocess.CompletedProcess(argv, 0, json.dumps(result))
 
     codex.side_effect = execute
@@ -258,7 +265,7 @@ def test_check_and_migrate_both_npm_servers(tmp_path, legacy_entries, codex, cap
         assert argv[argv.index("--") + 1 :] == ["/bin/node", *desired["args"]]
         assert f"BROWSER_TO_MCP_HOME={tmp_path / 'runtime home'}" in argv
         assert f"PLAYWRIGHT_BROWSERS_PATH={tmp_path / 'browser cache'}" in argv
-        legacy_entries[argv[3]]["transport"] = {"type": "stdio", **desired}
+        assert legacy_entries[argv[3]]["transport"] == {"type": "stdio", **desired}
     codex.reset_mock()
     assert run(["connect", "codex"]) == 0
     codex.assert_called_once()
@@ -292,8 +299,10 @@ def test_legacy_conflicts_block_both_writes(legacy_entries, codex, capsys, custo
 
 
 @pytest.mark.parametrize("fresh", [False, True])
-def test_rollback_first_registration_if_second_fails(legacy_entries, codex, fresh):
-    fake_profile(codex, {} if fresh else legacy_entries, fail_jobs=True)
+def test_rollback_first_registration_if_second_fails(tmp_path, legacy_entries, codex, fresh):
+    entries = {} if fresh else legacy_entries
+    save_profile(tmp_path, entries)
+    fake_profile(codex, entries, fail_jobs=True)
     assert run(["connect", "codex"]) == 2
     writes = [c.args[0] for c in codex.call_args_list if c.args[0][2] in {"add", "remove"}]
     first, failed, restore = writes
@@ -306,6 +315,50 @@ def test_rollback_first_registration_if_second_fails(legacy_entries, codex, fres
         assert restore[2] == "add"
         assert restore[restore.index("--") + 1 :] == [old["command"], *old["args"]]
         assert f"PLAYWRIGHT_BROWSERS_PATH={old['env']['PLAYWRIGHT_BROWSERS_PATH']}" in restore
+
+
+@pytest.mark.parametrize(
+    ("flags", "missing"),
+    [([], False), (["--migrate"], False), ([], True)],
+    ids=["connect", "migrate", "mixed-add"],
+)
+def test_connect_preserves_a_concurrent_registration(
+    tmp_path, legacy_entries, codex, capsys, flags, missing
+):
+    library = "browser-to-mcp"
+    jobs = "browser-to-mcp-jobs"
+    original = legacy_entries[library]
+    if missing:
+        del legacy_entries[jobs]
+    custom = dict(
+        name="custom-server",
+        enabled=True,
+        transport=dict(type="stdio", command="/custom", args=["private-value"]),
+    )
+    legacy_entries["custom-server"] = custom
+    save_profile(tmp_path, legacy_entries)
+    fake_profile(codex, legacy_entries)
+    execute = codex.side_effect
+    writes = []
+
+    def edit_after_first_write(argv, **kwargs):
+        result = execute(argv, **kwargs)
+        if argv[2] == "add":
+            writes.append(argv[3])
+            if len(writes) == 1:
+                legacy_entries[jobs] = dict(custom, name=jobs)
+                save_profile(tmp_path, legacy_entries)
+        return result
+
+    codex.side_effect = edit_after_first_write
+    assert run(["connect", "codex", *flags]) == 2
+    captured = capsys.readouterr()
+    assert "changed during setup" in captured.err
+    assert "private-value" not in captured.out + captured.err
+    assert writes == [library, library]
+    assert legacy_entries[library] == original
+    assert legacy_entries[jobs] == dict(custom, name=jobs)
+    assert legacy_entries["custom-server"] == custom
 
 
 def test_hidden_custom_setting_prevents_migration(legacy_entries, codex, tmp_path):
@@ -455,20 +508,6 @@ def test_install_migrates_only_existing_servers(tmp_path, legacy_entries, codex,
         legacy_entries = {only: legacy_entries[only]}
     save_profile(tmp_path, legacy_entries)
     fake_profile(codex, legacy_entries)
-    execute = codex.side_effect
-
-    def save(argv, **kwargs):
-        result = execute(argv, **kwargs)
-        if argv[2] == "add":
-            split = argv.index("--")
-            env = dict(pair.split("=", 1) for pair in argv[5:split:2])
-            legacy_entries[argv[3]]["transport"] = dict(
-                type="stdio", command=argv[split + 1], args=argv[split + 2 :], env=env
-            )
-            save_profile(tmp_path, legacy_entries)
-        return result
-
-    codex.side_effect = save
     assert migrate() == "migrated"
     assert migrate() == "current"
     writes = [c.args[0][3] for c in codex.call_args_list if c.args[0][2] == "add"]
@@ -511,34 +550,28 @@ def test_install_aborts_before_changes_to_either_entry(tmp_path, legacy_entries,
 
 
 @pytest.mark.parametrize("failure", ["error", "missing_write", "user_edit"])
-def test_install_rolls_back_only_its_own_changes(tmp_path, legacy_entries, codex, failure):
+@pytest.mark.parametrize("command", ["install", "connect", "migrate"])
+def test_rollback_only_our_own_changes(tmp_path, legacy_entries, codex, failure, command):
     original = (tmp_path / "config.toml").read_bytes()
     fake_profile(codex, legacy_entries)
     execute = codex.side_effect
-    updated = dict(legacy_entries)
 
     def apply(argv, **kwargs):
-        if argv[2] == "add":
-            if argv[3] == "browser-to-mcp-jobs":
-                if failure == "missing_write":
-                    return subprocess.CompletedProcess(argv, 0, "")
-                if failure == "user_edit":
-                    (tmp_path / "config.toml").write_text("# user edit\n")
-                raise subprocess.CalledProcessError(1, argv)
-            split = argv.index("--")
-            updated[argv[3]] = {
-                "transport": {
-                    "command": argv[split + 1],
-                    "args": argv[split + 2 :],
-                    "env": dict(pair.split("=", 1) for pair in argv[5:split:2]),
-                }
-            }
-            save_profile(tmp_path, updated)
+        if argv[2:4] == ["add", "browser-to-mcp-jobs"]:
+            if failure == "missing_write":
+                return subprocess.CompletedProcess(argv, 0, "")
+            if failure == "user_edit":
+                (tmp_path / "config.toml").write_text("# user edit\n")
+            raise subprocess.CalledProcessError(1, argv)
         return execute(argv, **kwargs)
 
     codex.side_effect = apply
-    with pytest.raises(CodexError):
-        migrate()
+    if command == "install":
+        with pytest.raises(CodexError):
+            migrate()
+    else:
+        flags = ["--migrate"] if command == "migrate" else []
+        assert run(["connect", "codex", *flags]) == 2
     assert (tmp_path / "config.toml").read_bytes() == (
         b"# user edit\n" if failure == "user_edit" else original
     )

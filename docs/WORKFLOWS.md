@@ -235,6 +235,57 @@ The usual independent evaluation and approval still apply before publication.
 Use a controlled service for empty and changed-response checks. HTML fixtures
 cannot test a JSON endpoint.
 
+### Select fields and inputs for one JSON response
+
+The original fixed listing above still requires exact fields. To review a
+finite set of endpoints, declare one required public string input and give
+each choice a label. To select just a few fields, add a projection. In the
+example above, replace the `inputs` and `http` sections with these two sections.
+
+```yaml
+inputs:
+  shelf: {type: string}
+http:
+  listing_only: true
+  url: https://api.example.org/{{shop}}/items?group={{group}}
+  choices:
+    paper: {shop: books, group: "1"}
+    maps: {shop: travel, group: "2"}
+  fields: {books: collection.items}
+  projection:
+    columns: {title: "data[].label", qty: stock}
+    require: {group: "{{group}}", draft: false}
+    duplicates: deduplicate
+    unique_by: title
+  timeout_seconds: 2
+  total_timeout_seconds: 5
+```
+
+For `shelf=paper`, the sole request is to `/books/items?group=1`. The caller
+chooses a label. Only reviewed bindings can supply path segments or query
+values. Review all endpoints, columns and conditions before enabling the
+version. Each label and value must be a simple token of up to 128 characters.
+Up to 50 labels are supported. All choices use the same exact HTTPS host.
+
+This response produces one book with title `Maps` and quantity 4.
+
+```json
+{"collection":{"items":[{"data":[{"label":"Maps"}],"stock":4,"group":1,"draft":false}]}}
+```
+
+With a projection, use `$` for a root array or the current scalar item.
+A dot selects an object key. A trailing `[]` unwraps exactly one item.
+Paths have up to eight parts. All required conditions must match every row,
+including duplicates. A placeholder compares against the reviewed binding
+as text or its matching integer representation. Literal checks are type exact.
+A mismatch stops the entire read. No response value can trigger another GET.
+
+The default duplicate rule is `keep`. Use `reject` to reject repeats, or
+`deduplicate` to keep the first identical projected row in source order.
+Choose a stable, non-nullable `unique_by` field when available. Different
+values for the same identity fail either check. The row limit applies before
+deduplication. The 256 KiB response limit and anonymous GET policy still apply.
+
 ## Save an HTML-only list
 
 To read a list and keep a private draft, request `retrieve=true`,

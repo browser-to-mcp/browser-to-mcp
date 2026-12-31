@@ -353,7 +353,10 @@ class PlaywrightReplayEngine:
             )
 
         try:
-            outputs = await lookup(workflow, url, choice=choice)
+            if config.choices:
+                outputs = await lookup(workflow, url, choice=choice)
+            else:
+                outputs = await lookup(workflow, url)
             assertions = evaluate_success_assertions(workflow.success, outputs)
         except asyncio.CancelledError:
             record("http", "deadline" if deadline.expired() else "cancelled")

@@ -147,11 +147,22 @@ class WorkflowInput(StrictModel):
     sensitive: bool = False
     description: str | None = None
     min_length: PositiveInt | None = None
+    page_choices: (
+        list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")]] | None
+    ) = Field(default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_string_constraints(self) -> WorkflowInput:
         """Keep string-only constraints out of non-string MCP schemas."""
 
+        if self.page_choices and (
+            self.type != "string"
+            or not self.required
+            or self.sensitive
+            or len(set(self.page_choices)) != len(self.page_choices)
+            or any(len(value) < (self.min_length or 1) for value in self.page_choices)
+        ):
+            raise ValueError("Use distinct page choices on one required, public string.")
         if self.min_length is not None and self.type != "string":
             raise ValueError("min_length is only valid for string inputs.")
         return self

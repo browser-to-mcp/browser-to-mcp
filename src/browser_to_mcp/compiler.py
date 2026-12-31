@@ -150,7 +150,9 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         if definition.type == "number":
             annotation = Annotated[annotation, Field(allow_inf_nan=False)]
         default: Any = ...
-        if name in choices:
+        if definition.page_choices:
+            annotation = Literal[tuple(definition.page_choices)]
+        elif name in choices:
             annotation = Literal[choices[name]]
         elif limit := limits.get(name):
             annotation = Annotated[StrictInt, Field(ge=1, le=limit.maximum)]

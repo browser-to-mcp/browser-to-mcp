@@ -639,6 +639,11 @@ def _checked_limits(workflow: Workflow, inputs: dict[str, object]) -> dict[str, 
 
 
 def _check_search_values(workflow: Workflow, inputs: dict[str, object]) -> None:
+    for name, definition in workflow.inputs.items():
+        if definition.page_choices and inputs.get(name) not in definition.page_choices:
+            raise WorkflowExecutionError(
+                ExecutionFailureCategory.INPUT, f"inputs.{name}", "Choose a reviewed page."
+            )
     for step in workflow.steps:
         if step.search and (match := TEMPLATE_PATTERN.fullmatch(step.value or "")):
             name = match.group(1)

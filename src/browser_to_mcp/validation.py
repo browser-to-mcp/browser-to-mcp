@@ -42,6 +42,37 @@ class WorkflowValidationError(Exception):
         return f"{self.category}: {self.path}: {self.message}"
 
 
+def _reviewed_pages(workflow: Workflow) -> bool:
+    choices = [name for name, field in workflow.inputs.items() if field.page_choices]
+    if not choices:
+        return False
+    try:
+        if not (
+            workflow.permissions.static_only
+            and workflow.single_page_listing
+            and len(choices) == len(workflow.inputs) == 1
+        ):
+            raise ValueError
+        url = workflow.steps[0].url
+        if not url or TEMPLATE_PATTERN.findall(url) != choices:
+            raise ValueError
+        validate_url_template(url)
+        for value in workflow.inputs[choices[0]].page_choices:
+            # Reuse the exact-host HTTPS policy for every literal destination.
+            validate_endpoint(
+                TEMPLATE_PATTERN.sub(value, url),
+                workflow.permissions.allowed_domains,
+                listing_only=True,
+            )
+    except ValueError:
+        raise WorkflowValidationError(
+            FailureCategory.PERMISSION,
+            "inputs",
+            "Bind one reviewed page choice to a single HTML-only HTTPS listing.",
+        ) from None
+    return True
+
+
 def validate_operation_policy(workflow: Workflow) -> set[str]:
     """Check every capability and budget, including at schema compilation."""
 
@@ -52,6 +83,7 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
             "V0 accepts only read_only workflows.",
         )
 
+    reviewed_pages = _reviewed_pages(workflow)
     if workflow.http_listing:
         # No browser permissions or steps can be inherited from a reviewed page.
         domains = workflow.permissions.allowed_domains
@@ -70,7 +102,7 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
 
     if workflow.permissions.static_only and (
         not workflow.single_page_listing
-        or workflow.inputs
+        or (workflow.inputs and not reviewed_pages)
         or workflow.details
         or workflow.permissions.read_profile
         or workflow.permissions.frame_reads
@@ -79,7 +111,7 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
         raise WorkflowValidationError(
             FailureCategory.PERMISSION,
             "permissions.static_only",
-            "HTML-only listings require one fixed page without extra resources, "
+            "HTML-only listings require one reviewed page without extra resources, "
             "frames, feeds or detail visits.",
         )
 

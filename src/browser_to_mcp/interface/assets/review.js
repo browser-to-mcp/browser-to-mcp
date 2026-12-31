@@ -22,6 +22,18 @@ export function renderContract(parent, review) {
   if (permissions.frame_reads?.length)
     fact(list, 'Embedded pages', permissions.frame_reads.map(r => r.url).join(', '));
   fact(list, 'Inputs', Object.keys(workflow.inputs).join(', ') || 'None');
+  if (workflow.http?.listing_only) {
+    fact(list, 'Anonymous GET', workflow.http.url);
+    const choices = workflow.http.choices;
+    if (choices) fact(list, 'Reviewed choices', Object.keys(choices).join(', '));
+    const mapping = workflow.http.projection;
+    if (mapping) {
+      fact(list, 'JSON columns', Object.entries(mapping.columns)
+        .map(([field, path]) => field + ' from ' + path).join(', '));
+      fact(list, 'Duplicates', mapping.duplicates + (mapping.unique_by ? ' by ' + mapping.unique_by : ''));
+    }
+    disclosure(box, 'Review every endpoint binding and row check', workflow.http);
+  }
   const outputs = Object.entries(workflow.outputs).map(([name, spec]) => {
     const fields = spec.items?.properties || spec.properties;
     return name + (spec.max_items ? ' (up to ' + spec.max_items + ' rows)' : '') +

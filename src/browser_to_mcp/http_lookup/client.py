@@ -55,7 +55,7 @@ def check_restrictions(text: str) -> None:
         raise _restricted()
 
 
-def _decode(body: bytearray, mapped_keys: Collection[str] = ()) -> dict:
+def _decode(body: bytearray, mapped_keys: Collection[str] = (), *, root_array=False) -> dict | list:
     text = body.decode("utf-8", errors="replace")
     # Unknown HTML may be a login or challenge page, even under a JSON media type.
     if text.lstrip("\ufeff \t\r\n").startswith("<"):
@@ -76,6 +76,11 @@ def _decode(body: bytearray, mapped_keys: Collection[str] = ()) -> dict:
         if re.search(r'"(?:status(?:_?code)?|code)"\s*:\s*"?(401|403|407|429)\b', text, re.I):
             raise _restricted() from None
         raise LookupError("invalid_json", "Invalid JSON.", recoverable=True) from None
+    if root_array and isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                _check_envelope(item, ())
+        return data
     if not isinstance(data, dict):
         check_restrictions(decoded)
         raise LookupError("invalid_shape", "Expected one JSON object.", recoverable=True)
@@ -153,7 +158,8 @@ async def fetch_json(
     timeout_seconds: float,
     mapped_keys: Collection[str] = (),
     listing_only: bool = False,
-) -> dict:
+    root_array: bool = False,
+) -> dict | list:
     """Keep the bounded body available until the HTTP attempt has finished closing."""
     body = bytearray()
     try:
@@ -168,13 +174,13 @@ async def fetch_json(
         # terminal errors. Never return partial data, even if it happens to parse.
         if body:
             try:
-                _decode(body, mapped_keys)
+                _decode(body, mapped_keys, root_array=listing_only and root_array)
             except LookupError as error:
                 if not error.recoverable:
                     raise error from None
         raise LookupError("timeout", "The endpoint timed out.", recoverable=True) from None
-    data = _decode(body, mapped_keys)
-    if listing_only:
+    data = _decode(body, mapped_keys, root_array=listing_only and root_array)
+    if listing_only and isinstance(data, dict):
         for key in mapped_keys:
             if isinstance(rows := data.get(key), list):
                 for row in rows:

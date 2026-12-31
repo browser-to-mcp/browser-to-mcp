@@ -560,8 +560,24 @@ class SuccessAssertion(StrictModel):
     field: str = Field(min_length=1)
 
 
+class JsonProjection(StrictModel):
+    """Map paths relative to each item of one reviewed JSON array."""
+
+    columns: dict[str, str] = Field(min_length=1, max_length=MAX_RECORD_FIELDS)
+    require: dict[str, str | StrictBool | Annotated[int, Field(strict=True)]] = Field(
+        default_factory=dict, max_length=MAX_RECORD_FIELDS
+    )
+    duplicates: Literal["reject", "keep", "deduplicate"] = "keep"
+    unique_by: str | None = None
+
+
 class HttpLookup(StrictModel):
-    """One fixed GET endpoint with a flat output-name to JSON-key mapping."""
+    """One reviewed GET with optional bounded extraction for independent listings."""
+
+    projection: JsonProjection | None = Field(default=None, exclude_if=lambda v: v is None)
+    choices: dict[str, dict[str, str]] | None = Field(
+        default=None, min_length=1, max_length=50, exclude_if=lambda v: v is None
+    )
 
     listing_only: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     url: str = Field(min_length=1, max_length=4096)
@@ -571,6 +587,8 @@ class HttpLookup(StrictModel):
 
     @model_validator(mode="after")
     def check_budget(self) -> HttpLookup:
+        if (self.projection or self.choices) and not self.listing_only:
+            raise ValueError("JSON projections and choices require listing_only.")
         if self.listing_only:
             if self.timeout_seconds > self.total_timeout_seconds:
                 raise ValueError("The HTTP timeout exceeds the total timeout.")

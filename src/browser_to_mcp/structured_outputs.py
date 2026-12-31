@@ -136,7 +136,12 @@ def validate_record_output(
                 extraction and extraction.details, field
             ):
                 raise OutputValidationError(field_path, "Record field exceeds the text limit.")
-            row[field] = scalar_value(value, schema.type, field_path, typed_json=typed_json)
+            converted_value = scalar_value(value, schema.type, field_path, typed_json=typed_json)
+            # Preserve the wire distinction between 4 and 4.0 for projected prices
+            # after the existing finite-number and precision checks.
+            if projection and schema.type == "number" and type(value) is int:
+                converted_value = value
+            row[field] = converted_value
         converted.append(row)
     rules = projection or extraction
     if definition.type == "array" and rules and rules.duplicates != "keep":

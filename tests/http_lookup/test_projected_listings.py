@@ -12,6 +12,7 @@ from test_listing_only import transport as transport
 from browser_to_mcp import load_workflow
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.replay import WorkflowExecutionError, replay_workflow
+from browser_to_mcp.server import create_server
 from browser_to_mcp.validation import WorkflowValidationError
 
 
@@ -157,3 +158,20 @@ def test_projection_never_implicit_and_binds_approval(tmp_path, transport):
     assert updated.manifest_digest != original.manifest_digest
     raw["http"]["projection"]["columns"]["title"] = "label"
     assert load_workflow(write(tmp_path, raw)).manifest_digest != updated.manifest_digest
+
+
+@pytest.mark.parametrize("price", [4, 4.0, 4.75])
+def test_projected_number_keeps_json_representation_in_mcp_and_trace(tmp_path, transport, price):
+    raw = projected()
+    raw["outputs"]["books"]["items"]["properties"]["qty"] = {"type": "number"}
+    loaded = load_workflow(write(tmp_path, raw))
+    transport.return_value = reply(body(row("A", price)))
+    server = create_server([loaded], tmp_path / "calls")
+    result = asyncio.run(server.call_tool("public_catalog", {"shelf": "paper"}))
+    assert not result.isError
+    payload = result.structuredContent
+    trace = json.loads(Path(payload["trace_path"]).read_text())
+    for output in (payload, trace):
+        observed = output["outputs"]["books"][0]["qty"]
+        assert type(observed) is type(price) and observed == price
+    transport.assert_awaited_once()

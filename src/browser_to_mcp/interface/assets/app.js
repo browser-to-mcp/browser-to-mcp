@@ -229,7 +229,20 @@ function filterTools() {
   $('#no-match').hidden = !cards.length || cards.some(el => !el.hidden);
 }
 
+let published;
+function clearPublication() {
+  published = null;
+  $('#published-next').hidden = true;
+}
+$('#publication-dismiss').addEventListener('click', clearPublication);
+$('#publication-setup').addEventListener('click', () => show('setup'));
+$('#publication-review').addEventListener('click', () => {
+  if (published) safely(() => loadReview(published.id, published.version));
+});
+
 function showTools(tools) {
+  if (published && !tools.some(t => t.id === published.id && t.live === published.version))
+    clearPublication();
   const parent = $('#tool-list');
   const chooser = $('#review-tool');
   const selected = chooser.value;
@@ -755,10 +768,18 @@ $('#publish-form').addEventListener('submit', event => {
     if (!current || !$('#review-approved').checked || $('#review-approved').disabled)
       throw Error('Review the complete current version before local publication.');
     resetApprovals();
-    await api('publish', {...reviewArgs(current), approve: true});
-    message('Published locally. Restart the library server to adopt this version.');
-    if (review === current) {
+    const request = reviewRequest;
+    const saved = await api('publish', {...reviewArgs(current), approve: true});
+    if (review === current && reviewRequest === request) {
       selectVersion();
+      $('#search').value = '';
+      $('#visibility').value = 'all';
+      filterTools();
+      published = {id: saved.tool.id, version: saved.version.version};
+      $('#published-title').textContent = saved.tool.name + ' · v' + published.version +
+        ' published on this computer';
+      $('#published-next').hidden = false;
+      message('Published locally. Restart the library server to adopt this version.');
       show('tools');
     }
     await poll();

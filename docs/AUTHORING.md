@@ -79,9 +79,14 @@ start, use the returned `id` as `job_id` to read the job or submit a proposal.
 
 ## Approve a tool on this computer
 
-1. In **Build jobs**, choose **Keep in library for independent tests**. For
-   a saved draft, open **Tools → Review latest**. Check the version, websites,
-   fields, limits and full contract.
+1. In **Build jobs**, choose **Keep in library for independent tests**.
+   If your assistant gave you a build job ID, enter it in **Review & tests**
+   and choose **Find this build**. An imported job opens its original version
+   even after a newer draft was saved. A recent unsaved job opens in **Build
+   jobs**. Check its status and keep it explicitly. The lookup never starts a
+   read or saves a draft. For other drafts use **Tools → Review latest** or
+   **Manage versions → Version history**. Check the version, websites, fields,
+   limits and full contract.
 2. Choose **Suggest test cases** to prepare checks offline. Supply the request,
    your separate answer source and the test environment. Enter the expected
    values or exact error for each case. For an invalid-input test, the
@@ -98,7 +103,9 @@ start, use the returned `id` as `job_id` to read the job or submit a proposal.
 4. Open **Review tested version** in **Run history**. Check each outcome and
    any limitations. If the version failed, fix the issue and save a new draft.
    If it passed and you approve it, choose **Publish reviewed version**.
-   Restart the library server so connected assistants see this local version.
+   Note the name and version on the confirmation card. Open **Connection
+   instructions** if needed and restart the library server. Ask the assistant
+   to find that tool by name and confirm its version before using it.
    Publishing here leaves Cloud and the public npm package unchanged.
 
 ## Browser sessions and access errors

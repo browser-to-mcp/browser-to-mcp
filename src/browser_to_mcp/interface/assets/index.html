@@ -34,6 +34,16 @@
 <section id="tools">
   <h2>Tool library</h2>
   <p>Run published tools or review the next version.</p>
+  <article id="published-next" hidden aria-labelledby="published-title">
+    <h3 id="published-title"></h3>
+    <p>Restart your assistant’s library server. Ask it to find this tool by name and confirm
+      the version before making a fresh read. You can also try it here with Run tool.</p>
+    <div class="actions">
+      <button id="publication-setup" type="button">Connection instructions</button>
+      <button id="publication-review" type="button">Review published version</button>
+      <button id="publication-dismiss" type="button" class="link">Dismiss</button>
+    </div>
+  </article>
   <div id="filters" hidden>
     <label class="search"><span data-icon="search"></span>
       <input id="search" type="search" aria-label="Search tools" placeholder="Search tools">

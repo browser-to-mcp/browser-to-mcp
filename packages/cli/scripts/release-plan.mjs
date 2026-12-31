@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Only a passing push for the exact revision being built is eligible.
 export function checksPassed(runs, sha) {
   return ['test.yml', 'lint.yml', 'workflow-contract.yml'].every((file) => {
@@ -52,4 +54,18 @@ export function affectsPackage(paths) {
         'LICENSE',
       ].includes(path),
   );
+}
+
+// CI records the checksum of the exact archive before npm approval. A reserved
+// tag alone says nothing about what the public latest channel now contains.
+export function verifyDownload(version, subject, metadata, archive) {
+  const integrity = 'sha512-' + createHash('sha512').update(archive).digest('base64');
+  if (
+    metadata.name !== 'browser-to-mcp' ||
+    metadata.version !== version ||
+    metadata.integrity !== integrity ||
+    subject !== `tag Staged browser-to-mcp@${version} with integrity ${integrity}`
+  ) {
+    throw new Error('The downloaded package, registry metadata and staging tag must agree.');
+  }
 }

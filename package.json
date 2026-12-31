@@ -10,7 +10,8 @@
     "test:pack": "npm run test:pack --workspace browser-to-mcp && uv run --locked pytest -q -rP packages/cli/test",
     "pack:cli": "npm pack --workspace browser-to-mcp",
     "version:cli": "npm version --workspace browser-to-mcp --no-git-tag-version",
-    "verify:cli": "node packages/cli/scripts/verify-release.mjs"
+    "verify:cli": "node packages/cli/scripts/verify-release.mjs",
+    "verify:latest": "node packages/cli/scripts/verify-latest.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

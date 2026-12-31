@@ -70,6 +70,14 @@ the intended candidate with 2FA. Reject older pending candidates first.
 Approval updates `latest` while the project is in alpha. Automatic staging
 stops if `latest` changes release series.
 
+After approval, run `git fetch origin --tags` and
+`npm run verify:latest -- 0.0.1-alpha.34` with the version you approved.
+This downloads the public `latest` with an empty cache and checks the package
+and SHA-512 against the staged tag before installing it in a temporary folder.
+It checks the CLI version and the five starter names with install scripts off.
+Use the package tests for browser calls and upgrades. If the versions differ,
+check the npm approval and registry status before attempting a new release.
+
 The annotated `npm-v<version>` tag reserves a build number. To reproduce
 an approved version, check out its tag in a clean directory and run `npm ci`.
 If the tag is newer than the workspace version, run

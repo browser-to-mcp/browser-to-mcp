@@ -8,6 +8,66 @@ In the [dashboard](AUTHORING.md#describe-a-task), keep the draft, supply an
 independent evaluation plan and review the results before approving it.
 The commands below walk through the same process for a YAML file.
 
+## Choose who can use a workflow
+
+Use the local library for personal workflows and the reviewed npm starters
+for public examples. Keep hosted versions in their own accounts. We propose
+keeping this distribution model for now. A public registry would need a
+separate decision about ownership, moderation and revocation.
+
+| Action | Who can see it | Where it runs and what it costs |
+| --- | --- | --- |
+| **Save a draft** | People with access to that private workspace | Saving does not schedule a run. Creating and testing it can involve permitted website visits and any chosen provider. |
+| **Publish locally** | Clients connected to this library and people with access to its files | A fresh local read uses the reviewed HTTP or browser route. No model or hosted browser is required for replay. Local compute and any client charges still apply. |
+| **Submit a public starter** | Anyone can read a public PR, including its history. An accepted starter can ship to npm users. | Submitting does not run it for anyone else. Each recipient reviews and enables a local copy. Live tests and calls contact the permitted site. |
+| **Save to a Cloud account** | The account's operator and authorized clients, according to account access | An operator selects an approved hosted version. Setup and each hosted browser read can incur separate charges. A local approval never transfers. |
+
+The dashboard's **Publish reviewed version** action publishes locally.
+Submitting a starter is a separate contribution. Cloud selection is an
+operator action. Neither is an upload button in the local dashboard.
+
+### Choose a tool before building
+
+1. For a local request, [look up the task](#find-a-saved-listing-by-task)
+   with `lookup_only=true`. Compare the URL, fields, inputs, duplicate rules,
+   page and detail limits, and permissions. For multiple matches, ask which
+   version to use. Return the complete selection with the original task.
+2. For no match, offer to [preview a starter](README.md#try-a-starter) or
+   prepare a local draft. A preview grants no permission. Check any changed
+   version or permission again. After retirement, stop old servers and look
+   up the task again. If the page changed, [review a repair](#repair-a-saved-listing).
+   A refusal stops the read. Never switch providers to get around it.
+3. Choose Cloud only when the user requests it. Even a lookup sends the task
+   to the account service. For `run_cloud_task`, look up the match first.
+   Explain the destination, inputs, data leaving the machine, per-read charge
+   and spending limit. If the cost is unknown, settle a limit before running.
+   Only then send the full selection with `allow_paid_run: true`. Calling a
+   named hosted tool directly requests execution. Hosted browsers can receive
+   the task inputs and page data. A failed local lookup never triggers Cloud.
+
+### Contribute or withdraw a starter
+
+Prepare a clean example from the reviewed steps. Use public destinations
+and invented test data. Replace personal defaults, account details, local
+paths and private inputs. Exclude credentials, cookies, traces, recordings,
+library files and approval receipts. Check the diff and branch history
+**before** opening a public PR. Exposure begins at submission.
+
+Reviewers should verify site permission, exact hosts, allowed operations,
+limits, returned fields, duplicate handling and independent checks for
+changed data, broken markup and refusals. Include the explicit
+[starter list](../packages/cli/src/commands/templates.ts) and packaging
+tests in the change. Follow the [npm release checks](../CONTRIBUTING.md#npm-cli).
+A PR or staged version alone does not make a starter available on npm.
+
+Review updates as new contributions. Recipients inspect the changed source,
+permissions and plan, rerun independent checks and approve the new version.
+To withdraw a starter, remove it from distribution in a subsequent release
+and identify affected versions in the release notes. Earlier downloads and
+activated local copies persist. Their owners must retire the affected tools
+and stop old library servers. Revoke hosted access separately with the
+account operator.
+
 ## Test a draft
 
 For a new draft, choose **Suggest test cases** in the dashboard or run

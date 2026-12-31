@@ -101,6 +101,9 @@ It stays silent offline and never installs an update.
 
 ### Try a starter
 
+[Choose who can use a workflow](TOOL_LIBRARY.md#choose-who-can-use-a-workflow)
+before saving, activating or contributing a copy.
+
 To list the starters without a global install, run `npx browser-to-mcp templates`.
 With the CLI installed globally, preview and activate the clothing catalog
 from the same folder you used for `connect codex`.

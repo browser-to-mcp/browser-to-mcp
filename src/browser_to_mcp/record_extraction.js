@@ -155,7 +155,19 @@
               cell.matches('[download],[disabled],[form],[formaction]')))
             return failure('invalid_detail_link', i, name);
           const url = new URL(value, document.baseURI);
-          url.hash = '';
+          if (spec.heading_link) {
+            // An anchor identifies its own heading. It never authorizes a visit.
+            const id = row.id;
+            const target = document.URL + '#' + id;
+            if (!/^H[1-6]$/.test(row.tagName) || cell.tagName !== 'A' ||
+                !/^[\p{L}\p{N}_.-]+$/u.test(id) ||
+                (value !== '#' + id && value !== target) ||
+                url.href !== new URL(target).href ||
+                document.querySelectorAll('#' + CSS.escape(id)).length !== 1)
+              return failure('invalid_heading_link', i, name);
+          } else {
+            url.hash = '';
+          }
           value = url.href;
         }
         bytes += new TextEncoder().encode(value).length;

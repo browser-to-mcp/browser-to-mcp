@@ -237,6 +237,7 @@ OutputDefinition = Annotated[WorkflowOutput | StructuredOutput, Field(discrimina
 class RecordExtractionField(StrictModel):
     selector: str = Field(min_length=1, max_length=512)
     source: Literal["text", "title", "href", "class_token"] = "text"
+    heading_link: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     tokens: Tokens | None = None
     normalize_whitespace: StrictBool = True
     text_before: str | None = Field(default=None, min_length=1, max_length=64)
@@ -248,6 +249,8 @@ class RecordExtractionField(StrictModel):
             raise ValueError("Only class_token fields require an explicit token mapping.")
         if self.text_before is not None and self.source != "text":
             raise ValueError("text_before requires a text source.")
+        if self.heading_link and self.source != "href":
+            raise ValueError("Heading links require href.")
         if self.source == "href":
             if "normalize_whitespace" in self.model_fields_set and self.normalize_whitespace:
                 raise ValueError(

@@ -197,6 +197,8 @@ def mismatch(task: ListingTask, item: CompiledWorkflow) -> str | None:
             saved.sensitive
             or saved.type != field.type
             or saved.nullable != field.nullable
+            # ListingTask cannot request fragment-preserving heading semantics.
+            or sources[name].heading_link
             or sources[name].path_prefix != field.link_path_prefix
         ):
             return "fields"

@@ -116,6 +116,13 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
         )
 
     for step in workflow.steps:
+        if step.record and any(field.heading_link for field in step.record.all_fields.values()):
+            if not workflow.permissions.static_only or "#" in (workflow.steps[0].url or ""):
+                raise WorkflowValidationError(
+                    FailureCategory.PERMISSION,
+                    f"steps.{step.id}.record",
+                    "Heading links require an HTML-only listing without a page fragment.",
+                )
         if step.record and step.record.details:
             if (
                 not workflow.listing
@@ -340,6 +347,12 @@ def validate_workflow_policy(workflow: Workflow) -> None:
                     "Extracted fields must exactly match the record schema.",
                 )
             for field, extraction in fields.items():
+                if extraction.heading_link and definition.record_fields[field].nullable:
+                    raise WorkflowValidationError(
+                        FailureCategory.SCHEMA,
+                        f"outputs.{name}.{field}",
+                        "Heading links cannot be nullable.",
+                    )
                 if extraction.source == "class_token":
                     if definition.record_fields[field].type != "integer":
                         raise WorkflowValidationError(

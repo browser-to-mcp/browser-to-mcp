@@ -118,3 +118,44 @@ def test_choices_never_enable_scripts(tmp_path):
     raw["permissions"]["static_only"] = False
     with pytest.raises(WorkflowValidationError):
         compile_listing(tmp_path, raw)
+
+
+def headings():
+    raw = listing()
+    raw["steps"][1]["record"]["fields"]["url"]["heading_link"] = True
+    return raw
+
+
+def test_binding_heading_semantics_requires_review(tmp_path):
+    original = compile_listing(tmp_path, listing()).loaded
+    raw = headings()
+    updated = compile_listing(tmp_path, raw).loaded
+    assert original.manifest_digest != updated.manifest_digest
+    raw["inputs"] = {}
+    raw["steps"][0]["url"] = "https://docs.example.org/guide/Trees"
+    raw["permissions"]["static_only"] = False
+    with pytest.raises(WorkflowValidationError):
+        compile_listing(tmp_path, raw)
+
+
+@pytest.mark.parametrize("href", ["#wrong", "/other#oak", "https://other.example.org/#oak"])
+def test_reject_misdirected_heading_in_offline_fixture(tmp_path, href):
+    loaded = compile_listing(tmp_path, headings()).loaded
+    markup = f'<article><h2 id="oak"><a href="{href}">Oak</a></h2></article>'
+    with pytest.raises(WorkflowExecutionError) as exc:
+        asyncio.run(replay_workflow(loaded, ["topic=Trees"], tmp_path, evaluation_html=markup))
+    assert "invalid_heading_link" in str(exc.value)
+
+
+def test_two_sections_keep_their_own_links_in_offline_fixture(tmp_path):
+    loaded = compile_listing(tmp_path, headings()).loaded
+    url = "https://docs.example.org/guide/Trees"
+    markup = (
+        '<article><h2 id="oak"><a href="#oak">Oak</a></h2>'
+        f'<h2 id="pine"><a href="{url}#pine">Pine</a></h2></article>'
+    )
+    result = asyncio.run(replay_workflow(loaded, ["topic=Trees"], tmp_path, evaluation_html=markup))
+    assert result.outputs["sections"] == [
+        {"title": "Oak", "url": url + "#oak"},
+        {"title": "Pine", "url": url + "#pine"},
+    ]

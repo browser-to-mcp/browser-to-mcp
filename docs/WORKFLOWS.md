@@ -296,7 +296,21 @@ For a simple list, check for `static_only: true` under `permissions`. Each
 run loads the approved page again. Site scripts stay off. The browser
 does not fetch stylesheets, images, frames or job links. If the page
 needs JavaScript to show the jobs, the tool cannot verify them this way.
-Use one fixed page without inputs, extra resource hosts, feeds or paging.
+By default the page is fixed. Extra resource hosts, feeds and paging stay
+disabled. A hand-authored listing may instead declare one required public
+string input with `page_choices`, for example
+`topic: {type: string, page_choices: [Trees, Birds]}`. Use it once in the
+initial URL, such as `https://docs.example.org/guide/{{topic}}`. Each choice
+must be a simple token. Review every resulting HTTPS URL on one exact host.
+A call loads only the chosen page.
+
+For an index of sections, select heading rows such as `h2` and use
+`{selector: a, source: href, path_prefix: /guide/, heading_link: true}`
+for a required string field. Each anchor must point to its own heading's
+unique ID in the current document. This preserves the fragment without
+visiting the link. Ordinary href fields still drop fragments. Call this
+tool by its reviewed name. Task lookup cannot specify heading semantics.
+
 Lists that also visit detail pages keep their existing
 `record.details.static_listing` setting instead.
 

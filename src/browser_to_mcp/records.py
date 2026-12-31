@@ -157,6 +157,10 @@ async def extract_record_snapshot(
                 not safe_url(row[name])
                 or parsed.hostname != page_host
                 or not parsed.path.startswith(spec.path_prefix)
+                or (
+                    spec.heading_link
+                    and (not parsed.fragment or row[name].partition("#")[0] != page.url)
+                )
             ):
                 raise OutputValidationError(
                     f"outputs.{step.id}.{row_offset + index}.{name}",

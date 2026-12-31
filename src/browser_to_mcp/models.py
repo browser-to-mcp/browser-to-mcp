@@ -147,11 +147,22 @@ class WorkflowInput(StrictModel):
     sensitive: bool = False
     description: str | None = None
     min_length: PositiveInt | None = None
+    page_choices: (
+        list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")]] | None
+    ) = Field(default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_string_constraints(self) -> WorkflowInput:
         """Keep string-only constraints out of non-string MCP schemas."""
 
+        if self.page_choices and (
+            self.type != "string"
+            or not self.required
+            or self.sensitive
+            or len(set(self.page_choices)) != len(self.page_choices)
+            or any(len(value) < (self.min_length or 1) for value in self.page_choices)
+        ):
+            raise ValueError("Use distinct page choices on one required, public string.")
         if self.min_length is not None and self.type != "string":
             raise ValueError("min_length is only valid for string inputs.")
         return self
@@ -226,6 +237,7 @@ OutputDefinition = Annotated[WorkflowOutput | StructuredOutput, Field(discrimina
 class RecordExtractionField(StrictModel):
     selector: str = Field(min_length=1, max_length=512)
     source: Literal["text", "title", "href", "class_token"] = "text"
+    heading_link: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     tokens: Tokens | None = None
     normalize_whitespace: StrictBool = True
     text_before: str | None = Field(default=None, min_length=1, max_length=64)
@@ -237,6 +249,8 @@ class RecordExtractionField(StrictModel):
             raise ValueError("Only class_token fields require an explicit token mapping.")
         if self.text_before is not None and self.source != "text":
             raise ValueError("text_before requires a text source.")
+        if self.heading_link and self.source != "href":
+            raise ValueError("Heading links require href.")
         if self.source == "href":
             if "normalize_whitespace" in self.model_fields_set and self.normalize_whitespace:
                 raise ValueError(

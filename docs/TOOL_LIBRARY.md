@@ -68,6 +68,31 @@ activated local copies persist. Their owners must retire the affected tools
 and stop old library servers. Revoke hosted access separately with the
 account operator.
 
+### Two people using the same catalog
+
+Mira saves a practice clothing search, checks its answers and publishes v1
+on her laptop. After a restart, her assistant can call it. Ravi's separate
+library still has no match. He cannot see Mira's history or use her approval.
+
+Mira decides to contribute a clean starter. She checks the public files
+before submission. Once reviewers accept it and a verified release ships,
+Ravi can inspect the packaged example in his own workspace. For the existing
+clothing starter he can use `browser-to-mcp templates enable clothing --dry-run`.
+He checks the destination, ten-page limit and expected answers. With permission
+he runs the interactive command without `--dry-run`, reviews the tests and
+approves the tested version locally. After restarting his library server,
+he can request a fresh read with `max_pages=1`. He gets one page of current
+results. His version, inputs and traces are independent of Mira's.
+
+If the starter later changes, Ravi's saved tool stays on its approved version.
+If the site revokes access, both users should stop reads and retire their
+local copies. Neither should send a failed request to Cloud as a substitute.
+
+Follow the implementation discussions for [sharing](https://github.com/browser-to-mcp/browser-to-mcp/issues/187),
+[matching](https://github.com/browser-to-mcp/browser-to-mcp/issues/146),
+[local activation](https://github.com/browser-to-mcp/browser-to-mcp/issues/66)
+and [repairs](https://github.com/browser-to-mcp/browser-to-mcp/issues/69).
+
 ## Test a draft
 
 For a new draft, choose **Suggest test cases** in the dashboard or run

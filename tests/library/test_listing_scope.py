@@ -1,5 +1,8 @@
 """Run approved listings by task without inferring additional network access."""
 
+import json
+from pathlib import Path
+
 import pytest
 from evaluation_site import answers, candidate, write_candidate
 from pydantic import ValidationError
@@ -187,3 +190,63 @@ def test_reuse_binds_reviewed_inputs_and_preserves_paging_status(library, monkey
     assert report["requested_count"] == report["returned"] == 1
     assert report["source_exhausted"] is bool(mode)
     assert report["stop_reason"] == ("end" if mode else "requested_count")
+
+
+def test_saved_details_respect_page_cap_and_refresh_after_restart(library, monkeypatch):
+    # Share the builder's loopback site, including its overlapping second page.
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "builder"))
+    from builder_site import serve
+
+    with serve() as (site, base):
+        data = paged()
+        task = with_details(data)
+        opening, extraction = data["steps"]
+        opening["url"] = base + "/books/?q={{query}}"
+        opening["timeout_seconds"] = 10
+        del data["inputs"]["color"]
+        extraction["selector"] = "#catalog"
+        extraction["record"]["rows"] = "article"
+        extraction["timeout_seconds"] = extraction["paging"]["timeout_seconds"] = 10
+        publish(library, data)
+        task.update(start_url=opening["url"], inputs={"query": "notebook"}, max_pages=1)
+        lookup = call(app(library), task, lookup_only=True)
+        assert lookup.structuredContent["status"] == "matched" and not site.hits
+        pin = lookup.structuredContent["matches"][0]["selection"]
+
+        for limit, reason in [(1, "page_limit"), (2, "end")]:
+            # Change a detail between server instances to distinguish fresh data from a cache.
+            site.documents["/products/blue"] = f"<dl><dd>Paper {limit}</dd></dl>"
+            site.documents["/products/green"] = (
+                '<dl><dd>Cloth</dd></dl><a class="manual" href="/guides/green">Guide</a>'
+            )
+            site.documents["/products/red"] = "<dl><dd>Leather</dd></dl>"
+            site.hits.clear()
+            response = call(app(library), task | {"max_pages": limit}, selection=pin)
+            assert not response.isError, response
+            result = response.structuredContent
+            assert result["reused"] and result["manifest_digest"] == pin["manifest_digest"]
+            keys = ("blue", "green", "red")[: limit + 1]
+            rows = answers(base, keys)["products"]
+            rows[0].update(material=f"Paper {limit}", manual=None)
+            rows[1].update(material="Cloth", manual=base + "/guides/green")
+            if limit == 2:
+                rows[2].update(material="Leather", manual=None)
+            assert result["outputs"]["products"] == rows
+            assert result["outputs"]["collection"] == {
+                "pages_read": limit,
+                "complete": limit == 2,
+                "stop_reason": reason,
+            }
+            pages = ["/books/?q=notebook", "/books/?q=notebook&page=2"]
+            assert site.hits == pages[:limit] + [f"/products/{key}" for key in keys]
+            report = result["verification"]["products"]
+            assert report["page_limit"] == limit and report["stop_reason"] == reason
+            assert report["request_satisfied"] and report["source_exhausted"] is (limit == 2)
+            assert report["returned"] == len(rows)
+            trace = json.loads(Path(result["trace_path"]).read_text())
+            assert trace["verification"] == result["verification"]
+            visits = trace["actions"][-1]["pages"]
+            assert [p["outcome"] for p in visits[:limit]] == ["next"] * (limit - 1) + [reason]
+            assert [(p["row_index"], p["outcome"]) for p in visits[limit:]] == [
+                (i, "detail") for i in range(len(rows))
+            ]

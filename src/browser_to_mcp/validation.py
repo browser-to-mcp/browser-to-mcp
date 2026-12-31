@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from browser_to_mcp import listing_reads
 from browser_to_mcp.browser_policy import request_violation
+from browser_to_mcp.http_lookup.listing import endpoints, validate_projection
 from browser_to_mcp.http_lookup.policy import validate_endpoint
 from browser_to_mcp.models import (
     MAX_RECORD_ROWS,
@@ -57,13 +58,13 @@ def validate_operation_policy(workflow: Workflow) -> set[str]:
         domains = workflow.permissions.allowed_domains
         if (
             workflow.steps
-            or workflow.inputs
+            or (workflow.inputs and not workflow.http.choices)
             or workflow.permissions != Permissions(allowed_domains=domains)
         ):
             raise WorkflowValidationError(
                 FailureCategory.PERMISSION,
                 "http.listing_only",
-                "An independent listing requires no steps, inputs or browser permissions.",
+                "Use only reviewed input choices and no browser permissions or steps.",
             )
         _validate_http(workflow)
         return set()
@@ -400,12 +401,15 @@ def _validate_http(workflow: Workflow) -> None:
             FailureCategory.POLICY, "http", "HTTP lookups support one item without downloads."
         )
     try:
-        validate_endpoint(
-            lookup.url, workflow.permissions.allowed_domains, listing_only=lookup.listing_only
-        )
+        if lookup.choices:
+            endpoints(workflow)
+        else:
+            validate_endpoint(
+                lookup.url, workflow.permissions.allowed_domains, listing_only=lookup.listing_only
+            )
     except ValueError as error:
         raise WorkflowValidationError(FailureCategory.PERMISSION, "http.url", str(error)) from None
-    if set(TEMPLATE_PATTERN.findall(lookup.url)) != set(workflow.inputs):
+    if not lookup.choices and set(TEMPLATE_PATTERN.findall(lookup.url)) != set(workflow.inputs):
         raise WorkflowValidationError(
             FailureCategory.SCHEMA, "http.url", "Bind every declared input in the HTTP endpoint."
         )
@@ -424,6 +428,13 @@ def _validate_http(workflow: Workflow) -> None:
                 "http.fields",
                 "Map one JSON key to a nonempty array of public records.",
             )
+        if lookup.projection:
+            try:
+                validate_projection(workflow)
+            except ValueError as error:
+                raise WorkflowValidationError(
+                    FailureCategory.SCHEMA, "http.projection", str(error)
+                ) from None
     for definition in workflow.inputs.values():
         if not definition.required or definition.sensitive:
             raise WorkflowValidationError(

@@ -88,13 +88,24 @@ def validate_outputs(
             raise OutputValidationError(path, "Expected a single item.")
         producer = next((s for s in workflow.steps if s.id == name), None)
         outputs[name] = validate_record_output(
-            raw, definition, producer.record if producer else None, path, typed_json=typed_json
+            raw,
+            definition,
+            producer.record if producer else None,
+            path,
+            typed_json=typed_json,
+            projection=workflow.http.projection if workflow.http_listing else None,
         )
     return outputs
 
 
 def validate_record_output(
-    raw, definition: StructuredOutput, extraction, path: str, *, typed_json: bool = False
+    raw,
+    definition: StructuredOutput,
+    extraction,
+    path: str,
+    *,
+    typed_json: bool = False,
+    projection=None,
 ):
     """Validate one page or final output using the same conversion and identity rules."""
     if definition.type == "array":
@@ -127,14 +138,15 @@ def validate_record_output(
                 raise OutputValidationError(field_path, "Record field exceeds the text limit.")
             row[field] = scalar_value(value, schema.type, field_path, typed_json=typed_json)
         converted.append(row)
-    if definition.type == "array" and extraction and extraction.duplicates != "keep":
+    rules = projection or extraction
+    if definition.type == "array" and rules and rules.duplicates != "keep":
         seen = {}
         unique = []
         for index, row in enumerate(converted):
             fingerprint = json.dumps(row, sort_keys=True, ensure_ascii=False, allow_nan=False)
             key = (
-                json.dumps(row[extraction.unique_by], ensure_ascii=False, allow_nan=False)
-                if extraction.unique_by
+                json.dumps(row[rules.unique_by], ensure_ascii=False, allow_nan=False)
+                if rules.unique_by
                 else fingerprint
             )
             if key in seen:
@@ -142,7 +154,7 @@ def validate_record_output(
                     raise RecordConflict(
                         f"{path}.{index}", "A duplicate or conflicting record was refused."
                     )
-                if extraction.duplicates == "reject":
+                if rules.duplicates == "reject":
                     raise OutputValidationError(
                         f"{path}.{index}", "A duplicate or conflicting record was refused."
                     )

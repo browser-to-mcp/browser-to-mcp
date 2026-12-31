@@ -245,11 +245,17 @@ class PlaywrightReplayEngine:
                 "inputs",
                 "Supply a feed fixture only for feed-only workflows, alongside the page fixture.",
             )
-        if workflow.http_listing and (inputs or self._evaluation_html is not None):
+        if workflow.http_listing and (
+            self._evaluation_html is not None
+            or set(inputs) != set(workflow.inputs)
+            or any(
+                not isinstance(v, str) or v not in workflow.http.choices for v in inputs.values()
+            )
+        ):
             raise WorkflowExecutionError(
                 ExecutionFailureCategory.INPUT,
                 "inputs",
-                "HTTP listings cannot accept caller inputs or HTML fixtures.",
+                "Use only the reviewed listing choice without HTML fixtures.",
             )
         inputs = _checked_limits(workflow, inputs)
         resume = None
@@ -329,7 +335,9 @@ class PlaywrightReplayEngine:
         attempts: list[TraceAttempt],
     ) -> EngineResult:
         config = workflow.http
-        url = render_url_template(config.url, inputs)
+        choice = next(iter(inputs.values())) if config.choices else None
+        bindings = config.choices[choice] if config.choices else inputs
+        url = render_url_template(config.url, bindings)
         started = monotonic()
 
         def record(method: str, outcome: str, path: str | None = None) -> None:
@@ -345,7 +353,7 @@ class PlaywrightReplayEngine:
             )
 
         try:
-            outputs = await lookup(workflow, url)
+            outputs = await lookup(workflow, url, choice=choice)
             assertions = evaluate_success_assertions(workflow.success, outputs)
         except asyncio.CancelledError:
             record("http", "deadline" if deadline.expired() else "cancelled")

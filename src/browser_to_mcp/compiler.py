@@ -141,6 +141,8 @@ def compile_input_model(workflow: Workflow) -> type[StrictArguments]:
         for s in workflow.steps
         if s.search and (match := TEMPLATE_PATTERN.fullmatch(s.value or ""))
     }
+    if workflow.http_listing and workflow.http.choices:
+        choices.update(dict.fromkeys(workflow.inputs, tuple(sorted(workflow.http.choices))))
     for name, definition in workflow.inputs.items():
         _validate_field_name(name, f"inputs.{name}")
         if name in inventory_types:

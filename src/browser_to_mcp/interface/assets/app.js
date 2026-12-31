@@ -628,6 +628,31 @@ $('#task-form').addEventListener('submit', event => {
     }
   });
 });
+$('#build-reference').addEventListener('input', selectVersion);
+$('#build-lookup').addEventListener('submit', event => {
+  event.preventDefault();
+  safely(async () => {
+    selectVersion();
+    const request = reviewRequest;
+    const job_id = $('#build-reference').value.trim();
+    const found = await api('locate-build', {job_id});
+    if (request !== reviewRequest) return;
+    if (found.tool_id) {
+      $('#build-reference').value = '';
+      await loadReview(found.tool_id, found.version);
+      return;
+    }
+    const job = [...$('#job-list').children].find(el => el.dataset.key === found.job_id);
+    if (!job) throw Error('This build is outside the recent list. Check the ID in your assistant.');
+    show('jobs');
+    message(found.state === 'completed' ?
+      'Check this draft, then choose Keep in library for independent tests.' :
+      'Check the status and any questions on this build before saving a draft.');
+    job.tabIndex = -1;
+    job.focus({preventScroll: true});
+    job.scrollIntoView({block: 'center'});
+  });
+});
 $('#review-tool').addEventListener('change', event => {
   const tool = snapshot.tools.find(t => t.id === event.target.value);
   $('#review-version').value = tool?.latest || 1;

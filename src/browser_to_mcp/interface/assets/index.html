@@ -161,6 +161,11 @@
 <section id="review" hidden>
 <h2>Review &amp; tests</h2>
 <p>Check what the tool can read, test it against your own answers, then decide whether to make it available on this computer.</p>
+<form id="build-lookup" class="lookup">
+<label>Build job ID<input id="build-reference" required autocomplete="off" spellcheck="false"
+  placeholder="Paste the ID from your assistant"></label>
+<button>Find this build</button>
+</form>
 <form id="review-form" class="lookup">
 <label><span id="saved-tool-label">Saved tool</span>
 <select id="review-tool" aria-labelledby="saved-tool-label" required></select></label>

@@ -260,8 +260,8 @@ class Interface:
                     (message, key),
                 )
 
-    def _import(self, args):
-        job_id = identifier(args["job_id"])
+    def _saved_build(self, job_id):
+        """Look up recorded imports without creating or backfilling a version."""
         record = self.library.imported_job(job_id)
         if record is not None:
             return record
@@ -269,6 +269,13 @@ class Interface:
             prior = db.execute("SELECT * FROM imports WHERE job=?", (job_id,)).fetchone()
         if prior:
             return self.library.review(prior["tool"], prior["version"])
+        return None
+
+    def _import(self, args):
+        job_id = identifier(args["job_id"])
+        record = self._saved_build(job_id)
+        if record is not None:
+            return record
 
         staged = self.directory / (job_id + ".candidate")
         if staged.exists():
@@ -363,6 +370,12 @@ class Interface:
         if operation == "import":
             with self._lock:
                 return self._import(args)
+        if operation == "locate-build":
+            job_id = identifier(args["job_id"])
+            if saved := self._saved_build(job_id):
+                return {"tool_id": saved["tool"]["id"], "version": saved["version"]["version"]}
+            job = self.jobs.read(job_id)
+            return {"job_id": job["id"], "state": job["state"]}
         if operation == "review":
             return self.library.review(args["tool_id"], args["version"])
         if operation == "suggest-tests":

@@ -73,9 +73,24 @@ def test_fixed_assets_and_security_headers(tmp_path):
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         assert "Access-Control-Allow-Origin" not in headers
         assert request(server, path="/../service.py", method="GET")[0] == 404
+        for module in ("answers.js", "review.js"):
+            status, _, headers = request(server, path="/" + module, method="GET")
+            assert status == 200
+            assert headers["Content-Type"].startswith("text/javascript")
         assert request(server, method="OPTIONS")[0] == 403
         assert request(server, headers={"Content-Type": "text/plain"})[0] == 415
         assert request(server)[0] == 200
+
+
+def test_evaluation_requires_both_review_pins_over_http(tmp_path):
+    with interface(tmp_path) as (service, server):
+        for partial in ({"revision": 1}, {"candidate_sha256": "old"}):
+            status, body, _ = request(
+                server,
+                {"operation": "evaluate", "arguments": {**partial, "approved_plan": True}},
+            )
+            assert status == 409 and b"current draft" in body
+        assert not service.status()["operations"]
 
 
 def test_unknown_operation_and_invalid_json_return_safe_errors(tmp_path):

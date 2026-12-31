@@ -160,32 +160,41 @@
 </section>
 <section id="review" hidden>
 <h2>Review &amp; tests</h2>
-<p>Inspect every input, named output, target, action, timeout, permission and success check. First-page previews are not independent tests.</p>
+<p>Check what the tool can read, test it against your own answers, then decide whether to make it available on this computer.</p>
 <form id="review-form" class="lookup">
-<label>Tool ID<input id="review-tool" required>
-</label>
-<label>Library version<input id="review-version" type="number" min="1" value="1" required>
-</label>
+<label>Saved tool<select id="review-tool" required></select></label>
+<label>Library version<input id="review-version" type="number" min="1" value="1" required></label>
 <button>Load full review</button>
 </form>
+<p id="review-prompt">Choose a saved tool above or keep a completed draft in the library from Build jobs.</p>
+<div id="review-steps" hidden>
 <div id="review-data"></div>
-<form id="evaluation-form">
-<h3>Independent expected answers</h3>
-<p>Start with your own plan or suggest checks from the draft. Suggestions run offline and leave the answers blank.</p>
+<form id="evaluation-form" hidden>
+<h3>2. Check against independent answers</h3>
+<p>Use a source you checked separately. A preview from this tool cannot verify itself. Suggestions leave all answers blank.</p>
 <button id="suggest-tests" type="button" disabled>Suggest test cases</button>
+<label class="plan-file">Or open an existing plan <input id="plan-file" type="file" accept=".json,application/json"></label>
 <p id="plan-help" role="status" hidden></p>
-<label>JSON test plan<textarea id="suite" rows="12" required placeholder='{"schema_version":1,"name":"catalog checks",...}'>
-</textarea>
-</label>
+<div id="answer-guide"></div>
+<details id="plan-editor">
+<summary>View or edit the full plan (JSON)</summary>
+<p>Editing the JSON switches to manual entry. Keep the draft details and every required check.</p>
+<label>JSON test plan<textarea id="suite" rows="12" spellcheck="false" placeholder='{"schema_version":1,"name":"catalog checks",...}'></textarea></label>
+</details>
+<p id="plan-status" role="status"></p>
 <label>
 <input id="plan-approved" type="checkbox" required>I reviewed the plan and its expected answers independently.</label>
 <button id="evaluate-version" disabled>Evaluate this exact version</button>
 </form>
+<div id="test-results"></div>
 <form id="publish-form">
+<h3>3. Publish locally</h3>
+<p id="publish-help"></p>
 <label>
-<input id="review-approved" type="checkbox" required>I reviewed the full contract, permissions, test outcomes and limitations.</label>
+<input id="review-approved" type="checkbox" disabled required>I reviewed the full contract, permissions, test outcomes and limitations.</label>
 <button disabled>Publish reviewed version</button>
 </form>
+</div>
 </section>
 <section id="runs" hidden>
 <h2>Run history</h2>

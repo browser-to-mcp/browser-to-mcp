@@ -77,6 +77,25 @@ For either MCP start tool, generate a fresh lowercase, hyphenated UUIDv4
 for `request_key`. Reuse it only for an identical request. After a successful
 start, use the returned `id` as `job_id` to read the job or submit a proposal.
 
+## Approve a tool on this computer
+
+1. In **Build jobs**, choose **Keep in library for independent tests**. For
+   a saved draft, open **Tools → Review latest**. Check the version, websites,
+   fields, limits and full contract.
+2. Choose **Suggest test cases** to prepare checks offline. Supply the request,
+   your separate answer source and the test environment. Enter the expected
+   values or exact error for each case. For a list, paste spreadsheet rows in
+   the displayed column order without a header. Use the JSON editor for cells
+   containing tabs or line breaks. You can also open an [independent test
+   plan](TOOL_LIBRARY.md#test-a-draft) from a local JSON file.
+3. Review the answers and approve **Evaluate this exact version**. Checks can
+   visit the permitted website. A preview cannot supply the answer key.
+4. Open **Review tested version** in **Run history**. Check each outcome and
+   any limitations. If the version failed, fix the issue and save a new draft.
+   If it passed and you approve it, choose **Publish reviewed version**.
+   Restart the library server so connected assistants see this local version.
+   Publishing here leaves Cloud and the public npm package unchanged.
+
 ## Browser sessions and access errors
 
 Builds and replays use a fresh local, sandboxed Chromium session without a

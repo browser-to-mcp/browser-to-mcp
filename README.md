@@ -60,11 +60,19 @@ display order. Save nothing.” [Temporary reads](docs/AUTHORING.md#temporary-re
 can load dynamic listings and collect additional batches within the existing
 read permissions. Omit the number to read just the first batch.
 
+To reuse a search later, ask to keep a local draft. Open
+`browser-to-mcp ui` in the same project and [review the saved version](docs/AUTHORING.md#approve-a-tool-on-this-computer).
+Check the websites and limits, provide independent answers, then publish
+the tested version locally if you approve it. Restart the MCP client.
+
 For a search you already approved, ask “Use my saved search for this page
 and get the first 20 titles and links, one per link.” The library server can
 [find the workflow by task](docs/TOOL_LIBRARY.md#find-a-saved-listing-by-task)
 and get fresh results without rebuilding it. Include the exact page and the
-fields you want. Ask for a lookup only to check for a match offline.
+fields you want. For [detail pages](docs/TOOL_LIBRARY.md#find-a-tool-that-opens-detail-pages)
+or [pagination](docs/TOOL_LIBRARY.md#find-a-tool-that-follows-more-pages),
+include the approved visit or page limits. Ask for a lookup only to check
+for a match offline. A missing match never starts a paid run.
 
 To upgrade, run `npm install -g browser-to-mcp@latest`, then **fully quit and
 reopen Codex**. The global install script migrates recognized older Codex

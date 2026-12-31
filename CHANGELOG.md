@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Find approved workflows that read detail pages or follow more pages.
+  Requests must specify the approved scope. Lookup stays offline.
+- [Review a local draft](docs/AUTHORING.md#approve-a-tool-on-this-computer)
+  with guided test cases, a permissions summary and separate approval.
+- Explain missing, incompatible, retired and failed searches with a next
+  step in both structured and plain text MCP responses.
+
 ## npm 0.0.1-alpha.34 - 2026-12-31
 
 - [Repair a saved listing](docs/TOOL_LIBRARY.md#repair-a-saved-listing)

@@ -421,3 +421,37 @@ def test_status_releases_listing_lock_before_reading_each_job(tmp_path, monkeypa
         assert len(app.status()["jobs"]) == 3
     finally:
         app.close()
+
+
+def test_locate_build_finds_original_version_after_restart(tmp_path):
+    job_id = str(uuid4())
+    source = Path("workflows/hn_search.yaml").read_bytes()
+    app = instance(tmp_path)
+    try:
+        first = app.library.import_job_draft(job_id, source)
+        tool_id = first["tool"]["id"]
+        app.library.import_job_draft(str(uuid4()), source, tool_id=tool_id)
+    finally:
+        app.close()
+    app = instance(tmp_path)
+    try:
+        result = app.dispatch("locate-build", {"job_id": job_id})
+        assert result == {"tool_id": tool_id, "version": 1}
+        assert app.library.list()[0]["latest"] == 2
+        assert not app.library.published() and not app.status()["operations"]
+    finally:
+        app.close()
+
+
+def test_locate_build_cannot_import_or_start_a_read(tmp_path):
+    app = instance(tmp_path)
+    try:
+        source = Path("workflows/hn_search.yaml").read_text()
+        job = app.jobs.start(str(uuid4()), source, Budgets())
+        result = app.dispatch("locate-build", {"job_id": job["id"]})
+        assert result == {"job_id": job["id"], "state": job["state"]}
+        with pytest.raises(JobError):
+            app.dispatch("locate-build", {"job_id": str(uuid4())})
+        assert not app.library.list() and not app.status()["operations"]
+    finally:
+        app.close()

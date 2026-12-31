@@ -13,6 +13,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from browser_to_mcp.compiler import CompiledWorkflow, StrictArguments
+from browser_to_mcp.repair.diagnosis import diagnose_error
 from browser_to_mcp.server import _result
 
 from .matching import ListingTask, mismatch
@@ -22,17 +23,20 @@ from .store import Library
 NAME = "run_saved_task"
 
 GAPS = {
-    "empty_library": "No approved workflows were loaded at startup.",
-    "scope": "Use a browser listing. Include max_pages only for a paged workflow.",
-    "details": "The detail link, path, visit limit or fields differ from the saved scope.",
+    "empty_library": "No approved workflows were loaded when the client started.",
+    "scope": "Check that this is a listing and include max_pages only for a paged workflow.",
+    "details": "Compare the detail link, path, visit limit and fields with the approved rule.",
     "paging": "Check the page limit and mode. Filtered listings require a named tool.",
-    "detail_count": "This workflow cannot stop detail visits at the requested row count.",
-    "page": "The exact page or URL template differs.",
-    "inputs": "The input names, types or values do not fit.",
-    "permissions": "The saved browser permissions differ from the requested access.",
-    "fields": "The field names, types, link paths or rules for missing values differ.",
-    "duplicates": "The rule for repeated rows differs.",
-    "count": "The requested row count exceeds the reviewed row or detail visit limit.",
+    "detail_count": "This workflow could open more detail pages than requested. "
+    "Use a workflow that can stop at the requested count.",
+    "page": "Check the exact page address, including the path, query and input placeholders.",
+    "inputs": "Check the input names, types and values against the saved workflow.",
+    "permissions": "The allowed sites or browser permissions differ. "
+    "Keep the approved access limits in place.",
+    "fields": "Compare the field names, types, link paths and rules for missing values.",
+    "duplicates": "Check which field identifies a row and how repeated rows are handled.",
+    "count": "The requested count exceeds the approved limit. "
+    "Ask whether fewer results would meet the request.",
 }
 
 
@@ -59,13 +63,25 @@ class TaskMetadata(FuncMetadata):
     ):
         try:
             args = TaskArguments.model_validate(arguments_to_validate, strict=True)
-        except ValidationError:
+        except ValidationError as error:
+            # Never interpolate a validation message or a caller-supplied key.
+            errors = error.errors(include_input=False, include_context=False, include_url=False)
+            if any(issue["loc"][:1] == ("selection",) for issue in errors):
+                guidance = (
+                    "Use lookup_only without a selection and copy the full selection "
+                    "from the workflow you choose."
+                )
+            else:
+                guidance = (
+                    "Check the public URL, inputs, fields, row and page limits and detail rule. "
+                    "Use lookup_only to check the corrected request."
+                )
             return _result(
                 {
                     "status": "invalid_task",
                     "category": "input",
-                    "message": "Check the public URL, input slots, fields, order, row and page "
-                    "limits and any detail rule.",
+                    "message": "The request is invalid. No page was opened.",
+                    "next_step": guidance,
                 },
                 is_error=True,
             )
@@ -115,7 +131,9 @@ def _unavailable():
             "status": "unavailable",
             "category": "permission",
             "message": "The selected version or approval is no longer available. "
-            "Check the library and restart the client before looking up the task again.",
+            "It may have changed or no longer match this request.",
+            "next_step": "Review the active version in your local library. Restart the MCP "
+            "client and use lookup_only to check the task before choosing a version.",
         },
         is_error=True,
     )
@@ -124,18 +142,33 @@ def _unavailable():
 def _no_match(task, reasons):
     starters = matching_starters(task)
     gaps = sorted(reasons or {"empty_library"})
+    if starters:
+        next_step = (
+            "Preview a matching starter with the dry-run command. For a custom library, "
+            "include --library-directory with its path. Review it before enabling it."
+        )
+    elif not reasons:
+        next_step = (
+            "Open the local dashboard to test and approve a draft. "
+            "If you already approved it, check the library and restart the MCP client."
+        )
+    else:
+        next_step = (
+            "Compare the differences with the approved workflow. Use lookup_only to check "
+            "a corrected request. Ask before creating a new draft."
+        )
     return _result(
         {
             "status": "no_match",
             "reasons": gaps,
             "details": [GAPS[reason] for reason in gaps],
-            "message": "No approved local listing matches this task. "
-            + (
-                "Review a matching starter first. For a custom library, include "
-                "--library-directory with its path."
-                if starters
-                else "You can explicitly request a new draft for review."
+            "message": (
+                GAPS["empty_library"]
+                if not reasons
+                else "No approved local workflow fits this request. "
+                "A saved draft still needs approval."
             ),
+            "next_step": next_step,
             "review_commands": [
                 f"browser-to-mcp templates enable {name} --dry-run" for name in starters
             ],
@@ -156,7 +189,14 @@ def _execution(response, item, count, started):
         "elapsed_seconds": round(monotonic() - started, 6),
         "verification": meta.get("verification", {}),
     }
-    if not response.isError:
+    if response.isError:
+        # Some MCP clients only show content. Surface the same value-free guidance
+        # as the named tool without copying trace details or replacing its error.
+        diagnosis = meta.get("diagnosis") or diagnose_error(
+            data["category"], data["path"], data["message"]
+        )
+        data["next_step"] = diagnosis["message"]
+    else:
         data["fetched_at"] = datetime.now(UTC).isoformat()
         key = item.loaded.workflow.steps[-1].id
         report = data["verification"][key]

@@ -161,9 +161,17 @@ the request. The server never silently chooses a replacement.
 | --- | --- |
 | `matched` | The offline check found one match. Run it when you want fresh data. |
 | `choose` | Compare the descriptions and limits. Ask the user which selection to run. No page has been opened. |
-| `no_match` | Read the reasons. Review a suggested bundled starter with `--dry-run` or explicitly request a new draft. |
+| `no_match` | Read `reasons` and the corresponding explanations in `details`. An empty library means no approved tools were loaded at startup. Check your local dashboard and restart your MCP client after approval. |
+| `invalid_task` | Check the task and selection. Use `lookup_only` to test the corrected request offline. |
+| `unavailable` | Review the current approval. A previous selection may have changed or no longer match your request. |
 | `executed` | Check `outputs`, `partial` and `verification`. The reply also includes the version, fetch time in UTC and elapsed seconds. |
-| `invalid_task`, `unavailable` or `failed` | Check the request, approval or reported failure. A refusal ends the read. |
+| `failed` | Keep the original error and follow `next_step`. Stop on refusal. Confirm a layout change before considering a repair. |
+
+The four unsuccessful replies include `next_step` in both MCP text and structured
+content. For example, a `detail_count` mismatch means the workflow could open
+more pages than you requested. Keep your visit limit and look for a compatible
+tool. A suggested `review_commands` entry only previews a starter when you run
+it. The lookup itself never enables a starter or creates a new draft.
 
 Only approved, read-only browser listings qualify. The page and fixed URL
 text must match exactly. For a parameterized URL, use the original template

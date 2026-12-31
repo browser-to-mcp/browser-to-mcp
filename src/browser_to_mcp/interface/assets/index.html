@@ -162,7 +162,8 @@
 <h2>Review &amp; tests</h2>
 <p>Check what the tool can read, test it against your own answers, then decide whether to make it available on this computer.</p>
 <form id="review-form" class="lookup">
-<label>Saved tool<select id="review-tool" required></select></label>
+<label><span id="saved-tool-label">Saved tool</span>
+<select id="review-tool" aria-labelledby="saved-tool-label" required></select></label>
 <label>Library version<input id="review-version" type="number" min="1" value="1" required></label>
 <button>Load full review</button>
 </form>

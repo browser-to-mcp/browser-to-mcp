@@ -6,6 +6,7 @@ function field(parent, label, options, lines) {
   const row = add(parent, 'label', label);
   const control = add(row, options ? 'select' : lines ? 'textarea' : 'input');
   if (options) {
+    control.setAttribute('aria-label', label);
     control.add(new Option('Choose…', ''));
     for (const [value, text] of Object.entries(options)) control.add(new Option(text, value));
   }

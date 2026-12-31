@@ -195,6 +195,65 @@ def test_publish_rejects_untested_and_failed_versions(tmp_path):
             app.close()
 
 
+def test_dashboard_plan_pins_and_errors_before_queueing(tmp_path):
+    app = instance(tmp_path)
+    try:
+        review = app.library.import_draft(Path("workflows/hn_search.yaml"), origin="test")
+        plan = suite("https://catalog.example")
+        args = dict(
+            tool_id=review["tool"]["id"],
+            version=1,
+            candidate_sha256=review["version"]["sha"],
+            revision=review["tool"]["revision"],
+            suite=plan,
+            approved_plan=True,
+            request_key=str(uuid4()),
+        )
+        for changed in ({"candidate_sha256": "old"}, {"revision": 0}):
+            with pytest.raises(InterfaceError, match="review changed"):
+                app.dispatch("evaluate", args | changed)
+        plan["cases"][0]["expected"] = {"outcome": "private-value"}
+        with pytest.raises(InterfaceError, match="case 1") as error:
+            app.dispatch("evaluate", args)
+        assert "private-value" not in str(error.value)
+        assert not app.status()["operations"] and not app.library.published()
+    finally:
+        app.close()
+
+
+def test_dashboard_rechecks_the_draft_before_any_website_read(tmp_path, monkeypatch):
+    app = instance(tmp_path)
+    source = Path("workflows/hn_search.yaml")
+    candidate = app._candidate
+    reads = Mock(side_effect=AssertionError("A stale draft must stay offline"))
+    monkeypatch.setattr("browser_to_mcp.interface.service.evaluate", reads)
+
+    def newer_version(tool, version, root):
+        app.library.import_draft(source, origin="other tab", tool_id=tool)
+        return candidate(tool, version, root)
+
+    monkeypatch.setattr(app, "_candidate", newer_version)
+    try:
+        review = app.library.import_draft(source, origin="test")
+        args = dict(
+            tool_id=review["tool"]["id"],
+            version=1,
+            candidate_sha256=review["version"]["sha"],
+            revision=review["tool"]["revision"],
+            suite=suite("https://catalog.example"),
+            approved_plan=True,
+            request_key=str(uuid4()),
+        )
+        receipt = app.dispatch("evaluate", args)
+        result = wait(app, receipt["operation_id"])
+        assert result["state"] == "failed" and "changed before testing" in result["error"]
+        assert app.dispatch("evaluate", args) == receipt
+        assert not app.library.published()
+        reads.assert_not_called()
+    finally:
+        app.close()
+
+
 def test_cancel_operation_and_restart_do_not_repeat_work(tmp_path):
     app = instance(tmp_path)
     started = threading.Event()

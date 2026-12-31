@@ -13,6 +13,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from browser_to_mcp.builder.provider import provider_from_environment
 from browser_to_mcp.compiler import compile_workflow
 from browser_to_mcp.connect import mcp_servers
@@ -247,7 +249,7 @@ class Interface:
         except Exception as error:
             message = (
                 str(error)
-                if isinstance(error, TraceStorageError)
+                if isinstance(error, (TraceStorageError, ReviewRequired, InterfaceError))
                 else "The operation failed. Inspect the plan, inputs, permissions and "
                 "retained evidence. Correct the problem and start a new attempt."
             )
@@ -404,17 +406,34 @@ class Interface:
             review = self.library.review(args["tool_id"], args["version"])
             if review.get("repair"):
                 raise InterfaceError("Use library repair test to run the reviewed repair plan.")
+            version, tool = review["version"], review["tool"]
             try:
-                suite = reviewed_suite(args["suite"], review["version"]["sha"])
+                suite = reviewed_suite(args["suite"], version["sha"])
             except ReviewRequired as error:
                 raise InterfaceError(str(error)) from None
+            except ValidationError as error:
+                # Do not return parser messages or private values to the page.
+                location = error.errors(include_input=False)[0]["loc"]
+                if len(location) >= 2 and location[0] == "cases" and type(location[1]) is int:
+                    raise InterfaceError(
+                        f"Check the inputs and expected answer for case {location[1] + 1}."
+                    ) from None
+                raise InterfaceError(
+                    "Check the test environment, sources, limits and required cases in the plan."
+                ) from None
             raw = suite.model_dump_json(indent=2).encode()
             pin = digest(raw)
 
             async def check(key):
                 root = self.directory / key
                 root.mkdir(mode=0o700)
-                candidate, _ = self._candidate(args["tool_id"], args["version"], root)
+                candidate, current = self._candidate(args["tool_id"], args["version"], root)
+                if (
+                    current["tool"]["revision"] != tool["revision"]
+                    or current["version"]["state"] != "draft"
+                    or digest(candidate.read_bytes()) != version["sha"]
+                ):
+                    raise InterfaceError("This draft changed before testing. Review it again.")
                 plan = root / "plan.json"
                 plan.write_bytes(raw)
                 report = await evaluate(candidate, plan, root / "evidence", pin)
@@ -426,7 +445,22 @@ class Interface:
                     "review": {"tool": review["tool"], "version": review["version"]},
                 }
 
-            return self._start("evaluate", args, lambda: check)
+            def prepare():
+                # Resolve a retried request to its existing receipt before checking the
+                # current state. Completed checks themselves advance the tool revision.
+                revision = args.get("revision", tool["revision"])
+                if (
+                    version["state"] != "draft"
+                    or args.get("candidate_sha256", version["sha"]) != version["sha"]
+                    or type(revision) is not int
+                    or revision != tool["revision"]
+                ):
+                    raise InterfaceError(
+                        "The review changed. Load the current draft and review again."
+                    )
+                return check
+
+            return self._start("evaluate", args, prepare)
         if operation in {"run", "preview"}:
             return self._start(operation, args, lambda: self._prepare_replay(operation, args))
         raise InterfaceError("Unknown operation.")

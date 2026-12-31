@@ -12,12 +12,24 @@ from pathlib import Path
 RESTARTS = 10
 CONTROLS = ("task_denied", "missing_title", "named_denied", "cancelled")
 COUNTERS = ("local_browser_launches", "hosted_browser_requests", "model_requests")
+LIFECYCLE = (
+    "private_draft",
+    "approved_selection",
+    "same_selection_after_upgrade",
+    "retired_selection_rejected",
+    "retired_after_restart",
+)
 
 
 @dataclass
 class SearchReport:
-    lookup_checked: bool = False
+    lifecycle: list[str] = field(default_factory=list)
     runs: list[dict] = field(default_factory=list)
+
+    def checkpoint(self, step):
+        """Keep only known milestones, never a tool ID, path or raw selection."""
+        assert step in LIFECYCLE
+        self.lifecycle.append(step)
 
     def record(self, case, trace):
         """Call only after checking outputs, identity, permissions and trace."""
@@ -41,6 +53,7 @@ class SearchReport:
             "kind": "installed npm package on a local test board",
             "finished_at": datetime.now(UTC).isoformat(),
             "completed": completed,
+            "verified_lifecycle": self.lifecycle,
             "timing": "Engine replay time excludes package installation and MCP startup.",
             "by_name": {
                 "requested": RESTARTS,
@@ -50,7 +63,7 @@ class SearchReport:
                 "total_seconds": round(math.fsum(seconds), 3),
             },
             "by_task": {
-                "lookup_without_page_request": self.lookup_checked,
+                "lookup_without_page_request": "same_selection_after_upgrade" in self.lifecycle,
                 "verified": sum(r["case"] == "by_task" for r in self.runs),
             },
             "verified_controls": [r["case"] for r in self.runs if r["case"] in CONTROLS],
@@ -72,7 +85,7 @@ def saved_search_report():
         completed = False
         try:
             yield report
-            assert report.lookup_checked
+            assert tuple(report.lifecycle) == LIFECYCLE
             assert [r["case"] for r in report.runs] == ["by_name"] * RESTARTS + [
                 "by_task",
                 *CONTROLS,

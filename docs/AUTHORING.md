@@ -84,10 +84,15 @@ start, use the returned `id` as `job_id` to read the job or submit a proposal.
    fields, limits and full contract.
 2. Choose **Suggest test cases** to prepare checks offline. Supply the request,
    your separate answer source and the test environment. Enter the expected
-   values or exact error for each case. For a list, paste spreadsheet rows in
-   the displayed column order without a header. Use the JSON editor for cells
+   values or exact error for each case. For an invalid-input test, the
+   intentionally invalid value is fixed. Fill in the other inputs normally.
+   Leave optional limits blank to use the approved defaults. For a list,
+   paste spreadsheet rows in the displayed column order without a header. Use the JSON editor for cells
    containing tabs or line breaks. You can also open an [independent test
-   plan](TOOL_LIBRARY.md#test-a-draft) from a local JSON file.
+   plan](TOOL_LIBRARY.md#test-a-draft) from a local JSON file. Detail and
+   embedded pages require controlled or permitted live checks across all
+   relevant documents. If the fixed URL has no inputs for a changed-page
+   example, prepare a separate test plan before approval.
 3. Review the answers and approve **Evaluate this exact version**. Checks can
    visit the permitted website. A preview cannot supply the answer key.
 4. Open **Review tested version** in **Run history**. Check each outcome and

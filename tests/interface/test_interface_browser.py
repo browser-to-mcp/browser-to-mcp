@@ -5,6 +5,7 @@ from pathlib import Path
 from time import monotonic
 
 from builder_site import proposal, task
+from evaluation_site import candidate, write_candidate
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pilot import PROPOSAL, pilot, plan
@@ -568,6 +569,11 @@ def test_review_guides_list_answers_and_rejects_another_drafts_plan(tmp_path):
             await page.get_by_role("button", name="Suggest test cases").click()
             example = page.locator("#answer-guide .plan-case").first
             await example.get_by_label("Expected outcome").select_option("outputs")
+            limit = example.get_by_label("Input · max_pages")
+            await limit.fill("")
+            plan = json.loads(await page.locator("#suite").input_value())
+            assert plan["cases"][0]["inputs"] == {}
+            await limit.fill("1")
             rows = example.get_by_label("result rows")
             await rows.fill("£10\thttps://catalog.example/goods/1\tBook")
             await example.get_by_label("collection.complete").select_option("true")
@@ -602,6 +608,36 @@ def test_review_guides_list_answers_and_rejects_another_drafts_plan(tmp_path):
     with interface(tmp_path) as (service, server):
         draft = service.library.import_draft(Path("examples/catalog/clothing.yaml"), origin="test")
         asyncio.run(exercise(server, draft["tool"]["id"]))
+        assert not service.status()["operations"] and not service.library.published()
+
+
+def test_review_keeps_only_the_deliberately_invalid_input_fixed(tmp_path):
+    async def exercise(server):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(server.url)
+            await page.get_by_role("button", name="Review latest").click()
+            await page.get_by_role("button", name="Suggest test cases").click()
+            invalid = page.locator("#answer-guide .plan-case").filter(
+                has_text="intentionally invalid"
+            )
+            await invalid.locator("summary").click()
+            await expect(invalid.get_by_label("Input · query")).to_have_count(0)
+            await invalid.get_by_label("Input · color").fill("blue")
+            await invalid.get_by_label("Expected outcome").select_option("error")
+            await invalid.get_by_label("Error type").select_option("input")
+            await invalid.get_by_label("Error path").fill("inputs")
+            plan = json.loads(await page.locator("#suite").input_value())
+            case = next(c for c in plan["cases"] if c["id"] == "invalid")
+            assert case["inputs"] == {"query": [], "color": "blue"}
+            assert case["expected"] == {"outcome": "error", "category": "input", "path": "inputs"}
+            await browser.close()
+
+    with interface(tmp_path) as (service, server):
+        path = write_candidate(tmp_path / "review.yaml", candidate("http://127.0.0.1:8767"))
+        service.library.import_draft(path, origin="test")
+        asyncio.run(exercise(server))
         assert not service.status()["operations"] and not service.library.published()
 
 

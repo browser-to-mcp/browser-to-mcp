@@ -49,7 +49,12 @@ function scalar(parent, name, spec, initial) {
   input.value = Array.isArray(initial) ? initial.join('\n') : initial ?? '';
   if (!options) input.placeholder = spec.type === 'array' ? 'One item per line' :
     spec.type + (spec.nullable ? ' or null' : '');
-  return () => typedValue(input.value, spec);
+  if (spec.required === false) {
+    if (options) input.options[0].text = 'Use default';
+    else input.placeholder += ' · leave blank for default';
+  }
+  return () => spec.required === false && input.value === '' ? undefined :
+    typedValue(input.value, spec);
 }
 
 function group(parent, fields, make) {
@@ -81,9 +86,16 @@ function caseEditor(parent, item, workflow, index) {
   const progress = add(title, 'span', '', 'badge');
   add(panel, 'p', item.goal);
   const invalid = item.covers.includes('invalid_input');
-  const inputs = invalid ? () => item.inputs : group(panel, workflow.inputs, (el, key, spec) =>
-    scalar(el, 'Input · ' + key, spec, item.inputs[key]));
-  if (invalid) add(panel, 'pre', JSON.stringify(item.inputs, null, 2));
+  // The generator supplies one deliberately wrong type. Lock just that value.
+  // Other slots may still need valid answers from the reviewer.
+  const inputs = group(panel, workflow.inputs, (el, key, spec) => {
+    const value = item.inputs[key];
+    if (invalid && value !== null && typeof value === 'object') {
+      add(el, 'pre', key + ' (intentionally invalid) = ' + JSON.stringify(value));
+      return () => value;
+    }
+    return scalar(el, 'Input · ' + key, spec, value);
+  });
 
   const sample = add(panel, 'div');
   const fixture = field(sample, 'Offline HTML for this check (optional)', null, 3);
@@ -139,10 +151,15 @@ export function guideAnswers(parent, suggestion, workflow, update) {
   parent.replaceChildren();
   const request = field(parent, 'Original request');
   const source = field(parent, 'Where did you verify the answers?');
+  const multipleDocuments = workflow.steps.some(step => step.record?.details) ||
+    workflow.permissions.frame_reads?.length;
   const mode = field(parent, 'Test environment', {
     controlled: 'A test site I control', live: 'An approved live site',
-    mixed: 'An approved site and offline samples'
+    ...(!multipleDocuments && {mixed: 'An approved site and offline samples'})
   });
+  if (multipleDocuments) add(parent, 'p',
+    'This tool opens detail or embedded pages. A single HTML sample cannot test those pages. ' +
+    'Use a controlled or permitted live test with independent answers for every document.', 'hint');
   add(parent, 'p', 'Checks without offline samples can visit the reviewed website. Use public values only.');
   const cases = suggestion.cases.map((item, i) => caseEditor(parent, item, workflow, i));
   function refresh() {

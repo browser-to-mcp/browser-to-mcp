@@ -1,6 +1,25 @@
 # Changelog
 
-## npm 0.0.1-alpha.3 - pending approval
+## Unreleased
+
+- Find approved workflows that read detail pages or follow more pages.
+  Requests must specify the approved scope. Lookup stays offline.
+- [Review a local draft](docs/AUTHORING.md#approve-a-tool-on-this-computer)
+  with guided test cases, a permissions summary and separate approval.
+- Explain missing, incompatible, retired and failed searches with a next
+  step in both structured and plain text MCP responses.
+
+## npm 0.0.1-alpha.34 - 2026-12-31
+
+- [Repair a saved listing](docs/TOOL_LIBRARY.md#repair-a-saved-listing)
+  when a website changes. Check the proposed selectors against the original
+  answers and a new example before choosing whether to switch versions.
+
+- [Find an approved local listing by task](docs/TOOL_LIBRARY.md#find-a-saved-listing-by-task)
+  and get fresh results without a new build. Check for matches offline and
+  choose between multiple approved searches before opening a page.
+
+## npm 0.0.1-alpha.3 - 2026-12-23
 
 - Stage the npm CLI with GitHub Actions provenance after the checks on
   `main` pass. Public release requires maintainer approval on npm.
@@ -12,15 +31,7 @@
 - Add `templates enable` for reviewed catalogs and `doctor` to diagnose
   sandboxed browser startup. Verify an MCP tool call from the packed CLI.
 
-## Unreleased
-
-- [Repair a saved listing](docs/TOOL_LIBRARY.md#repair-a-saved-listing)
-  when a website changes. Check the proposed selectors against the original
-  answers and a new example before choosing whether to switch versions.
-
-- [Find an approved local listing by task](docs/TOOL_LIBRARY.md#find-a-saved-listing-by-task)
-  and get fresh results without a new build. Check for matches offline and
-  choose between multiple approved searches before opening a page.
+## Other changes since the Python preview
 
 - Keep scripts off when a saved HTML-only search runs again. Older drafts
   that lost this restriction must be rebuilt.

@@ -161,11 +161,19 @@ the request. The server never silently chooses a replacement.
 | --- | --- |
 | `matched` | The offline check found one match. Run it when you want fresh data. |
 | `choose` | Compare the descriptions and limits. Ask the user which selection to run. No page has been opened. |
-| `no_match` | Read the reasons. Review a suggested bundled starter with `--dry-run` or explicitly request a new draft. |
+| `no_match` | Read `reasons` and the corresponding explanations in `details`. An empty library means no approved tools were loaded at startup. Check your local dashboard and restart your MCP client after approval. |
+| `invalid_task` | Check the task and selection. Use `lookup_only` to test the corrected request offline. |
+| `unavailable` | Review the current approval. A previous selection may have changed or no longer match your request. |
 | `executed` | Check `outputs`, `partial` and `verification`. The reply also includes the version, fetch time in UTC and elapsed seconds. |
-| `invalid_task`, `unavailable` or `failed` | Check the request, approval or reported failure. A refusal ends the read. |
+| `failed` | Keep the original error and follow `next_step`. Stop on refusal. Confirm a layout change before considering a repair. |
 
-Only single-page, read-only browser listings qualify. The page and fixed URL
+The four unsuccessful replies include `next_step` in both MCP text and structured
+content. For example, a `detail_count` mismatch means the workflow could open
+more pages than you requested. Keep your visit limit and look for a compatible
+tool. A suggested `review_commands` entry only previews a starter when you run
+it. The lookup itself never enables a starter or creates a new draft.
+
+Only approved, read-only browser listings qualify. The page and fixed URL
 text must match exactly. For a parameterized URL, use the original template
 such as `https://jobs.example.org/openings?q={{query}}` and supply
 `"inputs": {"query": "designer"}` inside `task`. Use public values only.
@@ -178,15 +186,82 @@ The input types and constraints must still pass the saved tool's checks.
   another reviewed rule such as `keep`.
 - By default the page host is the only allowed domain. Extra domains must
   match an explicit `allowed_domains` list. HTML-only access must match
-  `static_only`. Separate feed permissions, frame reads, resource hosts,
-  detail visits and pagination stay outside this first version.
-- Omit `count` for the first page. A count may only lower the approved limit.
-  The trace keeps the full checked page. The reply returns the requested
-  prefix and flags a short or incomplete read as partial.
+  `static_only`. Use a named tool for separate feed permissions, frame reads,
+  resource hosts, cursor continuation or saved filters.
+- Without `details` and `max_pages`, lookup only considers a single page
+  without detail visits. A `count` alone never authorizes extra pages.
+  The trace keeps the full checked page. A short read is flagged as partial.
 
 `reused` means the approved workflow ran again. Each execution reads the
 current page. A failure never returns an earlier result or switches to Cloud.
 For an explicit one-off read or new draft, use the separate jobs server.
+
+### Find a tool that opens detail pages
+
+Ask for the description and give the same [detail rule](WORKFLOWS.md#read-details-from-listing-links)
+you reviewed. In this example the listing supplies two fields and each
+linked page supplies the third.
+
+```json
+{
+  "lookup_only": true,
+  "task": {
+    "start_url": "https://jobs.example.org/openings",
+    "fields": {
+      "title": {},
+      "job_url": {"link_path_prefix": "/jobs/"},
+      "description": {}
+    },
+    "unique_by": "job_url",
+    "static_only": true,
+    "details": {
+      "link": "job_url",
+      "path": "/jobs/*",
+      "max_visits": 20,
+      "fields": ["description"]
+    }
+  }
+}
+```
+
+The link, path, visit limit and set of detail fields must match exactly.
+Keep the listing's HTML-only setting even though detail pages always run
+with scripts off. A smaller `count` requires a tool that can stop before
+opening extra detail pages. Otherwise lookup reports `detail_count` and
+opens no pages.
+
+### Find a tool that follows more pages
+
+This example looks up a [reviewed clothing catalog](../examples/catalog/clothing.yaml)
+for up to ten linked pages.
+
+```json
+{
+  "lookup_only": true,
+  "task": {
+    "start_url": "https://test.listly.io/en/pagination/basic",
+    "fields": {
+      "title": {},
+      "price_text": {},
+      "product_url": {"link_path_prefix": "/goods/"}
+    },
+    "unique_by": "product_url",
+    "max_pages": 10
+  }
+}
+```
+
+- Put `max_pages` in `task`. Reserve `inputs` for URL values. A fixed page
+  limit must match exactly. A tool with a page limit input also accepts
+  smaller limits. The match shows the reviewed ceiling and status output name.
+- For scroll or Load more, also set `paging_mode` to `scroll` or `load_more`.
+  Here `max_pages` limits the batches. Supply `count` to request more than
+  one batch. Omitting it reads only the first batch.
+- Linked pagination can read up to `max_pages` even with a smaller `count`.
+  The status output describes the actual pages read. Check `verification`
+  for the returned rows and whether the request was satisfied. Reaching
+  a limit alone never proves that the catalog ended.
+- If the reviewed tool also visits details, supply both rules.
 
 ## Repair a saved listing
 

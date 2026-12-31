@@ -25,11 +25,19 @@ to find a slow or failed case. `matrix` flags skipped, repeated and unexpected
 attempts. Each replay needs a distinct trace, one local browser launch and
 zero hosted browser or model requests. Timings cover the MCP call and checks.
 
-The package test installs a local build, changes a job, restarts MCP and
-checks the new results. Its summary times the engine only. Check `completed`
-before using the totals. A lookup by task should make no site request until
-the tool runs. A missing title, refusal or cancellation must never return
-rows from an earlier read.
+The package test uses a fresh private project and a local job board. It
+installs the same build under two version labels to simulate an upgrade.
+An imported draft must stay invisible to MCP until its three checks pass
+and the reviewer approves it. The test compares the selected version before
+and after the upgrade, checks the running engine on every restart and
+changes the job board between reads. A missing title, refusal or cancellation
+must never return earlier rows. Finally, retiring the tool must block its
+saved selection immediately and after another restart. Lookup and rejected
+selections must leave no new requests or traces.
+
+Check `completed` before using the totals. If a run stops early,
+`verified_lifecycle` shows the last verified step. The summary times engine
+replay only. These checks do not count as live website reads.
 
 ## Check a real assistant on three sites
 

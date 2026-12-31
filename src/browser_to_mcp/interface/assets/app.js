@@ -1,4 +1,6 @@
 import {add, icon, disclosure, inputFields, operationInfo, renderResult, renderFrames, renderRecovery, renderVerification} from './views.js';
+import {guideAnswers} from './answers.js';
+import {planStatus, renderChecks, renderContract} from './review.js';
 
 for (const el of document.querySelectorAll('[data-icon]')) icon(el, el.dataset.icon);
 const $ = selector => document.querySelector(selector);
@@ -9,6 +11,7 @@ const importTargets = new Map();
 let snapshot, review, runSelection, lastState = '',
   polling = false;
 let runFormRequest = 0;
+let reviewRequest = 0;
 const message = (text, error = false) => {
   $('#message').textContent = text;
   $('#message').classList.toggle('error', error);
@@ -31,6 +34,10 @@ async function api(operation, args = {}) {
 }
 const show = name => {
   if (name !== 'execute') runFormRequest++;
+  if (name !== 'review') {
+    reviewRequest++;
+    resetApprovals();
+  }
   window.scrollTo(0, 0);
   for (const section of document.querySelectorAll('main > section')) section.hidden = section
     .id !== name;
@@ -113,53 +120,79 @@ async function safely(action) {
     message(error.message, true);
   }
 }
+function resetApprovals() {
+  $('#plan-approved').checked = false;
+  $('#evaluate-version').disabled = true;
+  $('#review-approved').checked = false;
+  $('#publish-form button').disabled = true;
+}
+
+function selectVersion() {
+  reviewRequest++;
+  resetApprovals();
+  $('#review-steps').hidden = true;
+  $('#review-prompt').textContent = 'Choose a saved tool above or keep a completed draft in the library from Build jobs.';
+  $('#review-prompt').hidden = false;
+}
+
+function reviewArgs(current) {
+  return {
+    tool_id: current.tool.id, version: current.version.version,
+    revision: current.tool.revision, candidate_sha256: current.version.sha
+  };
+}
+
 async function loadReview(tool, version) {
-  const next = await api('review', {
-    tool_id: tool,
-    version
-  });
-  if (review?.tool.id !== tool || review?.version.version !== version) {
+  selectVersion();
+  const request = reviewRequest;
+  const next = await api('review', {tool_id: tool, version});
+  if (request !== reviewRequest) return;
+  if (review?.tool.id !== tool || review?.version.version !== version ||
+      review?.version.sha !== next.version.sha) {
     $('#suite').value = '';
-    $('#plan-help').hidden = true;
+    $('#plan-file').value = '';
+    $('#plan-editor').open = false;
+    clearGuide();
   }
   review = next;
-  $('#review-tool').value = tool;
+  // A completed import can arrive before the next status update.
+  const chooser = $('#review-tool');
+  if (![...chooser.options].some(option => option.value === tool))
+    chooser.add(new Option(next.tool.display_name + ' · v' + next.tool.latest, tool));
+  chooser.value = tool;
   $('#review-version').value = version;
-  $('#review-approved').checked = false;
-  $('#plan-approved').checked = false;
-  $('#review-data').replaceChildren();
-  if (review.workflow?.permissions?.static_only) {
-    add($('#review-data'), 'p', 'HTML only. This tool reads one page with site scripts and external resources turned off.');
-  }
-  if (review.read_profile) {
-    add($('#review-data'), 'h3', 'Reviewed public listing requests');
-    if (review.feed_notice) add($('#review-data'), 'p', review.feed_notice);
-    if (review.evaluation_scope) add($('#review-data'), 'p', review.evaluation_scope);
-    for (const resource of review.read_profile.resources) add($('#review-data'), 'p', resource);
-  }
-  if (review.workflow?.http) {
-    add($('#review-data'), 'h3', review.workflow.http.listing_only ?
-      'One public HTTPS listing request, no browser' : 'Public GET before browser replay');
-    pre(review.workflow.http, $('#review-data'));
-  }
-  if (review.repair && review.version.state === 'draft') {
-    add($('#review-data'), 'p', 'This repair keeps the published tool active. Use library repair test to check the original answers and the changed layout.');
-  }
-  pre(review, $('#review-data'));
-  $('#evaluate-version').disabled = !!review.repair || review.version.state !== 'draft';
-  $('#suggest-tests').disabled = !!review.repair || review.version.state !== 'draft' || !!$('#suite').value.trim();
-  $('#publish-form button').disabled = !['tested', 'published'].includes(review.version.state);
-  if (review.approval && review.tool.live !== version) button('Restore this approved version',
-    async () => {
-      await api('rollback', {
-        tool_id: tool,
-        version,
-        revision: review.tool.revision,
-        candidate_sha256: review.version.sha
-      });
-      message('Approved version restored. Restart external servers to adopt it.');
+  const container = $('#review-data');
+  container.replaceChildren();
+  renderContract(container, next);
+  const passed = renderChecks($('#test-results'), next);
+  const draft = !next.repair && next.version.state === 'draft';
+  const canPublish = passed && next.version.state === 'tested' && !next.approval;
+  $('#evaluation-form').hidden = !draft;
+  $('#plan-approved').disabled = !draft;
+  $('#publish-form').hidden = !!next.approval;
+  $('#review-approved').disabled = !canPublish;
+  $('#publish-help').textContent = canPublish ?
+    'Only this version will be available to connected assistants on this computer. Nothing is uploaded to Cloud or npm. Restart the library server after publishing.' :
+    next.version.state === 'failed' ?
+      'The checks failed. Review the results, correct the issue and save a new draft version.' :
+      'Complete the independent checks for this exact version before publishing.';
+  if (next.tool.live === version) {
+    add(container, 'p', 'Published locally. Restart the library server if it is already running.', 'summary');
+  } else if (next.approval && passed) {
+    button('Restore this approved version', async () => {
+      if (next !== review || !confirm('Make version ' + version + ' of ' + next.tool.name +
+        ' active on this computer?')) return;
+      await api('rollback', reviewArgs(next));
+      message('Approved version restored. Restart the library server to adopt it.');
+      selectVersion();
       show('tools');
-    }, $('#review-data'));
+      await poll();
+    }, container);
+  }
+  $('#review-prompt').hidden = true;
+  $('#review-steps').hidden = false;
+  if (draft) planEdited();
+  message('');
   show('review');
 }
 async function openTool(tool) {
@@ -198,6 +231,11 @@ function filterTools() {
 
 function showTools(tools) {
   const parent = $('#tool-list');
+  const chooser = $('#review-tool');
+  const selected = chooser.value;
+  chooser.replaceChildren(new Option('Choose a tool…', ''));
+  for (const tool of tools) chooser.add(new Option(tool.display_name + ' · v' + tool.latest, tool.id));
+  if (tools.some(tool => tool.id === selected)) chooser.value = selected;
   parent.replaceChildren();
   $('#filters').hidden = !tools.length;
   if (!tools.length) {
@@ -316,6 +354,11 @@ async function poll() {
     const focusText = document.activeElement?.textContent;
     const toolsChanged = JSON.stringify(snapshot.tools) !== JSON.stringify(previous?.tools);
     if (toolsChanged) showTools(snapshot.tools);
+    if (review && !$('#review-steps').hidden && toolsChanged &&
+        snapshot.tools.some(t => t.id === review.tool.id && t.revision > review.tool.revision)) {
+      selectVersion();
+      $('#review-prompt').textContent = 'This tool changed. Load its review again before continuing.';
+    }
     if (toolsChanged || JSON.stringify(snapshot.operations) !== JSON.stringify(previous?.operations)) {
       showRuns(snapshot.operations, snapshot.tools);
     }
@@ -585,58 +628,114 @@ $('#task-form').addEventListener('submit', event => {
     }
   });
 });
+$('#review-tool').addEventListener('change', event => {
+  const tool = snapshot.tools.find(t => t.id === event.target.value);
+  $('#review-version').value = tool?.latest || 1;
+  selectVersion();
+});
+$('#review-version').addEventListener('input', selectVersion);
 $('#review-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(() => loadReview($('#review-tool').value, Number($('#review-version').value)));
 });
-$('#suite').addEventListener('input', () => {
+function clearGuide() {
+  const guide = $('#answer-guide');
+  guide.oninput = null;
+  guide.replaceChildren();
+  $('#plan-help').hidden = true;
+}
+function planEdited() {
+  const editor = $('#suite');
+  const issue = planStatus(editor, review.version.sha);
   $('#plan-approved').checked = false;
-  $('#suggest-tests').disabled = review?.version.state !== 'draft' || !!$('#suite').value.trim();
+  $('#evaluate-version').disabled = true;
+  $('#suggest-tests').disabled = !!editor.value.trim();
+  const status = $('#plan-status');
+  status.textContent = issue;
+  if (issue) return;
+  const plan = JSON.parse(editor.value);
+  const samples = plan.cases.filter(c => c.fixture_html != null).length;
+  status.textContent = plan.cases.length + ' checks · ' + plan.mode + ' · ' + samples +
+    ' offline samples. Review each input, answer and limit before running. Testing does not publish.';
+}
+$('#suite').addEventListener('input', () => {
+  clearGuide();
+  $('#plan-file').value = '';
+  planEdited();
 });
+$('#plan-file').addEventListener('change', event => safely(async () => {
+  const file = event.target.files[0];
+  const current = review;
+  const previous = $('#suite').value;
+  if (!file) return;
+  event.target.value = '';
+  if (file.size > 1048576) throw Error('Choose a test plan smaller than 1 MiB.');
+  const raw = await file.text();
+  if (review !== current || $('#suite').value !== previous) return;
+  if (previous.trim() && !confirm('Replace the current test plan with the selected file?')) return;
+  clearGuide();
+  $('#suite').value = raw;
+  $('#plan-editor').open = true;
+  planEdited();
+}));
 $('#suggest-tests').addEventListener('click', () => safely(async () => {
   const current = review;
   if (!current || $('#suite').value.trim()) return;
-  const suggestion = await api('suggest-tests', {
-    tool_id: current.tool.id,
-    version: current.version.version,
-    candidate_sha256: current.version.sha
-  });
+  const suggestion = await api('suggest-tests', reviewArgs(current));
   if (current !== review || $('#suite').value.trim()) return;
-  $('#suite').value = JSON.stringify(suggestion, null, 2);
-  $('#plan-approved').checked = false;
-  $('#suggest-tests').disabled = true;
   $('#plan-help').hidden = false;
   $('#plan-help').textContent = suggestion.cases.length +
-    ' suggested cases. Choose controlled, live or mixed mode. Add the original request, inputs, expected answers and their independent source. No website was opened.';
+    ' suggested checks. No website was opened. Fill in the cases below or edit the JSON.';
+  guideAnswers($('#answer-guide'), suggestion, current.workflow, plan => {
+    $('#suite').value = JSON.stringify(plan, null, 2);
+    planEdited();
+  });
 }));
+$('#plan-approved').addEventListener('change', event => {
+  $('#evaluate-version').disabled = !event.target.checked ||
+    !!planStatus($('#suite'), review.version.sha);
+});
 $('#evaluation-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {
-    if (!review) throw Error('Load a version to review first.');
-    const result = await api('evaluate', {
-      tool_id: review.tool.id,
-      version: review.version.version,
-      suite: JSON.parse($('#suite').value),
-      approved_plan: $('#plan-approved').checked,
-      request_key: crypto.randomUUID()
-    });
-    message('Tests started: ' + result.operation_id);
-    show('runs');
+    const current = review;
+    if (!current || !$('#plan-approved').checked) throw Error('Review the independent plan first.');
+    const error = planStatus($('#suite'), current.version.sha);
+    resetApprovals();
+    if (error) throw Error(error);
+    $('#plan-approved').disabled = true;
+    try {
+      const result = await api('evaluate', {
+        ...reviewArgs(current),
+        suite: JSON.parse($('#suite').value),
+        approved_plan: true,
+        request_key: crypto.randomUUID()
+      });
+      message('Tests started. Open the completed evaluation to review its results.');
+      runningTools.set(result.operation_id, current.tool.display_name);
+      if (review === current) show('runs');
+      await poll();
+    } finally {
+      if (review === current) $('#plan-approved').disabled = false;
+    }
   });
+});
+$('#review-approved').addEventListener('change', event => {
+  $('#publish-form button').disabled = !event.target.checked || event.target.disabled;
 });
 $('#publish-form').addEventListener('submit', event => {
   event.preventDefault();
   safely(async () => {
-    if (!review) throw Error('Load the complete current review first.');
-    await api('publish', {
-      tool_id: review.tool.id,
-      version: review.version.version,
-      revision: review.tool.revision,
-      candidate_sha256: review.version.sha,
-      approve: $('#review-approved').checked
-    });
-    message('Published. Restart external library servers to adopt this version.');
-    show('tools');
+    const current = review;
+    if (!current || !$('#review-approved').checked || $('#review-approved').disabled)
+      throw Error('Review the complete current version before local publication.');
+    resetApprovals();
+    await api('publish', {...reviewArgs(current), approve: true});
+    message('Published locally. Restart the library server to adopt this version.');
+    if (review === current) {
+      selectVersion();
+      show('tools');
+    }
     await poll();
   });
 });

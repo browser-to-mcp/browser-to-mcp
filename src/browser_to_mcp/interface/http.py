@@ -15,6 +15,8 @@ MAX_BODY = 1_048_576
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/answers.js": ("answers.js", "text/javascript"),
+    "/review.js": ("review.js", "text/javascript"),
     "/views.js": ("views.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }
@@ -107,6 +109,11 @@ class Handler(BaseHTTPRequestHandler):
                 or not isinstance(payload["arguments"], dict)
             ):
                 raise ValueError
+            if payload["operation"] == "evaluate" and not {
+                "candidate_sha256",
+                "revision",
+            }.issubset(payload["arguments"]):
+                raise InterfaceError("Reload the current draft before evaluating it.")
             result = self.server.service.dispatch(payload["operation"], payload["arguments"])
             self._reply(200, result)
         except (InterfaceError, LibraryError) as error:

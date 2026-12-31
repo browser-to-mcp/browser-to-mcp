@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { affectsPackage, checksPassed, nextAlpha } from '../scripts/release-plan.mjs';
+import {
+  affectsPackage,
+  checksPassed,
+  nextAlpha,
+  verifyDownload,
+} from '../scripts/release-plan.mjs';
 
 const registry = {
   'dist-tags': { latest: '0.0.1-alpha.2' },
@@ -65,4 +71,23 @@ test('unchanged builds, tests, docs and CI-only pushes do not consume a version'
   ]) {
     assert.ok(affectsPackage([path]), path);
   }
+});
+
+test('public install check requires an exact version, annotated tag and matching bytes', () => {
+  const bytes = Buffer.from('test archive');
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
+  const version = '0.0.1-alpha.12';
+  const data = { name: 'browser-to-mcp', version, integrity };
+  const tag = `tag Staged browser-to-mcp@${version} with integrity ${integrity}`;
+  verifyDownload(version, tag, data, bytes);
+  for (const difference of [
+    { name: 'other' },
+    { version: '0.0.1-alpha.11' },
+    { integrity: 'wrong' },
+  ]) {
+    assert.throws(() => verifyDownload(version, tag, { ...data, ...difference }, bytes));
+  }
+  assert.throws(() => verifyDownload(version, tag.replace('tag ', 'commit '), data, bytes));
+  assert.throws(() => verifyDownload(version, tag.replace('.12', '.13'), data, bytes));
+  assert.throws(() => verifyDownload(version, tag, data, Buffer.from('different')));
 });

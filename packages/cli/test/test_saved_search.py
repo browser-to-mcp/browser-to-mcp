@@ -1,11 +1,11 @@
-"""Approve a search once, upgrade the npm build and replay by name and task."""
+"""Activate a private search, upgrade the npm build, replay and retire it."""
 
 import asyncio
 import json
 import os
 import shutil
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +22,28 @@ from browser_to_mcp.runtime.usage import ReplayUsage
 from browser_to_mcp.tracing import WorkflowTrace
 
 LIBRARY_TOOLS = ["job_search", "run_saved_task"]
+PREVIOUS = "0.0.0"
+
+
+@dataclass(frozen=True)
+class InstalledLibrary:
+    cli: Path
+    entry: dict
+    project: Path
+    env: dict
+    version: str
+
+    def connect(self):
+        # Check the actual engine on every restart to rule out silent launcher fallback.
+        return session(self.entry, self.project, self.env, expected_version=self.version)
+
+    def run(self, *args):
+        output = command(self.cli, "library", *args, cwd=self.project, env=self.env)
+        return json.loads(output)
+
+    @property
+    def directory(self):
+        return self.project / ".browser-to-mcp-library"
 
 
 def installed(tmp_path, project, prefix):
@@ -37,7 +59,7 @@ def installed(tmp_path, project, prefix):
         BROWSER_TO_MCP_UV=shutil.which("uv"),
     )
     # Relabel a private copy to simulate the previous version without a registry download.
-    install(copy_package(tmp_path / "previous"), prefix, "0.0.0", env)
+    install(copy_package(tmp_path / "previous"), prefix, PREVIOUS, env)
     preview = command(cli, "connect", "codex", "--dry-run", cwd=project, env=env)
     return cli, env, json.loads(preview)["mcpServers"]
 
@@ -53,43 +75,83 @@ async def draft(entry, project, env, site, base):
     return project / ".browser-to-mcp-jobs" / saved["artifact"]["filename"]
 
 
-def approve(cli, project, env, source, site, base):
-    cases = project / "checks.json"
+def search_task(base):
+    return {
+        "start_url": base + "/jobs",
+        "fields": {"title": {}, "job_url": {"link_path_prefix": "/jobs/"}},
+        "unique_by": "job_url",
+        "static_only": True,
+    }
+
+
+async def check_unpublished(client, base):
+    assert [t.name for t in (await client.list_tools()).tools] == ["run_saved_task"]
+    result = await client.call_tool("run_saved_task", {"task": search_task(base)})
+    assert not result.isError and result.structuredContent["status"] == "no_match"
+    assert not {"outputs", "matches", "trace_path"} & result.structuredContent.keys()
+
+
+async def lookup(client, base, loaded):
+    args = {"task": search_task(base), "lookup_only": True}
+    result = await client.call_tool("run_saved_task", args)
+    assert not result.isError and result.structuredContent["status"] == "matched"
+    (match,) = result.structuredContent["matches"]
+    assert match["selection"] == {
+        **asdict(loaded.publication),
+        "manifest_digest": loaded.manifest_digest,
+    }
+    return match["selection"]
+
+
+async def approve(package, source, site, base, report):
+    cases = package.project / "checks.json"
     cases.write_text(json.dumps(plan(base)))
     pin = digest(source.read_bytes())
     suite_pin = digest(cases.read_bytes())
 
     def enable(flag):
-        return json.loads(
-            command(
-                cli,
-                "library",
-                "enable",
-                source,
-                cases,
-                "--candidate-sha256",
-                pin,
-                "--suite-sha256",
-                suite_pin,
-                flag,
-                cwd=project,
-                env=env,
-            )
+        return package.run(
+            "enable", source, cases, "--candidate-sha256", pin, "--suite-sha256", suite_pin, flag
         )
 
+    site.hits.clear()
     preview = enable("--dry-run")
     assert preview["checks"] == ["jobs", "empty", "broken"]
     assert preview["domains"] == ["127.0.0.1"] and preview["static_only"] is True
     assert not {"resource_hosts", "frame_reads", "read_profile", "details"} & preview.keys()
+    assert preview["candidate_sha256"] == pin and preview["suite_sha256"] == suite_pin
+
+    # A kept candidate can sit in the library indefinitely without being callable.
+    imported = package.run("import", source, "--origin", "Pilot")
+    assert imported["version"]["state"] == "draft" and imported["tool"]["live"] is None
+    assert imported["approval"] is None and imported["evidence"] is None
+    library = Library(package.directory)
+    traces = library.directory / "traces"
+    async with package.connect() as client:
+        await check_unpublished(client, base)
+    assert not site.hits and not list(traces.glob("*.json"))
+    report.checkpoint("private_draft")
+
     prepare_checks(site)
     approved = enable("--approve")
     assert approved["status"] == "enabled" and approved["version"] == 1
     assert site.hits == ["/jobs"] * 3
     site.mode = "normal"
-    (loaded,) = Library(project / ".browser-to-mcp-library").published()
+    (loaded,) = library.published()
+    assert loaded.publication.tool_id == imported["tool"]["id"]
     assert loaded.publication.candidate_sha256 == pin
     assert loaded.publication.version == approved["version"]
-    return loaded
+    assert [r["action"] for r in library.history(loaded.publication.tool_id)] == [
+        "import",
+        "tested",
+        "publish",
+    ]
+    site.hits.clear()
+    async with package.connect() as client:
+        selection = await lookup(client, base, loaded)
+    assert not site.hits and not list(traces.glob("*.json"))
+    report.checkpoint("approved_selection")
+    return loaded, selection
 
 
 def check_trace(path, loaded, site, outcome):
@@ -149,21 +211,14 @@ async def cancel_search(client, site, traces):
                 await pending
 
 
-async def replay_by_task(client, site, base, loaded, traces, report):
-    task = {
-        "start_url": base + "/jobs",
-        "fields": {"title": {}, "job_url": {"link_path_prefix": "/jobs/"}},
-        "unique_by": "job_url",
-        "static_only": True,
-    }
+async def replay_by_task(client, site, base, loaded, selection, traces, report):
+    task = search_task(base)
     site.markup = BOARD
     site.hits.clear()
     before = set(traces.glob("*.json"))
-    lookup = await client.call_tool("run_saved_task", {"task": task, "lookup_only": True})
-    assert not lookup.isError, lookup
-    assert lookup.structuredContent["status"] == "matched"
+    assert await lookup(client, base, loaded) == selection
     assert site.hits == [] and set(traces.glob("*.json")) == before
-    report.lookup_checked = True
+    report.checkpoint("same_selection_after_upgrade")
 
     # A changed title with the same links and count must come from a fresh read.
     site.markup = BOARD.replace("Designer", "Researcher", 1)
@@ -195,8 +250,15 @@ async def replay_by_task(client, site, base, loaded, traces, report):
     report.record("task_denied", check_trace(Path(error["trace_path"]), loaded, site, "blocked"))
 
 
-async def exercise(entry, project, env, site, base, loaded, report):
-    traces = project / ".browser-to-mcp-library/traces"
+async def check_retired(client, base, selection):
+    args = {"task": search_task(base), "selection": selection}
+    result = await client.call_tool("run_saved_task", args)
+    assert result.isError and result.structuredContent["status"] == "unavailable"
+    assert not {"outputs", "trace_path"} & result.structuredContent.keys()
+
+
+async def exercise(package, site, base, loaded, selection, report):
+    traces = package.directory / "traces"
     publication = asdict(loaded.publication)
     paths = set()
     for number in range(1, RESTARTS + 1):
@@ -209,7 +271,7 @@ async def exercise(entry, project, env, site, base, loaded, report):
             {"title": "Designer", "job_url": base + "/jobs/2"},
         ]
         site.hits.clear()
-        async with session(entry, project, env) as client:
+        async with package.connect() as client:
             assert [t.name for t in (await client.list_tools()).tools] == LIBRARY_TOOLS
             result = await client.call_tool("job_search", {})
             assert not result.isError, result
@@ -226,11 +288,8 @@ async def exercise(entry, project, env, site, base, loaded, report):
     assert set(traces.glob("*.json")) == paths
     print(f"All {len(paths)} searches matched the current page in order.")
 
-    jobs = project / ".browser-to-mcp-jobs/jobs.sqlite3"
-    before = digest(jobs.read_bytes())
-    async with session(entry, project, env) as client:
-        await replay_by_task(client, site, base, loaded, traces, report)
-        assert digest(jobs.read_bytes()) == before
+    async with package.connect() as client:
+        await replay_by_task(client, site, base, loaded, selection, traces, report)
         for mode, outcome in (("broken_board", "failed"), ("blocked", "blocked")):
             site.hits.clear()
             site.mode = mode
@@ -253,6 +312,23 @@ async def exercise(entry, project, env, site, base, loaded, report):
         report.record("cancelled", trace)
         assert [t.name for t in (await client.list_tools()).tools] == LIBRARY_TOOLS
 
+        # An approval withdrawn after lookup must stop the old selection immediately.
+        site.hits.clear()
+        before = set(traces.glob("*.json"))
+        (tool,) = Library(package.directory).list()
+        assert tool["id"] == selection["tool_id"]
+        await asyncio.to_thread(
+            package.run, "retire", tool["id"], "--revision", str(tool["revision"])
+        )
+        await check_retired(client, base, selection)
+        assert not site.hits and set(traces.glob("*.json")) == before
+        report.checkpoint("retired_selection_rejected")
+    async with package.connect() as client:
+        await check_unpublished(client, base)
+        await check_retired(client, base, selection)
+    assert not site.hits and set(traces.glob("*.json")) == before
+    report.checkpoint("retired_after_restart")
+
 
 def test_installed_saved_search(tmp_path):
     with saved_search_report() as report:
@@ -266,17 +342,19 @@ def verify_installed_search(tmp_path, report):
     cli, env, config = installed(tmp_path, project, prefix)
     with serve() as (site, base):
         source = asyncio.run(draft(config["browser-to-mcp-jobs"], project, env, site, base))
-        loaded = approve(cli, project, env, source, site, base)
+        original = InstalledLibrary(cli, config["browser-to-mcp"], project, env, PREVIOUS)
+        jobs = project / ".browser-to-mcp-jobs/jobs.sqlite3"
+        before = digest(jobs.read_bytes())
+        loaded, selection = asyncio.run(approve(original, source, site, base, report))
         offline = {**env, "UV_OFFLINE": "1", "npm_config_offline": "true"}
         package = copy_package(tmp_path / "current")
         install(package, prefix, None, offline)
-        # Reopen the original launcher so a fallback to the previous runtime cannot pass.
-        asyncio.run(
-            exercise(config["browser-to-mcp"], project, offline, site, base, loaded, report)
-        )
         manifest = json.loads((package / "dist/engine/manifest.json").read_text())
+        upgraded = replace(original, env=offline, version=manifest["version"])
+        asyncio.run(exercise(upgraded, site, base, loaded, selection, report))
+        assert digest(jobs.read_bytes()) == before
         (history,) = Path(env["BROWSER_TO_MCP_HOME"]).glob("managed-*/history.json")
         current, previous = json.loads(history.read_text())
-        assert previous["name"].startswith("0.0.0-")
+        assert previous["name"].startswith(PREVIOUS + "-")
         assert current["name"].startswith(manifest["version"] + "-")
         assert f"-{manifest['revision']}-" in current["name"]

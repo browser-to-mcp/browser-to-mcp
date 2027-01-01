@@ -37,7 +37,7 @@ from browser_to_mcp.browser_policy import (
 from browser_to_mcp.chromium import ChromiumLaunchError
 from browser_to_mcp.chromium_install import ChromiumInstallError
 from browser_to_mcp.http_lookup.client import LookupError
-from browser_to_mcp.http_lookup.lookup import lookup
+from browser_to_mcp.http_lookup.lookup import lookup, lookup_with_counts
 from browser_to_mcp.listing_reads.native import MAX_BYTES as MAX_FEED_BYTES
 from browser_to_mcp.listing_reads.session import EmptyFeed
 from browser_to_mcp.loader import LoadedWorkflow, Publication
@@ -191,6 +191,7 @@ class EngineResult:
     attempts: tuple[TraceAttempt, ...] = ()
     frames: tuple[FrameNotice, ...] = ()
     incomplete: bool = False
+    http_inspected: int | None = None
 
 
 class ReplayEngine(Protocol):
@@ -353,8 +354,9 @@ class PlaywrightReplayEngine:
             )
 
         try:
-            if config.choices:
-                outputs = await lookup(workflow, url, choice=choice)
+            inspected = None
+            if config.projection or config.choices:
+                outputs, inspected = await lookup_with_counts(workflow, url, choice=choice)
             else:
                 outputs = await lookup(workflow, url)
             assertions = evaluate_success_assertions(workflow.success, outputs)
@@ -373,7 +375,10 @@ class PlaywrightReplayEngine:
                 if isinstance(error, WorkflowExecutionError):
                     raise
                 raise WorkflowExecutionError(
-                    ExecutionFailureCategory.ASSERTION, error.path, error.message
+                    ExecutionFailureCategory.ASSERTION,
+                    error.path,
+                    error.message,
+                    conflict=isinstance(error, RecordConflict),
                 ) from None
             reason = f"HTTP failed at {error.path}. {error.message}"
         except LookupError as error:
@@ -394,7 +399,11 @@ class PlaywrightReplayEngine:
         else:
             record("http", "completed")
             return EngineResult(
-                StepExecution(outputs, ()), assertions, "not_started", tuple(attempts)
+                StepExecution(outputs, ()),
+                assertions,
+                "not_started",
+                tuple(attempts),
+                http_inspected=inspected,
             )
 
         # Yield to pending cancellation before starting Playwright. Never merge attempts.
@@ -822,6 +831,7 @@ async def replay_workflow(
             attempts[-1].method if attempts else "playwright",
             frames=engine_result.frames,
             blocked=engine_result.incomplete,
+            http_inspected=engine_result.http_inspected,
         )
         if draft_preview:
             verification = as_preview(verification)

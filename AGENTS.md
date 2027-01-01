@@ -152,8 +152,20 @@ remains live. Serving YAML directly proves no library approval.
 
 ## Current Development State
 
-**2027-01-01 · Core through `995e2dd` (#202).** The combined Core tree
-matched the locally tested changes. Benchmark #23 merged at `0885135`.
+**2027-01-01 · Integration baseline.** Core #203 merged at `08f2ff8` and
+Benchmark #22 at `28efc45`. Both passed post-merge CI. The npm workflow
+staged `0.0.1-alpha.36` from that Core revision. Verify publication separately.
+
+**Follow-up fixes.** Core through `4148238` preserves inspected row counts
+before JSON deduplication, reports conflicts and refuses decimal denial
+statuses. The dashboard offers the reviewed page or endpoint labels.
+Benchmark through `cc489b8` checks distinct local workers, setup approval
+and route evidence before releasing a passing aggregate. Keep a leftover
+`pending.json` private. These fixes are newer than the staged candidate.
+Local checks passed 349 Core and 898 Benchmark Python tests, 18 CLI and
+11 network tests, 18 reference contracts and the five-read offline fixture.
+Eight selected Core cases were deselected and six opt-in Benchmark Chromium
+tests were skipped. Exercise the dashboard browser regression in CI.
 
 - **Verified** — npm `0.0.1-alpha.35` passed public archive integrity, clean
   install and five-starter checks. Matching covers explicit detail and page
@@ -257,8 +269,9 @@ and five full Listly reads. The one-page Listly setup check is separate.
 The pilot now checks its saved evidence before reporting success. Repeat
 with `bench reliability check-pilot PATH/aggregate.json` on the same plan.
 Keep the original study metadata, ordered records and trace files private.
-The updated runtime observers changed the plan hash. Review a fresh preview
-before starting. An earlier permission cannot authorize a different plan.
+The updated runtime observers and local evidence checks changed the plan hash.
+Review a fresh preview before starting. An earlier permission cannot
+authorize a different plan.
 Keep both pilots out of the 100 planned study reads.
 
 **Offline release checks.** Verified the npm alpha.7 archive checksum, its

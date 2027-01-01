@@ -210,7 +210,8 @@ async function openTool(tool) {
     (r.workflow.http?.listing_only ? ' · HTTPS listing only' :
       r.workflow.http ? ' · HTTP first, Playwright fallback' : '');
   const categories = r.workflow.steps.at(-1)?.for_each?.scope.categories;
-  inputFields($('#run-fields'), $('#run-inputs'), r.workflow.inputs, categories);
+  const labels = Object.keys(r.workflow.http?.choices || {});
+  inputFields($('#run-fields'), $('#run-inputs'), r.workflow.inputs, categories, labels);
   $('#run-input-schema').textContent = JSON.stringify(r.workflow.inputs, null, 2);
   $('#run-form details').open = false;
   message('');

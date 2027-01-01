@@ -7,6 +7,14 @@ from browser_to_mcp.structured_outputs import OutputValidationError, validate_ou
 
 
 async def lookup(workflow: Workflow, url: str, *, choice=None) -> dict[str, OutputValue]:
+    outputs, _ = await lookup_with_counts(workflow, url, choice=choice)
+    return outputs
+
+
+async def lookup_with_counts(
+    workflow: Workflow, url: str, *, choice=None
+) -> tuple[dict[str, OutputValue], int | None]:
+    """Keep the inspected count from this response, before validation removes duplicates."""
     config = workflow.http
     if workflow.http_listing:
         approved = endpoints(workflow).get(choice) if config.choices else config.url
@@ -25,7 +33,9 @@ async def lookup(workflow: Workflow, url: str, *, choice=None) -> dict[str, Outp
             mapped = project(workflow, data, config.choices[choice] if config.choices else {})
         else:
             mapped = {name: data[key] for name, key in config.fields.items() if key in data}
-        return validate_outputs(workflow, mapped, typed_json=True)
+        outputs = validate_outputs(workflow, mapped, typed_json=True)
+        inspected = len(next(iter(mapped.values()))) if workflow.http_listing else None
+        return outputs, inspected
     except OutputValidationError:
         # A malformed reply can hide a challenge under an unfamiliar key.
         check_restrictions(str(data))

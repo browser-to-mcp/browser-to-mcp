@@ -40,7 +40,7 @@ export function disclosure(parent, title, value) {
 
 // Keep the JSON editor as the source of truth. Editing one field must never
 // reset an optional value, add omitted defaults or discard unknown JSON keys.
-export function inputFields(parent, editor, inputs, categories = []) {
+export function inputFields(parent, editor, inputs, categories = [], endpointLabels = []) {
   parent.replaceChildren();
   const controls = new Map();
   const defaults = Object.create(null);
@@ -49,13 +49,18 @@ export function inputFields(parent, editor, inputs, categories = []) {
     add(label, 'small', spec.type + (spec.required ? ' · required' : ' · optional'));
     const boolean = spec.type === 'boolean';
     const array = spec.type === 'array';
-    const control = add(label, boolean || array ? 'select' : 'input');
+    // Both reviewed listing modes bind exactly one public string input.
+    const choices = spec.page_choices || endpointLabels;
+    const control = add(label, boolean || array || choices.length ? 'select' : 'input');
     control.setAttribute('aria-label', name);
     control.required = spec.required;
     if (array) {
       control.multiple = true;
       control.size = Math.min(categories.length, 6);
       for (const name of categories) control.add(new Option(name, name));
+    } else if (choices.length) {
+      control.add(new Option('Choose a reviewed value', ''));
+      for (const choice of choices) control.add(new Option(choice, choice));
     } else if (boolean) {
       if (!spec.required) control.add(new Option('Use default', ''));
       for (const value of ['true', 'false']) control.add(new Option(value, value));
@@ -98,6 +103,8 @@ export function inputFields(parent, editor, inputs, categories = []) {
         for (const option of control.options) {
           option.selected = Array.isArray(value) && value.includes(option.value);
         }
+      } else if (control.tagName === 'SELECT' && inputs[key].type === 'string') {
+        control.value = typeof value === 'string' ? value : '';
       } else {
         control.value = value;
       }

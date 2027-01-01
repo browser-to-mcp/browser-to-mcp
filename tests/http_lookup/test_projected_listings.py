@@ -48,6 +48,43 @@ def run(loaded, path, *args):
     return asyncio.run(replay_workflow(loaded, list(args), path))
 
 
+@pytest.mark.parametrize("rule", ["keep", "deduplicate", "reject"])
+def test_projection_counts_source_rows_before_duplicate_handling(tmp_path, transport, rule):
+    raw = projected()
+    rules = raw["http"]["projection"]
+    rules["duplicates"] = rule
+    if rule == "keep":
+        del rules["unique_by"]
+    second = "B" if rule == "reject" else "A"
+    transport.return_value = reply(body(row("A", 1), row(second, 1)))
+    server = create_server([load_workflow(write(tmp_path, raw))], tmp_path / "calls")
+    result = asyncio.run(server.call_tool("public_catalog", {"shelf": "paper"}))
+    assert not result.isError
+    proof = result.meta["verification"]["books"]
+    trace = json.loads(Path(result.structuredContent["trace_path"]).read_text())
+    assert trace["verification"]["books"] == proof
+    assert proof["inspected"] == proof["valid_matches"] == 2
+    assert proof["returned"] == (1 if rule == "deduplicate" else 2)
+    assert proof["unique_records"] == (None if rule == "keep" else proof["returned"])
+    assert proof["conflicts"] == (None if rule == "keep" else 0)
+    assert proof["source_exhausted"] is None
+    transport.assert_awaited_once()
+
+
+def test_conflicting_projection_has_failure_evidence_without_rows(tmp_path, transport):
+    transport.return_value = reply(body(row("A", 1), row("A", 2)))
+    with pytest.raises(WorkflowExecutionError) as caught:
+        run(load_workflow(write(tmp_path, projected())), tmp_path, "shelf=paper")
+    error = caught.value
+    assert error.conflict and error.attempts[0].outcome == "invalid_output"
+    proof = error.verification["books"]
+    assert (proof.method, proof.stop_reason, proof.conflicts) == ("http", "conflict", 1)
+    assert proof.returned == 0 and proof.request_satisfied is None
+    trace = json.loads(Path(error.trace_path).read_text())
+    assert trace["outputs"] == {} and trace["verification"]["books"] == proof.model_dump()
+    transport.assert_awaited_once()
+
+
 def test_reviewed_choices_and_fresh_ordered_projection(tmp_path, transport):
     raw = projected()
     loaded = load_workflow(write(tmp_path, raw))
@@ -143,6 +180,26 @@ def test_nested_restriction_stops_even_if_rows_match(tmp_path, transport):
     with pytest.raises(WorkflowExecutionError) as exc:
         run(load_workflow(write(tmp_path, raw)), tmp_path, "shelf=paper")
     assert exc.value.attempts[0].outcome == "restricted"
+    assert exc.value.verification["books"].stop_reason == "blocked"
+    transport.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "status, outcome",
+    [
+        (b'"status":403.0', "restricted"),
+        (b'"statusCode":4.29e2', "restricted"),
+        (b'"code":401.00', "restricted"),
+        (b'"status_code":500.0', "api_error"),
+    ],
+)
+def test_numeric_status_cannot_disguise_a_failed_response(tmp_path, transport, status, outcome):
+    payload = body(row("A", 1)).replace(b'"items":', status + b', "items":')
+    transport.return_value = reply(payload)
+    with pytest.raises(WorkflowExecutionError) as exc:
+        run(load_workflow(write(tmp_path, projected())), tmp_path, "shelf=paper")
+    assert exc.value.attempts[0].outcome == outcome
+    assert json.loads(Path(exc.value.trace_path).read_text())["outputs"] == {}
     transport.assert_awaited_once()
 
 

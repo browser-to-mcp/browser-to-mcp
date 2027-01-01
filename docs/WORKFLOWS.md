@@ -266,6 +266,8 @@ chooses a label. Only reviewed bindings can supply path segments or query
 values. Review all endpoints, columns and conditions before enabling the
 version. Each label and value must be a simple token of up to 128 characters.
 Up to 50 labels are supported. All choices use the same exact HTTPS host.
+In the dashboard, **Run tool** offers the reviewed labels in a dropdown.
+Choose a label before running. The endpoint bindings stay in the workflow.
 
 This response produces one book with title `Maps` and quantity 4.
 
@@ -285,6 +287,8 @@ The default duplicate rule is `keep`. Use `reject` to reject repeats, or
 Choose a stable, non-nullable `unique_by` field when available. Different
 values for the same identity fail either check. The row limit applies before
 deduplication. The 256 KiB response limit and anonymous GET policy still apply.
+The verification report counts inspected rows before deduplication and
+returned rows afterward. A conflicting identity fails the entire read.
 
 ## Save an HTML-only list
 
@@ -302,7 +306,8 @@ string input with `page_choices`, for example
 `topic: {type: string, page_choices: [Trees, Birds]}`. Use it once in the
 initial URL, such as `https://docs.example.org/guide/{{topic}}`. Each choice
 must be a simple token. Review every resulting HTTPS URL on one exact host.
-A call loads only the chosen page.
+A call loads only the chosen page. The dashboard lists the allowed choices
+and leaves the selection blank until you pick one.
 
 For an index of sections, select heading rows such as `h2` and use
 `{selector: a, source: href, path_prefix: /guide/, heading_link: true}`

@@ -160,17 +160,31 @@ def listing_report(
 
 
 def replay_reports(
-    workflow: Workflow, inputs, outputs, actions, seconds, method, frames=(), *, blocked=False
+    workflow: Workflow,
+    inputs,
+    outputs,
+    actions,
+    seconds,
+    method,
+    frames=(),
+    *,
+    blocked=False,
+    http_inspected=None,
 ):
     if workflow.http_listing:
         # Only this one response was checked. The endpoint may have more pages.
         name, rows = next(iter(outputs.items()))
+        inspected = len(rows) if http_inspected is None else http_inspected
+        projection = workflow.http.projection
+        checked = projection is not None and projection.duplicates != "keep"
         return {
             name: Verification(
                 stage="execution",
                 scope="first_page",
-                inspected=len(rows),
-                valid_matches=len(rows),
+                inspected=inspected,
+                valid_matches=inspected,
+                unique_records=len(rows) if checked else None,
+                conflicts=0 if checked else None,
                 returned=len(rows),
                 stop_reason="first_page",
                 evidence="validated_rows",
@@ -239,6 +253,28 @@ def replay_reports(
 def failed_reports(workflow, inputs, error, seconds, *, preview=False, cancelled=False):
     if error.category == "input":
         return {}
+    if workflow.http_listing:
+        reason = "blocked" if error.category == "permission" else "failed"
+        if cancelled:
+            reason = "cancelled"
+        elif error.conflict:
+            reason = "conflict"
+        elif error.attempts and error.attempts[-1].outcome == "deadline":
+            reason = "deadline"
+        return {
+            next(iter(workflow.outputs)): Verification(
+                stage="preview" if preview else "execution",
+                scope="first_page",
+                returned=0,
+                conflicts=1 if error.conflict else None,
+                stop_reason=reason,
+                evidence="unknown",
+                request_satisfied=None,
+                source_exhausted=None,
+                method="http",
+                duration_seconds=seconds,
+            )
+        }
     reports = {}
     for step in workflow.steps:
         if not step.record:

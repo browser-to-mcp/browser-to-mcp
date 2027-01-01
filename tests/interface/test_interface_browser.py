@@ -90,6 +90,71 @@ def test_run_form_omits_optional_page_limit_and_accepts_explicit_override(tmp_pa
         asyncio.run(exercise(server))
 
 
+def test_run_form_offers_only_reviewed_listing_choices(tmp_path):
+    async def exercise(server):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page()
+            submitted = []
+            tools = [
+                dict(id=name, name=name, display_name=name, live=1, latest=1)
+                for name in ("HTML", "JSON")
+            ]
+
+            async def api(route):
+                request = route.request.post_data_json
+                op = request["operation"]
+                if op == "status":
+                    result = dict(
+                        worker_ready=False, jobs=[], operations=[], mcp_servers={}, tools=tools
+                    )
+                elif op == "review":
+                    name = request["arguments"]["tool_id"]
+                    spec = dict(type="string", required=True)
+                    workflow = dict(steps=[], inputs={"topic": spec}, description="Index")
+                    if name == "HTML":
+                        spec["page_choices"] = ["Pines", "Oaks"]
+                    else:
+                        workflow["http"] = dict(
+                            listing_only=True, choices={"Maps": {"id": "1"}, "Art": {"id": "2"}}
+                        )
+                    result = dict(
+                        tool=dict(id=name), version=dict(version=1, sha="test"), workflow=workflow
+                    )
+                else:
+                    assert op == "run"
+                    submitted.append(request["arguments"]["inputs"])
+                    result = {"operation_id": "demo-run"}
+                await route.fulfill(json=result)
+
+            await page.route("**/api", api)
+            await page.goto(server.url)
+            for index, labels in enumerate((["Pines", "Oaks"], ["Maps", "Art"])):
+                await page.get_by_role("button", name="Run tool", exact=True).nth(index).click()
+                control = page.locator("#run-fields select[aria-label=topic]")
+                editor = page.locator("#run-inputs")
+                await expect(control).to_have_value("")
+                assert await control.locator("option").all_text_contents() == [
+                    "Choose a reviewed value",
+                    *labels,
+                ]
+                await editor.fill(json.dumps({"topic": labels[0]}))
+                await expect(control).to_have_value(labels[0])
+                for unknown in ("unknown", [labels[0]]):
+                    await editor.fill(json.dumps({"topic": unknown}))
+                    assert not await control.evaluate("el => el.checkValidity()")
+                await control.select_option(labels[1])
+                assert json.loads(await editor.input_value()) == {"topic": labels[1]}
+                await page.get_by_role("button", name="Run published version").click()
+                await expect(page.locator("#runs")).to_be_visible()
+                assert submitted[index] == {"topic": labels[1]}
+                await page.get_by_role("button", name="Tools", exact=True).click()
+            await browser.close()
+
+    with interface(tmp_path) as (_, server):
+        asyncio.run(exercise(server))
+
+
 def test_title_feed_form_uses_only_the_approved_page_and_one_title_field(tmp_path):
     async def exercise(server):
         async with async_playwright() as pw:

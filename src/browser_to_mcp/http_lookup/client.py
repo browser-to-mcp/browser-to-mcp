@@ -113,6 +113,10 @@ def _check_envelope(data: dict, mapped_keys: Collection[str]) -> None:
             check_restrictions(str(value))
         if name in {"status", "statuscode", "status_code", "code"}:
             status = str(value).strip().lower()
+            # JSON decimals can carry an integral HTTP status. Bound the value
+            # before conversion so a large exponent cannot expand into a huge int.
+            if isinstance(value, Decimal) and 300 <= value < 600 and value == int(value):
+                status = str(int(value))
             if status in {"401", "403", "407", "429"}:
                 raise _restricted()
             if name != "code" and (

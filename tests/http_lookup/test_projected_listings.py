@@ -184,6 +184,25 @@ def test_nested_restriction_stops_even_if_rows_match(tmp_path, transport):
     transport.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    "status, outcome",
+    [
+        (b'"status":403.0', "restricted"),
+        (b'"statusCode":4.29e2', "restricted"),
+        (b'"code":401.00', "restricted"),
+        (b'"status_code":500.0', "api_error"),
+    ],
+)
+def test_numeric_status_cannot_disguise_a_failed_response(tmp_path, transport, status, outcome):
+    payload = body(row("A", 1)).replace(b'"items":', status + b', "items":')
+    transport.return_value = reply(payload)
+    with pytest.raises(WorkflowExecutionError) as exc:
+        run(load_workflow(write(tmp_path, projected())), tmp_path, "shelf=paper")
+    assert exc.value.attempts[0].outcome == outcome
+    assert json.loads(Path(exc.value.trace_path).read_text())["outputs"] == {}
+    transport.assert_awaited_once()
+
+
 def test_projection_never_implicit_and_binds_approval(tmp_path, transport):
     raw = listing()
     raw["http"]["fields"] = {"books": "$"}
